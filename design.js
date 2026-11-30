@@ -7351,8 +7351,10 @@ function dzMmText(all, sel, opts = {}) {   /* returns { text, pics }: pics are t
 /* Picture pages: A4, up to 25 a page (5 by 5), each picture fitted in its cell with its number and heading under it. */
 async function dzMmSheets(pics, title) { const W = 1240, H = 1754, M = 70, top = 130, cols = 5, rows = 5, gap = 20, cw = (W - M * 2 - gap * (cols - 1)) / cols, chh = (H - top - M - gap * (rows - 1)) / rows, ih = chh - 64, out = [];
   for (let pg = 0; pg * 25 < pics.length; pg++) { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-    x.fillStyle = '#1d2326'; x.font = '700 40px Inter, system-ui, sans-serif'; x.textBaseline = 'alphabetic'; x.fillText(`${title}: pictures`, M, 90);
-    x.font = '400 22px Inter, system-ui, sans-serif'; x.fillStyle = '#6b7275'; const n = Math.ceil(pics.length / 25); if (n > 1) { x.textAlign = 'right'; x.fillText(`Page ${pg + 1} of ${n}`, W - M, 90); x.textAlign = 'left'; }
+    const n = Math.ceil(pics.length / 25); x.font = '400 22px Inter, system-ui, sans-serif'; const pw = n > 1 ? x.measureText(`Page ${pg + 1} of ${n}`).width + 30 : 0;
+    x.fillStyle = '#1d2326'; x.font = '700 40px Inter, system-ui, sans-serif'; x.textBaseline = 'alphabetic'; let hd = `${title}: pictures`;   /* a long title is shortened, clear of the page number */
+    while (hd.length > 12 && x.measureText(hd).width > W - M * 2 - pw) hd = hd.slice(0, -12).replace(/\s*\S*$/, '') + '…: pictures'; x.fillText(hd, M, 90);
+    x.font = '400 22px Inter, system-ui, sans-serif'; x.fillStyle = '#6b7275'; if (n > 1) { x.textAlign = 'right'; x.fillText(`Page ${pg + 1} of ${n}`, W - M, 90); x.textAlign = 'left'; }
     for (const [i, p] of pics.slice(pg * 25, pg * 25 + 25).entries()) { const cx = M + (i % cols) * (cw + gap), cy = top + Math.floor(i / cols) * (chh + gap);
       x.strokeStyle = '#d9dcdd'; x.lineWidth = 2; x.strokeRect(cx, cy, cw, ih);
       const im = await dzImg(p.ref); if (im) { const sc = Math.min((cw - 12) / im.naturalWidth, (ih - 12) / im.naturalHeight), w = im.naturalWidth * sc, h = im.naturalHeight * sc; x.drawImage(im, cx + (cw - w) / 2, cy + (ih - h) / 2, w, h); }
@@ -7386,8 +7388,13 @@ async function dzMmTextShow(all, sel, name) { const o = document.createElement('
     if (a === 'pdf') { toast('Preparing\u2026'); const cvs = [...dzMmTextPages(text), ...(withPics() ? await dzMmSheets(R.pics, name || 'Mind map') : [])];
       return xSave(new File([pagesPdf(cvs)], base + '.pdf', { type: 'application/pdf' }), 'Mind map', 'Saved ' + base + '.pdf'); }
     if (a === 'copy') { try { await navigator.clipboard.writeText(text); toast('Copied. Paste it anywhere.', 1800); } catch { const t = o.querySelector('textarea'); t.select(); document.execCommand?.('copy'); toast('Copied.', 1400); } return; }
-    if (a === 'share') { try { if (navigator.share) return await navigator.share({ title: name, text }); } catch (err) { if (err.name === 'AbortError') return; } return xSave(file(), 'Mind map', 'Saved ' + file().name); }
-    if (a === 'save') { const extra = await sheetFiles(); if (!extra.length) return xSave(file(), 'Mind map', 'Saved ' + file().name); return saveFiles([file(), ...extra]); } };
+    /* with pictures, Share sends the text file and the picture pages together where the device can share files */
+    if (a === 'share') { try { const extra = await sheetFiles(), files = [file(), ...extra];
+        if (extra.length && navigator.canShare?.({ files })) return await navigator.share({ files, title: name });
+        if (navigator.share) return await navigator.share({ title: name, text }); } catch (err) { if (err.name === 'AbortError') return; } return xSave(file(), 'Mind map', 'Saved ' + file().name); }
+    /* several files: phones and tablets block or drop a run of downloads, so there they go through the share sheet (Save to Files keeps them all) */
+    if (a === 'save') { const extra = await sheetFiles(); if (!extra.length) return xSave(file(), 'Mind map', 'Saved ' + file().name);
+      return matchMedia('(pointer: coarse)').matches ? shareFiles([file(), ...extra], name) : saveFiles([file(), ...extra]); } };
   document.body.appendChild(o); }
 /* ---------- Export ---------- */
 function dzExport(doc, name, id) {   /* id: the design's own, for a form's Fill in now */

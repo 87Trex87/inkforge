@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 595;
+const APP_BUILD = 596;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12766,6 +12766,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 596, when: '2026-12-01T03:30', added: [
+    'Mind map pictures on phones and tablets: Save text and Share send the text and every picture page together through the share sheet (Save to Files keeps them all), and a long map title on the picture pages stops short of the page number.'
+  ], test: ['On your phone, export a mind map with pictures using Save text. Do the text and every picture page arrive?'] },
   { build: 595, when: '2026-12-01T03:00', added: [
     'Mind map export on phones and tablets: Saving now has a labelled Mind map as text or PDF button, easy to find without hovering, and a map with one picture says so plainly.'
   ], test: ['On your phone, select a mind map box and open Saving. Can you find Mind map as text or PDF straight away?'] },
