@@ -434,6 +434,21 @@ const Practice = {
     try { await loyDesignMake('classic'); await Settings.set('loy_msg', JSON.stringify({ ...loyMsgCfg(), card: 'design' })); } catch (e) { console.warn('Practice reward card:', e); }
     // Your pay: half each, the studio supplies, paid weekly on Fridays
     await Settings.set('pay_cfg', JSON.stringify({ on: true, mode: 'comm', pct: 50, sup: 'studio', every: 'week', wd: 5, loy: 'artist' }));
+    // Vouchers: 6 months, stackable, passable, small leftovers to charity, bigger ones kept on a new voucher; one of each kind
+    try { await Settings.set('vou_cfg', JSON.stringify({ ...Vou.cfg(), months: 6, stack: true, pass: true, left: 'charity', charity: 'the local animal shelter', split: 150 }));
+      await Settings.set('vou_on', '1');
+      const vsnap = JSON.stringify(Vou.snap({})), V = async (code, kind, amount, who, from, status, o = {}) => q(`INSERT INTO vouchers (code, kind, amount, balance, client_id, from_name, status, months, issued_at, paid_at, paid_amount, pay_method, expires_at, sent_at, message, used_booking, used_at, used_amount, left_to, left_amount, left_studio, del_reason, prog)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 6, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [code, kind, amount, o.bal ?? null, who ? await id(who) : null, from, status, o.issued || day(-1), o.paid || null, o.paid ? amount : null, o.paid ? (o.by || 'EFT') : null,
+          o.exp || null, o.sent || null, o.msg || null, o.ub || null, o.ua || null, o.uamt ?? null, o.lt || null, o.la ?? null, o.ls ?? null, o.why || null, vsnap]);
+      await V('XMAS24', 'xmas', 1500, 'Quinn', 'Pat (Quinn’s partner)', 'unpaid', { msg: 'Merry Christmas! Get that sleeve finished.' });   /* to try Confirm, then Payment received */
+      await V('GIFT77', 'gift', 2000, 'Alex', 'Sam', 'open', { issued: day(-20), paid: day(-20), exp: day(160), sent: day(-19) });
+      await V('BDAY10', 'bday', 800, 'Kim', 'Morgan', 'open', { issued: day(-170), paid: day(-170), exp: day(10), sent: day(-169), by: 'Cash' });   /* runs out soon: on Home */
+      await V('ANY500', 'gift', 500, null, 'Studio raffle', 'open', { issued: day(-5), paid: day(-5), exp: day(175), by: 'Card' });   /* for anyone with the card */
+      const vb = await tat('Casey', 'Colour koi');   /* used on a tattoo: R1,000 voucher on a R900 tattoo, R100 left: half to charity, half the studio's */
+      await V('KOI100', 'gift', 1000, 'Casey', 'Jordan', 'used', { issued: day(-90), paid: day(-90), exp: day(90), sent: day(-89), bal: 0, ub: vb, ua: day(-30), uamt: 900, lt: 'charity', la: 50, ls: 50 });
+      if (vb) await q('UPDATE bookings SET vou_off = 900, paid = max(0, coalesce(paid, 0) - 900) WHERE id = ?', [vb]);
+      await V('MOVED1', 'gift', 1200, 'Drew', 'Drew’s brother', 'void', { issued: day(-40), paid: day(-40), exp: day(140), sent: day(-39), why: 'Moved away: refund agreed by the owner' });   /* to try Reinstate */
+    } catch (e) { console.warn('Practice vouchers:', e); }
     // Cancelled bookings, and so an unreliable client
     for (const [n, hm, who, desc, by, why] of [[-9, '11:00', 'Morgan', 'Back piece, session 1', 'noshow', 'No reply on the day'], [-25, '14:00', 'Morgan', 'Back piece consult', 'client', 'Sick'],
       [-3, '10:00', 'Drew', 'Small anchor', 'client', 'Work came up'], [3, '15:00', 'Jordan', 'Script, first tattoo', 'me', 'Artist unwell: rebook']])

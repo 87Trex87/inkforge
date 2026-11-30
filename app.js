@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 584;
+const APP_BUILD = 585;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2451,7 +2451,7 @@ const VIEWS = {
         let rows = all.filter(v => (VOUV.f === 'all' ? v.state !== 'deleted' : v.state === VOUV.f) && (!q || COLS.some(([k]) => String(cell(v, k)).toLowerCase().includes(q)))); VOUV.shown = rows;
         const key = (v) => ['amount', 'bal'].includes(VOUV.k) ? +v[VOUV.k] : String(VOUV.k === 'issued_at' || VOUV.k === 'expires_at' ? v[VOUV.k] || '9999' : cell(v, VOUV.k)).toLowerCase();
         rows.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * VOUV.d);
-        const ow = await Vou.owed(), sold = all.filter(v => v.paid_at && v.state !== 'deleted').reduce((t, v) => t + (+v.paid_amount || +v.amount), 0);
+        const ow = await Vou.owed(), sold = all.filter(v => Vou.sold(v)).reduce((t, v) => t + +(v.paid_amount ?? v.amount), 0);
         el.innerHTML = `${Vou.on() ? '' : '<div class="card muted">Vouchers are off, so no new ones can be made. Open ones can still be used.</div>'}
           <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search vouchers\u2026" value="${esc(VOUV.q)}" autocomplete="off">
             <button class="btn icon-btn" id="vou-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
@@ -2506,9 +2506,13 @@ const VIEWS = {
           await DB.run('UPDATE vouchers SET passed_from = coalesce(passed_from, ?), client_id = ? WHERE id = ?', [v?.client_id ?? null, cid, +g('vpass')]); toast('Voucher passed on.', 1600); return drawList(); }
         if (g('vvoid')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vvoid')]); if (!v) return;
           const why = v.status === 'unpaid' ? (await ask('Cancel this voucher?\n\nIt hasn\u2019t been paid for. It stays in the list as Cancelled.') ? '' : null)
-            : await askText(`Cancel this paid voucher?\n\nVouchers can\u2019t be refunded, so say why (it\u2019s kept with it):`, '');
-          if (why == null) return; await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [why.trim() || null, v.id]); toast('Voucher cancelled.', 1600);
-          if (/refund/i.test(why)) await ask('Keep the evidence\n\nA refund is a big step. Save screenshots of the conversation and the payment with this voucher, in case it\u2019s ever questioned.');
+            : await askText(`Cancel this paid voucher?\n\nVouchers can\u2019t usually be refunded, so say why (it\u2019s kept with it):`, '');
+          if (why == null) return;
+          /* a paid one: was the money given back? Refunded ones drop out of what was sold */
+          const refund = v.status !== 'unpaid' && (/refund/i.test(why) || await ask(`Was the payment given back?\n\nOK if ${money(+v.paid_amount || +v.amount)} was refunded: it then comes off what vouchers sold. Cancel if the money stays with you (it still counts as sold).`));
+          const reason = refund && !/^refunded/i.test(why.trim()) ? 'Refunded: ' + (why.trim() || 'no reason given') : why.trim() || null;
+          await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [reason, v.id]); toast(refund ? 'Voucher cancelled and refunded.' : 'Voucher cancelled.', 1600);
+          if (refund) await ask('Keep the evidence\n\nA refund is a big step. Save screenshots of the conversation and the payment with this voucher, in case it\u2019s ever questioned.');
           return drawList(); }
         if (g('vrein')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vrein')]); if (!v || !await vouReinstate(v)) return; return drawList(); }
         if (g('vdel')) { const id = +g('vdel'), why = await askText('Why are you deleting this voucher?\n\nIt moves to Deleted with your reason, and can be restored.', ''); if (why == null) return;
@@ -6773,6 +6777,7 @@ function receiptText(b, p) {
    client or for anyone with the card. Never a percentage, never cash: for tattoos only, no refunds. A voucher waits as
    unpaid until the payment is in; only then can it be sent, and its time starts. Settings 'vou_on' and 'vou_cfg'. */
 const VOU_DEF = { months: 6, stack: true, pass: false, left: 'tip', charity: '', split: 150, terms: { off: [], own: [] } };
+const VOU_NOT_REFUNDED = `NOT (status = 'void' AND lower(coalesce(del_reason, '')) LIKE '%refund%')`;   /* refunded vouchers aren't sold */
 const VOU_KINDS = [['gift', 'Gift'], ['bday', 'Birthday'], ['xmas', 'Christmas'], ['valentine', 'Valentine\u2019s Day'], ['mother', 'Mother\u2019s Day'], ['father', 'Father\u2019s Day'], ['thanks', 'Thank you'], ['other', 'Other']];
 const VOU_PAY = ['Card', 'Cash', 'EFT', 'Other'];
 const VOUV = { tab: 'list', f: 'open', q: '', k: 'issued_at', d: -1, mk: 'main' };
@@ -6829,6 +6834,9 @@ const Vou = {
       if (to === 'split') await DB.run(`INSERT INTO vouchers (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, parent_id, prog)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, 'open', ?, 0, 'Split', ?, ?, ?, ?)`, [await Vou.code(), v.kind, left, v.client_id, v.from_name, v.from_client, v.anon, v.message, `What was left of ${v.code}`, new Date().toISOString(), v.months, v.expires_at, v.id, v.prog]); }
     await DB.run('UPDATE bookings SET vou_off = ? WHERE id = ?', [paid || null, bid]); return paid; },
+  /* sold: paid for, not a split (made from what was left of another) and not refunded. SOLD_SQL is the same in SQL. */
+  refunded: (v) => v.status === 'void' && /refund/i.test(v.del_reason || ''),
+  sold: (v) => !!v.paid_at && v.status !== 'deleted' && (v.pay_method || '') !== 'Split' && !Vou.refunded(v),
   /* what's still owed on vouchers sold (open and paid) */
   async owed() { const r = await DB.one(`SELECT coalesce(sum(coalesce(balance, amount)), 0) AS a, count(*) AS n FROM vouchers WHERE status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`); return r || { a: 0, n: 0 }; }
 };
@@ -7545,7 +7553,7 @@ async function deData(P) {
   const sent = await DB.all(`${RJ} l.sent_at BETWEEN ? AND ?${not('sent')} ORDER BY l.sent_at, l.id`, [da, dz]);
   const used = await DB.all(`${RJ} l.status = 'used' AND l.used_at BETWEEN ? AND ?${not('used')} ORDER BY l.used_at, l.id`, [da, dz]);
   const VJ = `SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.status != 'deleted' AND`;
-  const vsold = await DB.all(`${VJ} coalesce(v.pay_method, '') != 'Split' AND v.paid_at IS NOT NULL AND datetime(v.paid_at) > ? AND datetime(v.paid_at) <= ? ORDER BY v.paid_at`, [a, z]);
+  const vsold = await DB.all(`${VJ} coalesce(v.pay_method, '') != 'Split' AND NOT (v.status = 'void' AND lower(coalesce(v.del_reason, '')) LIKE '%refund%') AND v.paid_at IS NOT NULL AND datetime(v.paid_at) > ? AND datetime(v.paid_at) <= ? ORDER BY v.paid_at`, [a, z]);
   const vused = await DB.all(`${VJ} v.used_booking IS NOT NULL AND v.used_at BETWEEN ? AND ?${(prev.vused || []).length ? ` AND v.id NOT IN (${prev.vused.map(Number).join(', ')})` : ''} ORDER BY v.used_at`, [da, dz]);
   const takes = await DB.all(`SELECT * FROM stock_takes WHERE datetime(taken_at) > ? AND datetime(taken_at) <= ? ORDER BY taken_at`, [a, z]);
   for (const t of takes) t.lines = await DB.all('SELECT * FROM stock_take_lines WHERE take_id = ? ORDER BY item_name COLLATE NOCASE', [t.id]);
@@ -8484,7 +8492,7 @@ async function renderStats() {
     <div class="card"><h2>Follow-ups coming up</h2>${fus.map(f => `<a class="stat" href="#booking-edit/${f.id}"><span>${esc(bName(f))}</span><span>${esc(fmtDay(f.start_at))}</span></a>`).join('') || '<p class="muted" style="margin:0">None booked.</p>'}</div>
     ${loyCard}${promos.length ? `<div class="card"><h2>Open promotions</h2>${promos.map(p => `<a class="stat" href="#booking-edit/${p.id}"><span>${esc(bName(p))}: ${p.promo_kind === 'pct' ? +p.promo_value + '%' : money(p.promo_value)} off</span><span>until ${esc(p.promo_until)}</span></a>`).join('')}</div>` : ''}`;   /* old receipt promotions, while any are still open */
   el.querySelectorAll('[data-bk]').forEach(tr => tr.onclick = () => { location.hash = 'booking-edit/' + tr.dataset.bk; });
-  if (Vou.on() || (await DB.one('SELECT id FROM vouchers LIMIT 1'))) { const V = await DB.one(`SELECT coalesce(sum(CASE WHEN coalesce(pay_method, '') != 'Split' AND substr(paid_at, 1, 10) BETWEEN ? AND ? THEN coalesce(paid_amount, amount) END), 0) AS sold,
+  if (Vou.on() || (await DB.one('SELECT id FROM vouchers LIMIT 1'))) { const V = await DB.one(`SELECT coalesce(sum(CASE WHEN coalesce(pay_method, '') != 'Split' AND ${VOU_NOT_REFUNDED} AND substr(paid_at, 1, 10) BETWEEN ? AND ? THEN coalesce(paid_amount, amount) END), 0) AS sold,
       coalesce(sum(CASE WHEN used_at BETWEEN ? AND ? THEN used_amount END), 0) AS used, coalesce(sum(CASE WHEN used_at BETWEEN ? AND ? AND left_to IN ('tip', 'charity') THEN left_amount END), 0) AS gone FROM vouchers WHERE status != 'deleted'`, [a, z, a, z, a, z]), ow = await Vou.owed();
     $('#st-side').insertAdjacentHTML('afterbegin', `<div class="card"><h2>Vouchers</h2><a class="stat" href="#vouchers"><span>Sold</span><span>${money(V.sold)}</span></a><div class="stat"><span>Used on tattoos</span><span>${money(V.used)}</span></div>
       ${V.gone ? `<div class="stat"><span>Left as tips or to charity</span><span>${money(V.gone)}</span></div>` : ''}<div class="stat"><span>Still to use (${ow.n} open)</span><span>${money(ow.a)}</span></div></div>`); }
@@ -12678,6 +12686,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 585, when: '2026-11-30T19:00', added: [
+    'Practice studio: vouchers are on, with an example of each kind: awaiting payment, open, running out soon, for anyone, used on a tattoo, and cancelled.',
+    'Cancelling a paid voucher asks whether the money was given back. Refunded vouchers no longer count as sold, in Vouchers, Stats and Day end.',
+    'Vouchers made from what was left of another are no longer counted as sold twice.'
+  ], test: ['Start the practice studio fresh and look through Vouchers: try Confirm, Payment received and Reinstate.', 'Cancel a paid voucher as refunded. Does the sold figure go down?'] },
   { build: 584, when: '2026-11-30T18:00', added: [
     'Vouchers and Loyalty on phones: each one is a card with its buttons along the bottom, instead of a table to scroll sideways. The figures sit in two even columns.',
     'A client’s page shows the history of their rewards and vouchers: made, paid, sent, used, cancelled (with why) or ran out.',
