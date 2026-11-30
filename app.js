@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 591;
+const APP_BUILD = 592;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12766,6 +12766,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 592, when: '2026-12-01T01:30', added: [
+    'Inventory photos: the item form and Count one at a time show the whole photo (a tall bottle isn’t cropped), and the photo in Count one at a time grows on a tablet while the keypad stays in view on a phone.'
+  ], test: ['Count one at a time on your tablet and phone. Is each photo clear, with the whole keypad still showing?'] },
   { build: 591, when: '2026-12-01T01:00', added: [
     'Inventory photos: Add photo in an item (take one or pick one) gives it a thumbnail in the inventory list, the stock take and Count one at a time, so it’s easy to spot on the shelf. Photos go with backups, stock exports and merges.',
     'Stock take on phones: each item’s count sits under its name, so long names and the expected amount are readable.'

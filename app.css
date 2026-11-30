@@ -3048,11 +3048,11 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 @media (max-width: 520px) { .bkf-row { display: grid; grid-template-columns: 1fr 1fr; } .bkf-row #bkf-name { grid-column: 1 / -1; } }   /* the folder name full width, the buttons in pairs */
 @media (max-width: 520px) { .bk-note { flex-wrap: wrap; } .bk-note .c-main { flex: 1 1 calc(100% - 50px); min-width: 0; } .bk-note .c-sub { white-space: normal; overflow: visible; text-overflow: clip; } .bk-note > .row { flex: 1 1 100%; justify-content: flex-end; } }   /* backup notices on phones: the whole line shows, buttons under it */
 .inv-ph-i { flex: none; width: 40px; height: 40px; border-radius: 9px; background: var(--bg3, rgba(128,128,128,.12)) center / cover no-repeat; border: 1px solid var(--line); display: inline-grid; place-items: center; margin-right: 10px; }   /* inventory product photos */
-.inv-ph-i.none svg { width: 20px; height: 20px; fill: none; stroke: var(--ink3, #7a8487); stroke-width: 1.6; } .inv-ph-i.big { width: 96px; height: 96px; border-radius: 14px; margin: 0; } .inv-ph-i.big.none svg { width: 38px; height: 38px; }
+.inv-ph-i.none svg { width: 20px; height: 20px; fill: none; stroke: var(--ink3, #7a8487); stroke-width: 1.6; } .inv-ph-i.big { width: 96px; height: 96px; border-radius: 14px; margin: 0; background-size: contain; background-color: #fff; } .inv-ph-i.big.none svg { width: 38px; height: 38px; }
 .inv-ph-row { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; } .inv-ph { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 14px; } .inv-ph-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.so-ph { width: min(34vw, 150px); height: min(34vw, 150px); flex: none; }
+.inv-ph-i.big.so-ph { width: min(34vw, 22vh, 200px); height: min(34vw, 22vh, 200px); flex: none; }   /* count one at a time: as big as the card allows, the keypad still in view */
 @media (max-width: 520px) { .stt-list .c-row { flex-wrap: wrap; row-gap: 8px; } #stk .stt-list .c-row > .c-main { flex: 1 1 calc(100% - 80px); min-width: 0; } .stt-list .c-row > .ivc { margin-left: auto; } }   /* stock take on phones: photo and name, the count under them */
-:root { --app-build: 591; }
+:root { --app-build: 592; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
