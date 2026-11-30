@@ -3043,7 +3043,7 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .loy-t td { white-space: nowrap; }   /* rewards and vouchers tables: one line a row; the table scrolls sideways */
 .vou-unpaid { color: var(--amber, #e0a030); font-weight: 600; } .vou-open { color: var(--teal); }
 .loy-sum p { font-size: 14px; line-height: 1.45; }
-:root { --app-build: 576; }
+:root { --app-build: 577; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
@@ -3119,3 +3119,6 @@ html.no-ptr, html.no-ptr body, html.no-ptr #main, html.no-ptr #app { overscroll-
 .setx-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .setx-row input { margin-top: 3px; accent-color: var(--teal); width: 18px; height: 18px; flex: none; }
 .setx-row span { display: grid; gap: 2px; } .setx-row small { font-size: 12px; }
+
+/* Mind map as text: the preview */
+.mm-txt { width: 100%; min-height: 240px; max-height: 52vh; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; resize: vertical; }

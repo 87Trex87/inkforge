@@ -2685,6 +2685,7 @@ DZ.edit = async (id) => {
   // Canvas size: fit the page into the stage; drawn at device resolution for crisp text.
   /* View: zoom (z, 1 = the whole design fits) and pan (vx, vy, screen px from centred). */
   let fitK = 1, z = 1, vx = 0, vy = 0, rs = 1, crispT = null, vrot = 0, VW = null;   /* VW: the window of the page being drawn, when zoomed in */   /* vrot: a sketch's view can be turned (degrees) */
+  let ovBox = null;   /* set by fit(): the page's place in the stage */
   const SK = doc.kind === 'sketch', SKT = SK || doc.kind === 'note';   /* SK: the page grows; SKT: the sketchpad's brushes, shapes and mind map */
   const tb = () => doc.sides && doc.kind !== 'note' ? 48 : 0;   // room above the design for the page tabs, or a note's bar
   // Phones: the panel is a bottom sheet (up to 48% of the stage, or just its header when folded).
@@ -2701,6 +2702,7 @@ DZ.edit = async (id) => {
     const mx = Math.max(0, (r.width + w) / 2 - 80), my = Math.max(0, (r.height + h) / 2 - 80);
     vx = Math.max(-mx, Math.min(mx, vx)); vy = Math.max(-my, Math.min(my, vy));
     Object.assign(page.style, { width: w + 'px', height: h + 'px', left: (r.width - w + rl) / 2 + vx + 'px', top: (ah - h + tb()) / 2 + vy + 'px', transform: vrot ? `rotate(${vrot}deg)` : '' });
+    ovBox = { l: (r.width - w + rl) / 2 + vx, t: (ah - h + tb()) / 2 + vy, w: r.width, h: r.height };   /* where the page sits in the stage, for the overlays */
     // The drawing itself, at device resolution. Zoomed in past what one canvas holds, only the part on screen (with
     // a margin to move into) is drawn, so it stays sharp and quick however close you go.
     if (crisp) { const want = k * Math.min(2, devicePixelRatio || 1);
@@ -3189,7 +3191,11 @@ DZ.edit = async (id) => {
       if (v === 'none' && kk === 'c') continue;   // text always has a colour
       l[kk] = v; if (kk === 'fill' || kk === 'c') l.fm = 'solid'; if (key === 'stroke' && v !== 'none' && kk === 'stroke' && !l.sw) l.sw = 4; }
     changed(true); };
-  const drawCtx = () => { const b = $('#dz-ctx'); if (!b) return; const l = layer(), sl = b.scrollLeft, sep = '<i class="dz-csep"></i>';
+  const mmPicked = () => (many() ? picked() : [layer()]).filter(l => l?.mm);
+  const drawCtx = () => { drawCtx0(); const b = $('#dz-ctx'); if (!b || toolOn() || !mmPicked().length || b.querySelector('[data-mmtext]')) return;
+    b.insertAdjacentHTML('afterbegin', `<button class="dz-ib dz-mmtext" data-mmtext data-tip="Mind map as text: ${mmPicked().length === 1 ? 'the whole map' : 'these boxes'}, written out to read or paste into an AI" aria-label="Mind map as text"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/></svg></button><i class="dz-csep"></i>`); };
+  $('#dz-ctx')?.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; const t = dzMmText(doc.layers, mmPicked()); if (!t) return toast('Pick a mind map box first.'); dzMmTextShow(t, (name || 'mind-map') + '-text'); });
+  const drawCtx0 = () => { const b = $('#dz-ctx'); if (!b) return; const l = layer(), sl = b.scrollLeft, sep = '<i class="dz-csep"></i>';
     if (many() && !toolOn() && !cut && !nodes && !cropping) { cpop = null; const L = picked(), n = L.length, dis = n ? '' : 'disabled', all = (f) => n && L.every(f);
       if (n && all(l => l.lock)) { b.innerHTML = dzIB('data-mact="all"', 'all', 'Select all') + dzIB('data-mact="none"', 'none', 'Select none') + sep + `<span class="muted dz-chint" style="padding-right:8px">Locked</span>` + dzIB('data-mact="lock"', 'lock', 'Unlock', 'on') + dzIB('data-mact="dup"', 'copy', 'Duplicate'); b.scrollLeft = 0; return; }
       b.innerHTML = dzIB('data-mact="all"', 'all', 'Select all') + dzIB(`data-mact="none" ${dis}`, 'none', 'Select none') + sep
@@ -3689,7 +3695,8 @@ DZ.edit = async (id) => {
   /* The node, pen, contour and cut overlays: a canvas over just the part of the page on screen (the whole page when the
      view is turned), so zooming far in never makes one bigger than a canvas can be. Drawing still uses page pixels (x * k). */
   function ovFit(oc) { const P = doc.w * k, Q = doc.h * k; let x0 = 0, y0 = 0, x1 = P, y1 = Q;
-    if (!vrot) { const r = stage.getBoundingClientRect(), g = page.getBoundingClientRect(); x0 = Math.max(0, Math.floor(r.left - g.left)); y0 = Math.max(0, Math.floor(r.top - g.top)); x1 = Math.min(P, Math.ceil(r.right - g.left)); y1 = Math.min(Q, Math.ceil(r.bottom - g.top)); }
+    if (oc.hidden) { let pz = false; try { pz = !!pinch; } catch {} if (pz) return oc.getContext('2d'); }   /* not showing: nothing to size while the fingers move */
+    if (!vrot && ovBox) { x0 = Math.max(0, Math.floor(-ovBox.l)); y0 = Math.max(0, Math.floor(-ovBox.t)); x1 = Math.min(P, Math.ceil(ovBox.w - ovBox.l)); y1 = Math.min(Q, Math.ceil(ovBox.h - ovBox.t)); }
     const W = Math.max(1, Math.round(x1 - x0)), H = Math.max(1, Math.round(y1 - y0)); if (oc.width !== W || oc.height !== H) { oc.width = W; oc.height = H; }
     Object.assign(oc.style, { left: x0 + 'px', top: y0 + 'px', width: W + 'px', height: H + 'px', right: 'auto', bottom: 'auto' });
     const x = oc.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); x.translate(-x0, -y0); return x; }
@@ -5393,7 +5400,7 @@ DZ.edit = async (id) => {
         const [a, b] = [...pts.values()], r = stage.getBoundingClientRect(), mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
         vx = p.vx + mx - p.mx; vy = p.vy + my - p.my; z = p.z;   // two-finger pan from where it started
         if (SK) { let g = p.r0 + (Math.atan2(b.y - a.y, b.x - a.x) - p.a0) * 180 / Math.PI; g = ((g + 540) % 360) - 180; vrot = Math.abs(g) < 4 ? 0 : g; }   /* a sketch turns too; it catches straight */
-        fit(false); zoomTo(p.z * Math.hypot(a.x - b.x, a.y - b.y) / p.d, mx, my); });
+        k = fitK * z; zoomTo(p.z * Math.hypot(a.x - b.x, a.y - b.y) / p.d, mx, my); });   /* the scale from where the pinch began: zoomTo lays the page out once */
       return;
     }
     if (marq) { marq.x1 = e.clientX; marq.y1 = e.clientY; return marqDraw(); }
@@ -7237,6 +7244,62 @@ async function dzDeviceFont() {
   return n?.trim() || null;
 }
 
+
+/* ---------- Mind map as text ----------
+   A mind map written out so it reads on its own: a short overview, the idea in paragraphs that follow its
+   connections (a question reads as "if yes … if no …"), then the outline, which an AI (or anyone) can rebuild it
+   from exactly. sel: the boxes picked; one box means the whole map it belongs to. */
+function dzMmText(all, sel) {
+  const M = all.filter(l => l.mm && !l.hide), by = new Map(M.map(l => [l.id, l])), kids = (id) => M.filter(c => c.mm.p === id);
+  const clean = (l) => String(l?.text || '').replace(/\s+/g, ' ').trim() || (l?.mm?.k === 'if' ? 'A question' : 'An idea');
+  const sent = (t) => /[.!?:]$/.test(t) ? t : t + '.';
+  const pos = (a, b) => (a.y - b.y) || (a.x - b.x);
+  let set;
+  if (sel.length === 1) { let r = sel[0]; while (r.mm.p && by.get(r.mm.p)) r = by.get(r.mm.p); set = new Set(); const walk = (l) => { if (set.has(l.id)) return; set.add(l.id); kids(l.id).forEach(walk); }; walk(r); }
+  else set = new Set(sel.filter(l => l.mm).map(l => l.id));
+  const inSet = M.filter(l => set.has(l.id)), ch = (id) => inSet.filter(c => c.mm.p === id).sort(pos);
+  const roots = inSet.filter(l => !l.mm.p || !set.has(l.mm.p)).sort(pos);
+  if (!inSet.length) return '';
+  const strip = (t) => t.replace(/[.!?:;,\s]+$/, ''), short = (l) => { const t = strip(clean(l)); if (t.length <= 60) return t; const c = t.slice(0, 58); return c.slice(0, c.lastIndexOf(' ') > 30 ? c.lastIndexOf(' ') : 58) + '…'; };
+  const list = (a) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
+  const low = (intro, t) => intro && /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;   /* "Then, select…", but "Then, AI…" stays */
+  const ORD = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'], THEN = ['Then', 'From there', 'After that', 'Next', 'Building on that'];
+  const title = roots.length === 1 ? strip(clean(roots[0])) : 'Mind map';
+  const out = [`# ${title}`, ''];
+  /* the overview: what it is and what it splits into */
+  const over = roots.map(r => { const c = ch(r.id).map(short); return c.length ? `${sent(clean(r))} It covers ${c.length === 1 ? 'one part' : c.length + ' parts'}: ${list(c)}.` : sent(clean(r)); });
+  out.push('## In short', '', over.join(' '), '');
+  /* the story: each box in turn, following its links */
+  const story = (l, intro, step) => { const c = ch(l.id), t = clean(l);
+    if (l.mm.k === 'if') { const y = c.filter(x => x.mm.br === 'yes'), n = c.filter(x => x.mm.br === 'no'), o = c.filter(x => !x.mm.br);
+      out.push(`${intro}${intro ? 'there is' : 'There is'} a question: "${strip(t)}?"` + (!c.length ? ' It has no answer yet.' : ''), '');
+      y.forEach(k => story(k, 'If yes: ', 0)); n.forEach(k => story(k, 'If no: ', 0)); o.forEach((k, i) => story(k, i ? 'It also leads to this: ' : 'Either way: ', 0)); return; }
+    let p = step === -1 ? '' : intro + low(intro, sent(t));   /* -1: the box already named by the section's heading */
+    if (c.length > 1) p += `${p ? ' ' : ''}This splits into ${c.length} parts: ${list(c.map(short))}.`;
+    if (p) out.push(p, '');
+    if (c.length === 1) story(c[0], step === -1 ? '' : THEN[step % THEN.length] + ', ', Math.max(0, step + 1));
+    else c.forEach((k, i) => story(k, (ORD[i] || 'Also') + ', ', 0)); };
+  for (const r of roots) { const c = ch(r.id);
+    if (c.length > 1) c.forEach(k => { out.push(`## ${short(k)}`, ''); story(k, '', strip(clean(k)) === short(k) ? -1 : 0); });   /* each main branch in a section of its own */
+    else { out.push('## The idea in full', ''); story(r, '', 0); } }
+  /* the outline */
+  out.push('## Outline', '', 'Each line is one box. Indented lines hang off the line above them.', '');
+  const line = (l, d) => { out.push(`${'  '.repeat(d)}- ${l.mm.br ? `(${l.mm.br === 'yes' ? 'Yes' : 'No'}) ` : ''}${l.mm.k === 'if' ? 'Question: ' : ''}${clean(l)}`); ch(l.id).forEach(k => line(k, d + 1)); };
+  roots.forEach(r => line(r, 0));
+  out.push('', `${inSet.length} box${inSet.length === 1 ? '' : 'es'}, made in InkForge.`);
+  return out.join('\n').replace(/…\./g, '…').replace(/\n{3,}/g, '\n\n');   /* a shortened name ends a sentence without a second full stop */
+}
+async function dzMmTextShow(text, name) { const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card"><h2>Mind map as text</h2><p class="muted" style="margin-top:0;font-size:13px">Reads on its own, and can be pasted into an AI as the plan to build from.</p>
+    <textarea class="in mm-txt" readonly rows="14">${esc(text)}</textarea>
+    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-mt="x">Close</button><span style="flex:1"></span><button class="btn" data-mt="save">Save</button><button class="btn" data-mt="share">Share</button><button class="btn primary" data-mt="copy">Copy</button></div></div>`;
+  const file = () => new File([text], (name || 'mind-map').replace(/[^\w-]+/g, '_') + '.md', { type: 'text/markdown' });
+  o.onclick = async (e) => { const a = e.target.closest('[data-mt]')?.dataset.mt; if (!a && e.target !== o) return;
+    if (!a || a === 'x') return o.remove();
+    if (a === 'copy') { try { await navigator.clipboard.writeText(text); toast('Copied. Paste it anywhere.', 1800); } catch { const t = o.querySelector('textarea'); t.select(); document.execCommand?.('copy'); toast('Copied.', 1400); } return; }
+    if (a === 'share') { try { if (navigator.share) return await navigator.share({ title: name, text }); } catch (err) { if (err.name === 'AbortError') return; } return xSave(file(), 'Mind map', 'Saved ' + file().name); }
+    if (a === 'save') return xSave(file(), 'Mind map', 'Saved ' + file().name); };
+  document.body.appendChild(o); }
 /* ---------- Export ---------- */
 function dzExport(doc, name, id) {   /* id: the design's own, for a form's Fill in now */
   const kind = DZ_KINDS[doc.kind], st = { sheet: false };

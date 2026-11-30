@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 576;
+const APP_BUILD = 577;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12469,6 +12469,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 577, when: '2026-11-30T10:00', added: [
+    'Mind maps: select a box and tap the text button at the start of the top strip to write the whole map out as text. It reads like a story, ends with an outline, and can be copied, shared or saved to paste into an AI as a plan.',
+    'Design studio and Sketchpad: pinch zooming on a tablet does much less work, so zooming in and out should feel smoother.'
+  ], test: ['On your tablet, pinch zoom in and out quickly a few times in a sketch. Is it smoother?', 'Make a small mind map, select a box and export it as text. Does it read well?'] },
   { build: 576, when: '2026-11-27T20:00', added: [
     'Merging a backup, or starting a new workspace from one, now brings every client, booking and stock item, including ones you took in from another workspace, keeping their tags and ghosts.',
     'Your stock keeps the order you arranged it in, and merging the same things again never doubles them.',
