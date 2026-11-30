@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 578;
+const APP_BUILD = 579;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -6861,10 +6861,18 @@ function vouText(v, m) { const mk = vouMsgFor(m, v.kind), studio = Settings.get(
 /* The card and message for one voucher: only once it's paid for. */
 /* Before it's paid: a confirmation voucher, for the buyer to check the names, message and amount. The words
    "Confirmation voucher" run across it and the code is blocked out; payment recorded, the real one goes out. */
-function vouWatermark(cv) { const x = cv.getContext('2d'), w = cv.width, h = cv.height, s = Math.min(w, h * 2.1) * 0.13;
-  x.save(); x.translate(w / 2, h / 2); x.rotate(-Math.atan2(h, w)); x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${s}px Inter, system-ui, sans-serif`;
-  x.lineWidth = Math.max(2, s * 0.04); x.strokeStyle = 'rgba(0,0,0,.28)'; x.fillStyle = 'rgba(255,255,255,.42)';
-  for (const [t, dy] of [['Confirmation', -s * 0.55], ['voucher', s * 0.55]]) { x.strokeText(t, 0, dy); x.fillText(t, 0, dy); } x.restore(); return cv; }
+function vouWatermark(cv) { const w = cv.width, h = cv.height, a = Math.atan2(h, w);
+  /* drawn once small off the card and measured, then scaled and centred so the turned words fill most of the card and
+     never run off a corner, whatever its shape */
+  const draw = (x, s, ox, oy) => { x.save(); x.translate(w / 2 + ox, h / 2 + oy); x.rotate(-a); x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${s}px Inter, system-ui, sans-serif`;
+    x.lineWidth = Math.max(2, s * 0.04); x.strokeStyle = 'rgba(0,0,0,.28)'; x.fillStyle = 'rgba(255,255,255,.42)';
+    for (const [t, dy] of [['Confirmation', -s * 0.55], ['voucher', s * 0.55]]) { x.strokeText(t, 0, dy); x.fillText(t, 0, dy); } x.restore(); };
+  const s0 = Math.min(w, h) * 0.1, m = document.createElement('canvas'); m.width = w; m.height = h; const mx = m.getContext('2d'); draw(mx, s0, 0, 0);
+  const d = mx.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = 0, y1 = 0, step = Math.max(1, Math.round(Math.min(w, h) / 400));
+  for (let y = 0; y < h; y += step) for (let i = 0; i < w; i += step) if (d[(y * w + i) * 4 + 3] > 10) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 <= x0) { draw(cv.getContext('2d'), s0, 0, 0); return cv; }
+  const k = Math.min(0.86 * w / (x1 - x0), 0.86 * h / (y1 - y0)), cx = (x0 + x1) / 2 - w / 2, cy = (y0 + y1) / 2 - h / 2;
+  draw(cv.getContext('2d'), s0 * k, -cx * k, -cy * k); return cv; }
 const vouConfText = (v) => { const who = v.first || v.fromName || ''; return `Hi${who ? ' ' + who.split(' ')[0] : ''}, here\u2019s your ${Vou.kindName(v.kind).toLowerCase()} voucher of ${money(+v.amount)} to check before payment. Please make sure the names, message and amount are right, and let us know if anything should change. Once payment is in, you\u2019ll get the final voucher with its code.`; };
 const VOU_REMIND = [[0, 'Don\u2019t remind me'], [7, '1 week before'], [14, '2 weeks before'], [30, '1 month before'], [60, '2 months before']];
 async function vouMessage(id) {
@@ -12513,6 +12521,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 579, when: '2026-11-30T13:00', added: [
+    'Confirmation voucher: the watermark now always fits on the card, centred, whatever the card’s shape.'
+  ] },
   { build: 578, when: '2026-11-30T12:00', added: [
     'Vouchers: Confirm sends a confirmation voucher before it’s paid, marked across with the code hidden, for them to check. Payment received asks how it was paid, then the real voucher goes out.',
     'Sending a voucher: add the voucher guide with it, and choose when to be reminded before it runs out.',
