@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 579;
+const APP_BUILD = 580;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -6859,6 +6859,17 @@ function vouText(v, m) { const mk = vouMsgFor(m, v.kind), studio = Settings.get(
     `Voucher: ${money(Vou.bal(v))} towards a tattoo${v.about ? ' (' + v.about + ')' : ''}.`, m.code ? `Code: ${v.code}` : '', `Redeem with ${loyArtist()} only.`, m.exp ? (v.expires_at ? `Valid until ${fmtDay(v.expires_at)}` : 'No expiry') : '',
     m.terms ? '\nTerms:\n' + (Vou.snap(v).terms || []).map(t => '\u2022 ' + t).join('\n') : '', studio ? `\n${studio}` : ''].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n').trim(); }
 /* The card and message for one voucher: only once it's paid for. */
+/* A PDF of pictures, one per page, each page the shape of its picture and A4 wide (a voucher card and the A4 pages
+   of its guide in one file). */
+function pagesPdf(cvs) { const E = new TextEncoder(), parts = [E.encode('%PDF-1.4\n')], off = []; let at = parts[0].length, n = 2; const kids = [], objs = [];
+  const push = (b) => { parts.push(b); at += b.length; };
+  for (const c of cvs) { const jpg = Uint8Array.from(atob(c.toDataURL('image/jpeg', 0.9).split(',')[1]), ch => ch.charCodeAt(0)), PW = 595.28, PH = +(PW * c.height / c.width).toFixed(2);
+    const im = ++n, ct = ++n, pg = ++n, cmd = E.encode(`q ${PW} 0 0 ${PH} 0 0 cm /I Do Q`); kids.push(pg);
+    objs.push([im, [E.encode(`<</Type/XObject/Subtype/Image/Width ${c.width}/Height ${c.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`), jpg, E.encode('\nendstream')]],
+      [ct, [E.encode(`<</Length ${cmd.length}>>\nstream\n`), cmd, E.encode('\nendstream')]], [pg, [E.encode(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${PW} ${PH}]/Contents ${ct} 0 R/Resources<</XObject<</I ${im} 0 R>>>>>>`)]]); }
+  for (const [i, bs] of [[1, [E.encode('<</Type/Catalog/Pages 2 0 R>>')]], [2, [E.encode(`<</Type/Pages/Count ${kids.length}/Kids[${kids.map(k => k + ' 0 R').join(' ')}]>>`)]], ...objs]) { off[i] = at; push(E.encode(`${i} 0 obj\n`)); bs.forEach(push); push(E.encode('\nendobj\n')); }
+  const xref = at; push(E.encode(`xref\n0 ${n + 1}\n0000000000 65535 f \n${off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size ${n + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`));
+  return new Blob(parts, { type: 'application/pdf' }); }
 /* Before it's paid: a confirmation voucher, for the buyer to check the names, message and amount. The words
    "Confirmation voucher" run across it and the code is blocked out; payment recorded, the real one goes out. */
 function vouWatermark(cv) { const w = cv.width, h = cv.height, a = Math.atan2(h, w);
@@ -6885,7 +6896,7 @@ async function vouMessage(id) {
     <div class="loy-prev vou"><img id="vm-img" alt="Voucher card"></div>
     ${conf ? '' : `<label class="toggle" style="margin-top:10px"><input type="checkbox" id="vm-wg" ${withGuide ? 'checked' : ''}><span>Send the voucher guide with it (how vouchers work, and the terms)</span></label>
       <label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="vm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+rd === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
-    <div class="qz-acts" style="margin-top:12px"><button class="btn" id="vm-copy">Copy message</button><button class="btn" id="vm-img-s">Save image</button><button class="btn primary" id="vm-send">Send</button></div>
+    <div class="qz-acts" style="margin-top:12px"><button class="btn" id="vm-copy">Copy message</button><button class="btn" id="vm-img-s">Save image</button><button class="btn" id="vm-pdf" data-tip="One PDF: the voucher, and the guide after it when that's ticked">Save PDF</button><button class="btn primary" id="vm-send">Send</button></div>
     ${v.phone ? '<button class="btn" id="vm-wa" style="width:100%;margin-top:8px">WhatsApp the message</button>' : ''}
     ${conf ? `<button class="btn primary" id="vm-paid" style="width:100%;margin-top:8px">Payment received\u2026</button>${card ? '<button class="btn" id="vm-edit" style="width:100%;margin-top:8px">Edit the card in the design studio</button>' : ''}`
       : `<button class="btn" id="vm-sent" style="width:100%;margin-top:8px">${v.sent_at ? '\u2713 Sent ' + esc(fmtDay(v.sent_at)) : 'Mark as sent'}</button>
@@ -6897,10 +6908,14 @@ async function vouMessage(id) {
   const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); }, name = conf ? `Voucher-confirmation-${v.code}.png` : `Voucher-${v.code}.png`;
   const msgText = () => conf ? vouConfText(v) : vouText(v, m);
   /* the card, and the guide's pages when that's ticked */
+  const guideOn = () => !conf && !!$('#vm-wg', o)?.checked;
+  const guidePages = async () => { try { return await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg('vou_guide')), GUIDES.vou.title); } catch { return []; } };
   const allFiles = async () => { const fl = [await canvasFile(await cv0, name)];
-    if (!conf && $('#vm-wg', o)?.checked) { try { const pages = await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg('vou_guide')), GUIDES.vou.title); for (const pg of pages) fl.push(new File([await new Promise(r => pg.cv.toBlob(r, 'image/png'))], pg.name, { type: 'image/png' })); } catch {} }
+    if (guideOn()) for (const pg of await guidePages()) fl.push(new File([await new Promise(r => pg.cv.toBlob(r, 'image/png'))], pg.name, { type: 'image/png' }));
     return fl; };
-  o.addEventListener('change', async (e) => { if (e.target.id === 'vm-wg') return Settings.set('vou_send_guide', e.target.checked ? '1' : '');
+  /* the guide goes out in the artist's name: before it does, a reminder to read it and the voucher through */
+  const checked = async () => !guideOn() || await ask('Have you read it all through?\n\nBefore it goes out, read the voucher guide, its terms and conditions, and the voucher\u2019s own text. Check they match your voucher settings: the amount, how long it lasts, what happens to what\u2019s left over, and the rest. Tap OK once you have.');
+  o.addEventListener('change', async (e) => { if (e.target.id === 'vm-wg') { if (e.target.checked) toast('Read the guide and the voucher through before sending: they should match your settings.', 3200); return Settings.set('vou_send_guide', e.target.checked ? '1' : ''); }
     if (e.target.id === 'vm-rd') { v.remind_days = +e.target.value; await DB.run('UPDATE vouchers SET remind_days = ? WHERE id = ?', [v.remind_days, v.id]); toast(v.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); } });
   o.addEventListener('click', async (e) => { const t = e.target;
     if (t.closest('#vm-close')) return close();
@@ -6910,9 +6925,13 @@ async function vouMessage(id) {
     if (t.closest('#vm-guide')) { close(); location.hash = 'vou-guide'; return; }
     if (t.closest('#vm-look')) { close(); VOUV.tab = 'card'; location.hash = 'more'; setTimeout(() => { location.hash = 'vouchers'; }, 0); return; }
     if (t.closest('#vm-copy')) { try { await navigator.clipboard.writeText(msgText()); toast('Message copied.'); } catch { await askText('Copy this:', msgText()); } return; }
-    if (t.closest('#vm-img-s')) return saveFiles(await allFiles());
+    if (t.closest('#vm-img-s')) { if (!await checked()) return; return saveFiles(await allFiles()); }
+    if (t.closest('#vm-pdf')) { if (!await checked()) return; toast('Preparing\u2026');
+      const cvs = [await cv0, ...(guideOn() ? (await guidePages()).map(pg => pg.cv) : [])];
+      const f = new File([pagesPdf(cvs)], name.replace(/\.png$/, '') + (guideOn() ? '-with-guide' : '') + '.pdf', { type: 'application/pdf' });
+      return saveFiles([f]); }
     if (t.closest('#vm-wa')) { open(`https://wa.me/${String(v.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(msgText())}`, '_blank', 'noopener'); return; }
-    if (t.closest('#vm-send')) { const fls = await allFiles();
+    if (t.closest('#vm-send')) { if (!await checked()) return; const fls = await allFiles();
       try { if (navigator.canShare?.({ files: fls })) { await navigator.share({ files: fls, title: conf ? 'Confirmation voucher' : vouFill(vouMsgFor(m, v.kind).title, v), text: msgText() }); if (!conf && !v.sent_at) { v.sent_at = ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); } return; } } catch (err) { if (err.name === 'AbortError') return; }
       return shareText(msgText(), 'Message copied.'); } }); }
 /* Vouchers > Card: the default card or custom ones per kind, and each kind's wording. */
@@ -12521,6 +12540,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 580, when: '2026-11-30T14:00', added: [
+    'Vouchers: Save PDF puts the voucher, and the voucher guide when it’s ticked, into one PDF.',
+    'Sending the guide with a voucher first asks you to read it and the voucher through, so the terms and wording match your settings.'
+  ], test: ['Record a payment, tick the guide and Save PDF. Is it one PDF with the voucher then the guide?'] },
   { build: 579, when: '2026-11-30T13:00', added: [
     'Confirmation voucher: the watermark now always fits on the card, centred, whatever the card’s shape.'
   ] },
