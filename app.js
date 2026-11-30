@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 581;
+const APP_BUILD = 582;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -438,7 +438,9 @@ const MIGRATIONS = [
   /* Vouchers: the studio's share of what's left over (only the artist's share goes as the tip or to charity), and
      how many days before it runs out to be reminded (null: the usual two weeks, 0: never) */
   `ALTER TABLE vouchers ADD COLUMN left_studio REAL;
-   ALTER TABLE vouchers ADD COLUMN remind_days INTEGER;`
+   ALTER TABLE vouchers ADD COLUMN remind_days INTEGER;`,
+  /* Loyalty rewards, like vouchers: how many days before one runs out to be reminded (null: two weeks, 0: never) */
+  `ALTER TABLE loyalty_rewards ADD COLUMN remind_days INTEGER;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -1659,6 +1661,8 @@ const VIEWS = {
           ${loyRows.map(r => `<label class="toggle"><input type="checkbox" data-bloy="${r.id}" ${loySel.has(r.id) ? 'checked' : ''}><span><b>${esc(Loy.rLabel(r))}</b>${Loy.old(r) ? ' <span class="loy-old" data-tip="Earned under an older version of your loyalty program: it keeps the rules it was earned under">older program</span>' : ''} <span class="muted">${esc(r.code || '')}${r.expires_at ? ' · until ' + esc(fmtDay(r.expires_at)) : ''}</span></span></label>`).join('')}
           ${loySel.size ? `<div class="muted" style="font-size:13px">Takes off ${money(off)}: ${money(Math.max(0, loyPrice() - off))} instead of ${money(loyPrice())}.</div>` : ''}${claim}</div>`; };
       $('#b-loy')?.addEventListener('click', async (e) => { if (!e.target.closest('#b-loy-claim')) return; const code = ($('#b-loy-code')?.value || '').trim().toUpperCase(); if (!code) return toast('Type the code on their card.');
+        const lx = await DB.one(`SELECT * FROM loyalty_rewards WHERE upper(code) = ? AND status = 'void' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);   /* a cancelled reward: why, and the choice */
+        if (lx) { if (!await loyReinstate(lx)) return; if (lx.client_id && lx.client_id !== clientId) return toast('Reinstated. It belongs to another client: use it on their booking.', 3200); if (lx.client_id === clientId) { loyDraw(); return toast('Reinstated: tick it to use it.', 2200); } }
         const r = await DB.one(`SELECT id FROM loyalty_rewards WHERE upper(code) = ? AND client_id IS NULL AND prog LIKE '%"anyone":true%' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);
         if (!r) { const cx = await DB.one(`SELECT * FROM vouchers WHERE upper(code) = ? AND status = 'void'`, [code]);   /* a cancelled voucher: why, and the choice */
           if (cx) { if (!await vouReinstate(cx)) return; if (cx.client_id && cx.client_id !== clientId) return toast('Reinstated. It belongs to another client: use it on their booking.', 3200); }
@@ -2698,6 +2702,7 @@ const VIEWS = {
             <tbody>${rows.map(r => `<tr class="${r.state !== 'open' ? 'done' : ''}">${COLS.map(([k]) => `<td class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'loy-' + r.state : ''}">${esc(cellR(r, k))}</td>`).join('')}
               <td class="c-act nw"><label class="loy-sent" data-tip="Sent to the client"><input type="checkbox" data-lsentc="${r.id}" ${r.sent_at ? 'checked' : ''}><span>Sent</span></label>${r.state === 'open' && (r.kind === 'item' || r.alt_id || Loy.snap(r).tiers?.length > 1) ? `<button class="btn small" data-lgive="${r.id}" data-tip="${r.kind === 'item' ? 'Give them the product' : 'They choose the product instead of the tattoo discount'}">${r.kind === 'item' ? 'Hand over' : 'Take product'}</button>` : ''}${r.state === 'open' ? `<button class="btn small primary" data-lmsg="${r.id}" data-tip="The card and message telling them about it">Send</button>` : ''}${r.state === 'open' && Loy.snap(r).pass ? `<button class="btn small" data-lpass="${r.id}" data-tip="Give this reward to another client">Pass on</button>` : ''}
                 ${r.state === 'open' ? `<button class="btn small" data-lvoid="${r.id}" data-tip="Cancel this reward (kept in the list)">Cancel</button>` : ''}
+                ${r.state === 'void' && !(r.expires_at && r.expires_at < ymd(new Date())) ? `<button class="btn small" data-lrein="${r.id}" data-tip="Open it again${r.del_reason ? ': it was cancelled because ' + esc(r.del_reason) : ''}">Reinstate</button>` : ''}
                 ${r.state === 'deleted' ? `<button class="btn small" data-lrest="${r.id}" ${r.expires_at && r.expires_at < ymd(new Date()) && !r.used_booking ? 'disabled data-tip="It has run out, so it can’t come back"' : 'data-tip="Put it back as it was"'}>Restore</button>` : `<button class="mini del" data-ldel="${r.id}" aria-label="Delete" data-tip="Delete: kept under Deleted, with your reason"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}</td></tr>`).join('')}</tbody></table></div>`
           : `<div class="empty muted">${all.length ? 'Nothing matches.' : 'No rewards yet. They’re earned when a tattoo is marked completed, by the rules in Program, or create one with +.'}</div>`}`;
         const qi = $('#loy-q'); qi.oninput = async () => { LOYV.q = qi.value; const at = qi.selectionStart; await drawR(); const n2 = $('#loy-q'); n2.focus(); try { n2.setSelectionRange(at, at); } catch {} }; };
@@ -2769,7 +2774,9 @@ const VIEWS = {
         if (g('lpass')) { const id = +g('lpass'), r = await DB.one('SELECT client_id FROM loyalty_rewards WHERE id = ?', [id]); const to = await Loy.pickClient('Pass this reward on to'); if (!to) return;
           if (to === r?.client_id) return toast('They already hold it.');
           await DB.run('UPDATE loyalty_rewards SET passed_from = coalesce(passed_from, client_id), client_id = ? WHERE id = ?', [to, id]); toast('Reward passed on.', 1600); return drawR(); }
-        if (g('lvoid')) { setTimeout(() => Loy.left(), 400); if (!await ask('Cancel this reward?\n\nIt stays in the list as Cancelled and can’t be used.')) return; await DB.run(`UPDATE loyalty_rewards SET status = 'void' WHERE id = ?`, [+g('lvoid')]); return drawR(); }
+        if (g('lvoid')) { setTimeout(() => Loy.left(), 400); const why = await askText('Cancel this reward?\n\nIt stays in the list as Cancelled and can’t be used. Say why (it’s kept with it):', ''); if (why == null) return;
+          await DB.run(`UPDATE loyalty_rewards SET status = 'void', del_reason = ? WHERE id = ?`, [why.trim() || null, +g('lvoid')]); return drawR(); }
+        if (g('lrein')) { const r0 = await DB.one('SELECT * FROM loyalty_rewards WHERE id = ?', [+g('lrein')]); if (r0 && await loyReinstate(r0)) { Loy.left(); return drawR(); } return; }
         if (g('ldel')) { const id = +g('ldel'), why = await askText('Why are you deleting this reward?\n\nIt moves to Deleted with your reason, and can be restored from there while it hasn\u2019t run out.', ''); if (why == null) return;
           const r0 = await DB.one('SELECT status FROM loyalty_rewards WHERE id = ?', [id]); await DB.run(`UPDATE loyalty_rewards SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [r0?.status || 'open', ymd(new Date()), why.trim() || null, id]);
           Loy.left(); toast('Reward deleted. It\u2019s kept under Deleted.', 2200); return drawR(); }
@@ -7296,6 +7303,10 @@ async function loyGuidePages(parts, title = 'Our rewards, explained') {
 async function loyBday(cid, day) { const c = Loy.cfg();
   const had = await DB.one(`SELECT id FROM loyalty_rewards WHERE client_id = ? AND src = 'bday' AND status != 'deleted' AND issued_at >= date(?, '-31 days')`, [cid, day]);
   return had?.id || await Loy.give(cid, c, { src: 'bday', how: 'bday' }); }
+/* A cancelled reward, as with a voucher: why, then reinstate it or leave it cancelled. Resolves true when reinstated. */
+async function loyReinstate(r) { const why = r.del_reason || 'No reason was given.';
+  if (!await ask(`Reinstate reward ${r.code || ''}?\n\nIt was cancelled. Reason: ${why}\n\nOK opens it again so it can be used; Cancel leaves it cancelled (declined).`)) { toast('Left cancelled.', 1400); return false; }
+  await DB.run(`UPDATE loyalty_rewards SET status = 'open', del_reason = ? WHERE id = ?`, [`Reinstated ${ymd(new Date())}, was: ${why}`, r.id]); toast('Reward reinstated.', 1600); return true; }
 async function loyMessage(rid) {
   const r = await DB.one(`SELECT l.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM loyalty_rewards l LEFT JOIN clients h ON h.id = l.client_id LEFT JOIN clients f ON f.id = l.from_client WHERE l.id = ?`, [rid]);
   if (!r) return; r.fromName = r.ff != null ? fullName({ first_name: r.ff, last_name: r.fl }) : '';
@@ -7303,7 +7314,9 @@ async function loyMessage(rid) {
   o.innerHTML = `<div class="card rc-card loy-msg"><h2>Reward message</h2>
     <p class="muted" style="margin:-4px 0 10px">${esc([r.first, r.last].filter(Boolean).join(' ') || 'No client')} \u00b7 ${esc(Loy.rLabel(r))}${Loy.old(r) ? ' \u00b7 older program' : ''}</p>
     <div class="loy-prev"><img id="lm-img" alt="Reward card"></div>
-    <div class="qz-acts" style="margin-top:12px"><button class="btn" id="lm-copy">Copy message</button><button class="btn" id="lm-img-s">Save image</button><button class="btn primary" id="lm-send">Send</button></div>
+    <label class="toggle" style="margin-top:10px"><input type="checkbox" id="lm-wg" ${Settings.get('loy_send_guide') === '1' ? 'checked' : ''}><span>Send the program guide with it (how the rewards work, and the terms)</span></label>
+    ${r.expires_at && r.status === 'open' && !r.used_booking ? `<label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="lm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+(r.remind_days ?? 14) === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+    <div class="qz-acts" style="margin-top:12px"><button class="btn" id="lm-copy">Copy message</button><button class="btn" id="lm-img-s">Save image</button><button class="btn" id="lm-pdf" data-tip="One PDF: the reward card, and the program guide after it when that's ticked">Save PDF</button><button class="btn primary" id="lm-send">Send</button></div>
     ${r.phone ? `<button class="btn" id="lm-wa" style="width:100%;margin-top:8px">WhatsApp the message</button>` : ''}
     <button class="btn" id="lm-sent" style="width:100%;margin-top:8px">${r.sent_at ? '\u2713 Sent ' + esc(fmtDay(r.sent_at)) : 'Mark as sent to the client'}</button>
     <button class="btn" id="lm-guide" style="width:100%;margin-top:8px" data-tip="The program explained in plain words, to send with it">Program guide\u2026</button>
@@ -7311,17 +7324,26 @@ async function loyMessage(rid) {
     <button class="btn" id="lm-close" style="width:100%;margin-top:8px">Close</button></div>`;
   document.body.appendChild(o);
   const cv0 = loyRender(r, m); cv0.then(async cv => { const b = await new Promise(res => cv.toBlob(res, 'image/png')); url = URL.createObjectURL(b); const im = $('#lm-img', o); if (im) im.src = url; });
-  const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); };
-  o.addEventListener('click', async (e) => { const t = e.target, name = `Reward-${r.code || 'card'}.png`;
+  const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); }, name = `Reward-${r.code || 'card'}.png`;
+  /* as with a voucher: the guide's pages with the card when ticked, and a reminder to read it all through first */
+  const guideOn = () => !!$('#lm-wg', o)?.checked, guidePages = async () => { try { return await loyGuidePages(loyGuideFinal(Loy.cfg()), GUIDES.loy.title); } catch { return []; } };
+  const allFiles = async () => { const fl = [await canvasFile(await cv0, name)]; if (guideOn()) for (const pg of await guidePages()) fl.push(new File([await new Promise(res => pg.cv.toBlob(res, 'image/png'))], pg.name, { type: 'image/png' })); return fl; };
+  const checked = async () => !guideOn() || await ask('Have you read it all through?\n\nBefore it goes out, read the program guide, its terms and conditions, and the reward\u2019s own text. Check they match your loyalty settings: the reward, how long it lasts, who can use it, and the rest. Tap OK once you have.');
+  const sent = async () => { if (!r.sent_at) { await Loy.markSent(r.id, true); r.sent_at = ymd(new Date()); const b = $('#lm-sent', o); if (b) b.textContent = '\u2713 Sent ' + fmtDay(r.sent_at); homeLoy(); } };
+  o.addEventListener('change', async (e) => { if (e.target.id === 'lm-wg') { if (e.target.checked) toast('Read the guide and the reward through before sending: they should match your settings.', 3200); return Settings.set('loy_send_guide', e.target.checked ? '1' : ''); }
+    if (e.target.id === 'lm-rd') { r.remind_days = +e.target.value; await DB.run('UPDATE loyalty_rewards SET remind_days = ? WHERE id = ?', [r.remind_days, r.id]); toast(r.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); homeLoy(); } });
+  o.addEventListener('click', async (e) => { const t = e.target;
     if (t.closest('#lm-close')) return close();
     if (t.closest('#lm-sent')) { await Loy.markSent(r.id, !r.sent_at); r.sent_at = r.sent_at ? null : ymd(new Date()); t.closest('#lm-sent').textContent = r.sent_at ? '\u2713 Sent ' + fmtDay(r.sent_at) : 'Mark as sent to the client'; toast(r.sent_at ? 'Marked as sent.' : 'Not sent yet.', 1200); homeLoy(); return; }
     if (t.closest('#lm-guide')) { close(); location.hash = 'loy-guide'; return; }
     if (t.closest('#lm-look')) { close(); LOYV.tab = 'program'; LOYV.ptab = 'message'; location.hash = 'more'; setTimeout(() => { location.hash = 'loyalty'; }, 0); return; }
     if (t.closest('#lm-copy')) { try { await navigator.clipboard.writeText(loyText(r, m)); toast('Message copied.'); } catch { await askText('Copy this:', loyText(r, m)); } return; }
-    if (t.closest('#lm-img-s')) return saveFiles([await canvasFile(await cv0, name)]);
+    if (t.closest('#lm-img-s')) { if (!await checked()) return; return saveFiles(await allFiles()); }
+    if (t.closest('#lm-pdf')) { if (!await checked()) return; toast('Preparing\u2026'); const cvs = [await cv0, ...(guideOn() ? (await guidePages()).map(pg => pg.cv) : [])];
+      return saveFiles([new File([pagesPdf(cvs)], name.replace(/\.png$/, '') + (guideOn() ? '-with-guide' : '') + '.pdf', { type: 'application/pdf' })]); }
     if (t.closest('#lm-wa')) { const tel = String(r.phone || '').replace(/\D/g, ''); open(`https://wa.me/${tel}?text=${encodeURIComponent(loyText(r, m))}`, '_blank', 'noopener'); return; }
-    if (t.closest('#lm-send')) { const f = await canvasFile(await cv0, name);
-      try { if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], title: loyFill(m.title, r, m), text: loyText(r, m) }); } catch (err) { if (err.name === 'AbortError') return; }
+    if (t.closest('#lm-send')) { if (!await checked()) return; const fls = await allFiles();
+      try { if (navigator.canShare?.({ files: fls })) { await navigator.share({ files: fls, title: loyFill(m.title, r, m), text: loyText(r, m) }); return sent(); } } catch (err) { if (err.name === 'AbortError') return; }
       return shareText(loyText(r, m), 'Message copied.'); } });
 }
 
@@ -7558,8 +7580,13 @@ const todayHidden = () => { try { const v = JSON.parse(Settings.get('today_hidde
 async function homeLoy() { const el = $('#home-loy'); if (!el) return;
   let rows = []; try { rows = await DB.all(`SELECT r.*, h.first_name, h.last_name, f.first_name AS ff, f.last_name AS fl FROM loyalty_rewards r JOIN clients h ON h.id = r.client_id LEFT JOIN clients f ON f.id = r.from_client
     WHERE r.sent_at IS NULL AND r.status = 'open' AND r.used_booking IS NULL AND (r.expires_at IS NULL OR r.expires_at >= date('now')) ORDER BY r.issued_at DESC, r.id DESC LIMIT 12`); } catch { return; }
-  if (!rows.length) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="card"><h2>Rewards to send ${help('Clients who earned a loyalty reward. Send them their card, then tick Sent to take it off here; the date is kept in Loyalty.')}</h2><div class="card list flush">${rows.map(r => `<div class="c-row loy-note-row">
+  let soon = []; try { soon = await DB.all(`SELECT r.*, h.first_name, h.last_name FROM loyalty_rewards r JOIN clients h ON h.id = r.client_id WHERE r.sent_at IS NOT NULL AND r.status = 'open' AND r.used_booking IS NULL
+    AND coalesce(r.remind_days, 14) > 0 AND r.expires_at BETWEEN date('now') AND date('now', '+' || coalesce(r.remind_days, 14) || ' days') ORDER BY r.expires_at LIMIT 12`); } catch {}
+  const soonHtml = soon.length ? `<div class="card"><h2>Rewards running out ${help('Rewards already sent that run out soon (each one\u2019s reminder is set when you send it). Send it again as a reminder.')}</h2><div class="card list flush">${soon.map(r => `<div class="c-row loy-note-row">
+      <span class="ico-c">${ICON.loyalty}</span><span class="c-main"><span class="c-n">${esc(fullName(r))} \u00b7 ${esc(Loy.rLabel(r))}</span><span class="muted c-sub">Runs out ${esc(fmtDay(r.expires_at))}${r.code ? ' \u00b7 ' + esc(r.code) : ''}</span></span>
+      <button class="btn small" data-hlsend="${r.id}" data-tip="Remind them with the card">Send</button></div>`).join('')}</div></div>` : '';
+  if (!rows.length) { el.innerHTML = soonHtml; el.onclick = (e) => { const s0 = e.target.closest('[data-hlsend]'); if (s0) loyMessage(+s0.dataset.hlsend); }; return; }
+  el.innerHTML = soonHtml + `<div class="card"><h2>Rewards to send ${help('Clients who earned a loyalty reward. Send them their card, then tick Sent to take it off here; the date is kept in Loyalty.')}</h2><div class="card list flush">${rows.map(r => `<div class="c-row loy-note-row">
       <span class="ico-c">${ICON.loyalty}</span><span class="c-main"><span class="c-n">${esc(fullName(r))} \u00b7 ${esc(Loy.rLabel(r))}</span>
         <span class="muted c-sub">${LOY_SRC[r.src] ? LOY_SRC[r.src] : r.src === 'thanks' ? 'A thank-you for their tattoo' : r.src === 'spend' ? 'For what they spent' : r.ff != null ? 'For sending ' + esc(fullName({ first_name: r.ff, last_name: r.fl })) : 'Earned'} \u00b7 ${esc(fmtDay(r.issued_at))}</span></span>
       <button class="btn small primary" data-hlsend="${r.id}">Send</button><button class="btn small" data-hlsent="${r.id}" data-tip="Sent to the client: take it off here">Sent \u2713</button></div>`).join('')}</div></div>`;
@@ -12540,6 +12567,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 582, when: '2026-11-30T16:00', added: [
+    'Loyalty, like vouchers: send the program guide with a reward, Save PDF puts the card and guide in one file, and you’re reminded to read them through first. Sharing marks it as sent.',
+    'Each reward can remind you before it runs out: they show under Rewards running out on Home.',
+    'Cancelling a reward asks why. A cancelled one can be reinstated from the list, or by typing its code on a booking.'
+  ], test: ['Send a reward with the guide ticked and Save PDF. Then cancel it with a reason and reinstate it.'] },
   { build: 581, when: '2026-11-30T15:00', added: [
     'Confirmation vouchers can include the voucher guide too, in the same PDF, with the reminder to read it through first.'
   ] },
