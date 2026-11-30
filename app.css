@@ -1738,7 +1738,7 @@ textarea.ff-i { resize: none; }
 .tt-qb svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .tt-qb b { font: 700 10px var(--ui); color: var(--teal); }
 .tt-qb:hover { background: rgba(255,255,255,.06); } .tt-qb.on { background: rgba(31,182,166,.2); color: var(--teal); }
 .tt-qsep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--line); } .tt-qadd { color: var(--ink2); }
-.tt-qse { max-width: 440px; width: 100%; max-height: 86dvh; overflow-y: auto; }
+.tt-qse { max-width: 440px; width: 100%; max-height: 86dvh; overflow-y: auto; --qse-pad: 14px; }
 .tt-qrows { display: flex; flex-direction: column; gap: 2px; } .tt-qrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 9px; background: none; color: var(--ink); font: 500 13px var(--ui); text-align: left; cursor: pointer; }
 .tt-qrow:hover { background: rgba(255,255,255,.05); } .tt-qrow > span:nth-child(2), .tt-qrow > span:first-child:not(.tt-qri) { flex: 1; } .tt-qri { width: 26px; display: grid; place-items: center; color: var(--ink2); } .tt-qri svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; } .tt-qri b { font: 700 10px var(--ui); color: var(--teal); }
 .tt-qsw { width: 30px; height: 17px; border-radius: 9px; background: rgba(255,255,255,.15); position: relative; flex: none; } .tt-qsw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 13px; height: 13px; border-radius: 50%; background: #cfd6d8; transition: left .15s; }
@@ -1751,7 +1751,8 @@ textarea.ff-i { resize: none; }
 .dz-qstrip .dz-qf b { font-size: 14px; font-weight: 400; color: var(--ink); }
 .dz-ed:not([data-hide~="qs"]) .dz-stage > .dz-rail { top: 56px; transform: none; max-height: calc(100% - 66px); overflow-y: auto; scrollbar-width: none; }
 @media (min-width: 701px) { .dz-ed:not([data-hide~="qs"]) .dz-stage > .dz-rail { max-height: calc(100% - 260px); } }
-@media (max-width: 700px) { .dz-ed .dz-qstrip { max-width: calc(100% - 150px); } }
+.dz-ed .dz-qstrip { flex-wrap: wrap; overflow: visible; }   /* the design studio's strip wraps rather than hiding its end (and its +) off to the side */
+@media (max-width: 700px) { .dz-ed .dz-qstrip { max-width: calc(100% - 20px); } }   /* phones: the strip takes the width; the zoom box moves under it */
 .dz-ed[data-hide~="qs"] #dz-qstrip, .dz-ed[data-hide~="rail"] #dz-rail, .dz-ed[data-hide~="ctx"] .dz-ctxw, .dz-ed[data-hide~="side"] #dz-side, .dz-ed[data-hide~="zoom"] .dz-zoom { display: none !important; }
 /* The selection strip in the simulator's button style */
 .dz-ctx .dz-ib { border-radius: 9px; } .dz-ctx .dz-ib:hover:not(:disabled) { background: rgba(255,255,255,.06); } .dz-ctx .dz-ib.on { background: rgba(31,182,166,.2); color: var(--teal); }
@@ -3052,7 +3053,8 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .inv-ph-row { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; } .inv-ph { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 14px; } .inv-ph-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .inv-ph-i.big.so-ph { width: min(34vw, 22vh, 200px); height: min(34vw, 22vh, 200px); flex: none; }   /* count one at a time: as big as the card allows, the keypad still in view */
 @media (max-width: 520px) { .stt-list .c-row { flex-wrap: wrap; row-gap: 8px; } #stk .stt-list .c-row > .c-main { flex: 1 1 calc(100% - 80px); min-width: 0; } .stt-list .c-row > .ivc { margin-left: auto; } }   /* stock take on phones: photo and name, the count under them */
-:root { --app-build: 593; }
+.tt-qse > .row:first-child { position: sticky; top: calc(-1 * var(--qse-pad, 16px)); z-index: 2; background: inherit; margin: calc(-1 * var(--qse-pad, 16px)) calc(-1 * var(--qse-pad, 16px)) 0; padding: var(--qse-pad, 16px) var(--qse-pad, 16px) 8px; }   /* quick strip window: Default and Done stay in view while the list scrolls */
+:root { --app-build: 594; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

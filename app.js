@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 593;
+const APP_BUILD = 594;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12766,6 +12766,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 594, when: '2026-12-01T02:30', added: [
+    'Mind map as text or PDF has moved to Saving in the panel on the right, with the other ways to save, when a mind map box is selected.',
+    'Design studio quick strip on phones and tablets: it wraps onto a second row instead of hiding its end (and its + button), the tools move down to clear it, and Default and Done stay in view in its + window.'
+  ], test: ['Select a mind map box: is Mind map as text in Saving? On your phone, fill the quick strip: can you reach every button and the +?'] },
   { build: 593, when: '2026-12-01T02:00', added: [
     'Design studio quick strip: it shows only the tools the open design has. In the Sketchpad and sticky notes, Select, Text, Shape, Pen, Pencil and Edit nodes step aside with no gaps left, and come back in your other designs. Its + window lists only what works here.'
   ], test: ['Open a sketch, then a post. Does each strip show only tools that work there, with no gaps?'] },

@@ -3216,9 +3216,10 @@ DZ.edit = async (id) => {
       l[kk] = v; if (kk === 'fill' || kk === 'c') l.fm = 'solid'; if (key === 'stroke' && v !== 'none' && kk === 'stroke' && !l.sw) l.sw = 4; }
     changed(true); };
   const mmPicked = () => (many() ? picked() : [layer()]).filter(l => l?.mm);
-  const drawCtx = () => { drawCtx0(); const b = $('#dz-ctx'); if (!b || toolOn() || !mmPicked().length || b.querySelector('[data-mmtext]')) return;
-    b.insertAdjacentHTML('afterbegin', `<button class="dz-ib dz-mmtext" data-mmtext data-tip="Mind map as text: ${mmPicked().length === 1 ? 'the whole map' : 'these boxes'}, written out to read or paste into an AI" aria-label="Mind map as text"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/></svg></button><i class="dz-csep"></i>`); };
-  $('#dz-ctx')?.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; if (!dzMmText(doc.layers, mmPicked()).text) return toast('Pick a mind map box first.'); dzMmTextShow(doc.layers, mmPicked(), (name || 'mind-map') + '-text'); });
+  const drawCtx = () => drawCtx0();
+  /* Mind map as text or PDF: in the side panel's Saving, with the other ways to save, when a mind map box is selected */
+  const mmSaveBtn = () => mmPicked().length ? dzIB('data-mmtext', '<path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/>', `Mind map as text or PDF: ${mmPicked().length === 1 ? 'the whole map' : 'these boxes'}, to read, paste into an AI or save`) : '';
+  side.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; if (!dzMmText(doc.layers, mmPicked()).text) return toast('Pick a mind map box first.'); dzMmTextShow(doc.layers, mmPicked(), (name || 'mind-map') + '-text'); });
   $('#dz-ctx')?.addEventListener('input', (e) => { if (e.target.dataset?.mmtitle == null) return; const l = layer(); if (!l?.mm) return; l.mm.title = e.target.value; redraw(); changed(); });   /* a picture idea's heading, as it's typed */
   const drawCtx0 = () => { const b = $('#dz-ctx'); if (!b) return; const l = layer(), sl = b.scrollLeft, sep = '<i class="dz-csep"></i>';
     if (many() && !toolOn() && !cut && !nodes && !cropping) { cpop = null; const L = picked(), n = L.length, dis = n ? '' : 'disabled', all = (f) => n && L.every(f);
@@ -3451,7 +3452,7 @@ DZ.edit = async (id) => {
         <p class="muted" style="font-size:11px;margin:-2px 0 6px">Size and Rotate work on all of them together, around their middle. Let go and they start again from 100% and 0°.</p>`,
         { fold: true, open: true, hint: `${n} items` }) : ''}
       ${fsec('Saving', `<div class="dz-tb">${dzIB(`data-mact="refs" ${dis}`, 'refs', 'Save to references')}${dzIB(`data-mact="png" ${dis}`, 'png', 'Save as PNG')}
-        ${n ? dzIB('data-mact="svg"', 'svg', vecOnly(L.map(l => l.id)) ? 'Save as SVG' : 'Save as SVG (as a picture: not all vector shapes)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets') : ''}${dzIB(`data-mact="stencil" ${dis}`, 'stencil', 'Make a stencil')}</div>`)}`;
+        ${n ? dzIB('data-mact="svg"', 'svg', vecOnly(L.map(l => l.id)) ? 'Save as SVG' : 'Save as SVG (as a picture: not all vector shapes)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets') : ''}${dzIB(`data-mact="stencil" ${dis}`, 'stencil', 'Make a stencil')}${mmSaveBtn()}</div>`)}`;
   };
   const drawEdit = () => {
     if (cont) { side.innerHTML = contPanel(); return; }
@@ -3595,7 +3596,7 @@ DZ.edit = async (id) => {
       ${fsec('Rotation and opacity', `${slider('rot', 'Rotation', -180, 180, 1, Math.round(l.rot || 0), v => v + '°')}
         ${slider('op', 'Opacity', 0, 1, 0.05, l.op ?? 1, v => Math.round(v * 100) + '%')}`, { fold: true, hint: `${Math.round(l.rot || 0)}° · ${Math.round((l.op ?? 1) * 100)}%` })}
       ${fsec('Saving', `<div class="dz-tb">${dzIB('data-mact="refs"', 'refs', 'Save to references')}${dzIB('data-mact="png"', 'png', 'Save as PNG')}
-        ${dzIB('data-mact="svg"', 'svg', vecOnly([l.id]) ? 'Save as SVG' : 'Save as SVG (as a picture: not a vector shape)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets')}${dzIB('data-mact="stencil"', 'stencil', 'Make a stencil')}</div>
+        ${dzIB('data-mact="svg"', 'svg', vecOnly([l.id]) ? 'Save as SVG' : 'Save as SVG (as a picture: not a vector shape)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets')}${dzIB('data-mact="stencil"', 'stencil', 'Make a stencil')}${mmSaveBtn()}</div>
         ${l.t !== 'image' || l.crop || l.r ? `<button class="btn small" data-mact="merge" style="margin-top:4px">Turn into a picture</button>` : ''}`, { fold: true })}`;
   };
   const select = (idv) => { if (idv !== sel) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); } sel = idv; panel = null; picks = new Set(); picking = false; placeSel(); drawSide(); };
@@ -5386,13 +5387,14 @@ DZ.edit = async (id) => {
         const Zb = vis(zoom) ? zoom.getBoundingClientRect() : null;
         for (const el of [mods, xf]) { if (!vis(el)) continue; const E = el.getBoundingClientRect(); if (hit(E, Zb)) y = Math.max(y, Zb.bottom - S0.top + 6);
           set(el, { top: y + 'px', bottom: 'auto' }); y += el.offsetHeight + 6; }
+        if (vis(rail) && Q) { const R = rail.getBoundingClientRect(); if (hit(R, Q) && R.top < Q.bottom + 6) set(rail, { top: Q.bottom - S0.top + 6 + 'px' }); }   /* a strip on two rows pushes the rail down */
         if (vis(rail)) { const top = rail.getBoundingClientRect().top - S0.top; set(rail, { maxHeight: Math.max(80, S0.height - base - top - 4) + 'px', overflowY: 'auto', scrollbarWidth: 'none', flexWrap: 'nowrap' }); }
         return; }
       for (const el of [zoom, mods, xf]) { if (!vis(el)) continue; set(el, { left: '10px', right: 'auto', top: 'auto', bottom: base + 'px' }); base += el.offsetHeight + 6; }
       if (vis(rail)) { const qs = $('#dz-qstrip'), top = vis(qs) ? qs.getBoundingClientRect().bottom - S0.top + 6 : 10;
         set(rail, { top: top + 'px', transform: 'none', maxHeight: Math.max(80, S0.height - base - top - 4) + 'px', overflowY: 'auto', scrollbarWidth: 'thin', flexWrap: 'nowrap' }); } }); };
     if ('ResizeObserver' in window) { const ro = new ResizeObserver(() => gone() || dzLay()); ros.push(ro); ro.observe(stage);
-      setTimeout(() => { for (const el of [stage.querySelector('.dz-zoom'), $('#dz-mods'), $('#dz-xf'), $('#dz-side'), $('#sk-bar'), stage.querySelector('.sk-pop')]) if (el) ro.observe(el); dzLay(); }, 0); }
+      setTimeout(() => { for (const el of [stage.querySelector('.dz-zoom'), $('#dz-qstrip'), $('#dz-mods'), $('#dz-xf'), $('#dz-side'), $('#sk-bar'), stage.querySelector('.sk-pop')]) if (el) ro.observe(el); dzLay(); }, 0); }
     addEventListener('resize', () => gone() || dzLay(), on);
     /* full screen settles over a few frames: fit again once it has */
     const settle = () => { if (gone()) return; dzLay(); setTimeout(dzLay, 120); setTimeout(dzLay, 400); setTimeout(dzLay, 1000); };
