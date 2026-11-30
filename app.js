@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 596;
+const APP_BUILD = 597;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -692,6 +692,46 @@ const Media = {
   }
 };
 
+/* Crop a photo to a square before it's saved: drag to move it, pinch, scroll or the slider to zoom. Zooming out past
+   the edges leaves white round it, so a whole product can fit. o.round shows a round guide (client photos show round).
+   Resolves a JPEG blob o.out px square, or null if cancelled. */
+async function photoCrop(file, o = {}) {
+  const out = o.out || 640, bmp = await createImageBitmap(file), iw = bmp.width, ih = bmp.height;
+  const w = document.createElement('div'); w.id = 'crop-dlg';
+  w.innerHTML = `<div class="card crop-card"><h2 style="margin:0 0 4px">${esc(o.title || 'Fit the photo')}</h2><p class="muted" style="margin:0 0 10px;font-size:13px">Drag to move it; pinch, scroll or slide to zoom.</p>
+    <div class="crop-box${o.round ? ' round' : ''}"><canvas></canvas></div>
+    <div class="row crop-zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M8 11h6M20 20l-4.5-4.5"/></svg><input type="range" min="0" max="1000" value="0" aria-label="Zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M8 11h6M11 8v6M20 20l-4.5-4.5"/></svg></div>
+    <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-cr="x">Cancel</button><button class="btn" data-cr="fit" data-tip="Show the whole photo">Whole photo</button><span style="flex:1"></span><button class="btn primary" data-cr="ok">Use photo</button></div></div>`;
+  document.body.appendChild(w);
+  const cv = w.querySelector('canvas'), box = w.querySelector('.crop-box'), sl = w.querySelector('input'), S = box.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = cv.height = Math.round(S * dpr); const x = cv.getContext('2d');
+  const fit = Math.min(S / iw, S / ih), cover = Math.max(S / iw, S / ih), maxS = cover * 6;
+  let s = cover, cx = 0, cy = 0;   /* scale, and the photo's centre from the frame's centre, in screen px */
+  const toSl = () => { sl.value = Math.round(1000 * Math.log(s / fit) / Math.log(maxS / fit)); };
+  const clamp = () => { s = Math.min(maxS, Math.max(fit, s)); const mx = Math.max(0, (iw * s - S) / 2), my = Math.max(0, (ih * s - S) / 2);
+    cx = Math.min(mx, Math.max(-mx, cx)); cy = Math.min(my, Math.max(-my, cy)); };
+  const draw = (c = x, k = dpr, size = S) => { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#fff'; c.fillRect(0, 0, size * k, size * k);
+    c.setTransform(k, 0, 0, k, 0, 0); c.imageSmoothingQuality = 'high'; c.drawImage(bmp, size / 2 + cx - iw * s / 2, size / 2 + cy - ih * s / 2, iw * s, ih * s); };
+  const zoomAt = (ns, px, py) => { const r = ns / s; cx = px - (px - cx) * r; cy = py - (py - cy) * r; s = ns; clamp(); toSl(); draw(); };   /* px, py: from the frame's centre */
+  clamp(); toSl(); draw();
+  const pts = new Map(); let g = null;
+  const rel = (e) => { const R = cv.getBoundingClientRect(); return { x: e.clientX - R.left - R.width / 2, y: e.clientY - R.top - R.height / 2 }; };
+  const start = () => { const p = [...pts.values()]; g = p.length >= 2 ? { d: Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y), m: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, s, cx, cy } : p.length ? { p: p[0], cx, cy } : null; };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, rel(e)); start(); });
+  cv.addEventListener('pointermove', (e) => { if (!pts.has(e.pointerId) || !g) return; pts.set(e.pointerId, rel(e)); const p = [...pts.values()];
+    if (p.length >= 2 && g.d) { const m = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, ns = Math.min(maxS, Math.max(fit, g.s * Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) / Math.max(1, g.d))), r = ns / g.s;
+      s = ns; cx = m.x - (g.m.x - g.cx) * r; cy = m.y - (g.m.y - g.cy) * r; }
+    else if (g.p) { cx = g.cx + p[0].x - g.p.x; cy = g.cy + p[0].y - g.p.y; }
+    clamp(); toSl(); draw(); });
+  for (const n of ['pointerup', 'pointercancel']) cv.addEventListener(n, (e) => { pts.delete(e.pointerId); start(); });
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); const p = rel(e); zoomAt(s * Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
+  sl.addEventListener('input', () => zoomAt(fit * Math.pow(maxS / fit, sl.value / 1000), 0, 0));
+  return new Promise((res) => { w.addEventListener('click', (e) => { const a = e.target.closest('[data-cr]')?.dataset.cr; if (!a) return;
+    if (a === 'fit') { s = fit; cx = cy = 0; clamp(); toSl(); return draw(); }
+    w.remove(); if (a === 'x') { bmp.close?.(); return res(null); }
+    const oc = document.createElement('canvas'); oc.width = oc.height = out; draw(oc.getContext('2d'), out / S, S); bmp.close?.(); oc.toBlob(res, 'image/jpeg', 0.88); }); });
+}
+
 // Redraw an image as PNG (keeps transparency), capped at `max` px on the long side.
 async function pngBlob(file, max) {
   const bmp = await createImageBitmap(file), sc = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -1344,9 +1384,9 @@ const VIEWS = {
         f.referred_by.value = cid; Dirty.set(true); });
       $('#c-ref').addEventListener('input', (e) => { if (!e.target.value.trim()) f.referred_by.value = ''; });
       $('#f-photo').addEventListener('change', async (e) => {
-        const file = e.target.files[0]; if (!file) return;
+        const file = e.target.files[0]; e.target.value = ''; if (!file) return;
         try {
-          newPhoto = await Media.shrink(file);
+          const cut = await photoCrop(file, { round: true, title: 'Fit their photo' }); if (!cut) return; newPhoto = cut;
           $('#f-ava').innerHTML = avatar(c, URL.createObjectURL(newPhoto), 'lg');
           Dirty.set(true);
         } catch { toast('Could not read that image.'); }
@@ -2307,7 +2347,7 @@ const VIEWS = {
         if (e.target.closest('#inv-ph-del')) { photo = null; Dirty.set(true); return phDraw(); }
         if (!e.target.closest('#inv-ph-add, #inv-ph')) return;
         const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
-        try { photo = await Media.save(await Media.shrink(file, 600, 0.85), 'jpg'); Dirty.set(true); phDraw(); } catch { toast('Could not read that photo.'); } });
+        try { const cut = await photoCrop(file, { out: 600, title: 'Fit the product' }); if (!cut) return; photo = await Media.save(cut, 'jpg'); Dirty.set(true); phDraw(); } catch { toast('Could not read that photo.'); } });
       f.addEventListener('input', (e) => { Dirty.set(true);
         if (e.target.name === 'pack' || e.target.name === 'step') { const w = f.querySelector('.ivc'); w.dataset.pk = +f.pack.value > 1 ? Math.round(+f.pack.value) : 0; w.dataset.st = +f.step.value || 1; invCountSync(w); } });
       f.addEventListener('change', (e) => { if (e.target.name === 'step') { const w = f.querySelector('.ivc'); w.dataset.st = +e.target.value || 1; } });
@@ -12766,6 +12806,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 597, when: '2026-12-01T09:00', added: [
+    'Frame your photos: adding a photo to a client or a stock item opens a square frame first. Drag to move it, pinch, scroll or slide to zoom in on the face or product, or tap Whole photo to fit all of it. Client photos show a round guide.'
+  ], test: ['Add a photo to a client and to a stock item on your phone. Can you pinch and drag it to frame them nicely?'] },
   { build: 596, when: '2026-12-01T03:30', added: [
     'Mind map pictures on phones and tablets: Save text and Share send the text and every picture page together through the share sheet (Save to Files keeps them all), and a long map title on the picture pages stops short of the page number.'
   ], test: ['On your phone, export a mind map with pictures using Save text. Do the text and every picture page arrive?'] },
