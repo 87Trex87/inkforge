@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 582;
+const APP_BUILD = 583;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2442,6 +2442,7 @@ const VIEWS = {
         const ow = await Vou.owed(), sold = all.filter(v => v.paid_at && v.state !== 'deleted').reduce((t, v) => t + (+v.paid_amount || +v.amount), 0);
         el.innerHTML = `${Vou.on() ? '' : '<div class="card muted">Vouchers are off, so no new ones can be made. Open ones can still be used.</div>'}
           <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search code, name, kind\u2026" value="${esc(VOUV.q)}" autocomplete="off">
+            <button class="btn icon-btn" data-xfer="out" data-xk="vou" data-tip="Transfer to another artist: vouchers (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
             ${Vou.on() ? '<a class="btn primary icon-btn" href="#vou-new" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>' : ''}</div>
           ${all.length ? `<div class="loy-use"><div><b>${money(sold)}</b><span>sold</span></div><div><b>${ow.n}</b><span>open</span></div><div><b>${money(ow.a)}</b><span>still to use</span></div><div class="${cnt('unpaid') ? 'warn' : ''}"><b>${cnt('unpaid')}</b><span>awaiting payment</span></div></div>` : ''}
           <div class="bkt-seg">${[['unpaid', 'Awaiting payment'], ['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-vf="${k}" class="${VOUV.f === k ? 'on' : ''}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
@@ -2694,6 +2695,7 @@ const VIEWS = {
         el.innerHTML = `${Loy.on() ? '' : `<div class="card muted">The program is off, so no new rewards are earned. ${cnt('open') ? `The ${cnt('open')} still open can be used until they’re claimed or run out.` : 'Switch it on in Program.'}</div>`}
           ${Loy.on() && nOld ? `<div class="card muted">${nOld} open reward${nOld === 1 ? ' was' : 's were'} earned under an older version of your program and keep${nOld === 1 ? 's' : ''} the rules ${nOld === 1 ? 'it was' : 'they were'} earned under.</div>` : ''}
           <div class="search-bar"><input class="in" id="loy-q" type="search" placeholder="Search code, client, reward…" value="${esc(LOYV.q)}" autocomplete="off">
+            <button class="btn icon-btn" data-xfer="out" data-xk="loy" data-tip="Transfer to another artist: rewards (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
             ${Loy.on() ? '<button class="btn primary icon-btn" id="loy-new" data-tip="Create a reward: a gift, a holiday, an apology\u2026" aria-label="Create a reward"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' : ''}
             <button class="btn icon-btn" id="loy-csv" data-tip="Export what's shown as a spreadsheet (CSV)" aria-label="Export"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg></button></div>
           ${useHtml}
@@ -7042,6 +7044,100 @@ function vouSplitPick(left, P) { return new Promise((res) => { const o = documen
     <button class="btn" data-vs="gone" style="width:100%;margin-top:8px">${P.left === 'charity' ? 'Give it to ' + esc(P.charity || 'charity') : 'Keep it as a tip'}</button></div>`;
   document.body.appendChild(o); o.addEventListener('click', (e) => { const b = e.target.closest('[data-vs]'); if (!b) return; o.remove(); res(b.dataset.vs === 'split' ? 'split' : null); }); }); }
 /* The payment for a voucher is in: how much and how, and its time starts. Returns true once recorded. */
+
+/* ---------- Transfers: vouchers and rewards to another artist ----------
+   When someone else has to do the work (you're ill, say), a voucher or loyalty reward goes to their workspace in a
+   file (.inktransfer), still working with its own code, terms and rules (kept in its prog), never touching their
+   settings. You choose what goes: which ones, their clients, their bookings still to come; and they choose what comes
+   in. Clashes are caught: a code already used there gets a new one, a client already there is linked rather than
+   doubled, a booking that clashes with theirs is flagged, and one already brought in isn't brought in twice. */
+const XFER_V = 1;
+const xferRowCols = (t) => t === 'voucher' ? ['code', 'kind', 'amount', 'balance', 'from_name', 'anon', 'message', 'pass', 'about', 'status', 'paid_at', 'paid_amount', 'pay_method', 'issued_at', 'months', 'expires_at', 'sent_at', 'prog', 'remind_days']
+  : ['kind', 'value', 'code', 'src', 'issued_at', 'expires_at', 'status', 'note', 'item_name', 'alt_name', 'tier', 'prog', 'sent_at', 'remind_days'];
+async function xferExport(first = 'vou') {
+  const today = ymd(new Date()), V = await DB.all(`SELECT v.*, c.first_name, c.last_name FROM vouchers v LEFT JOIN clients c ON c.id = v.client_id WHERE v.status IN ('open', 'unpaid') AND (v.expires_at IS NULL OR v.expires_at >= ?) ORDER BY v.issued_at DESC`, [today]);
+  const L = await DB.all(`SELECT r.*, c.first_name, c.last_name FROM loyalty_rewards r LEFT JOIN clients c ON c.id = r.client_id WHERE r.status = 'open' AND r.used_booking IS NULL AND (r.expires_at IS NULL OR r.expires_at >= ?) ORDER BY r.issued_at DESC`, [today]);
+  if (!V.length && !L.length) return toast('No open vouchers or rewards to transfer.', 2400);
+  const item = (t, r) => `<label class="setx-row"><input type="checkbox" data-xi="${t}:${r.id}"><span><b>${t === 'v' ? 'Voucher ' + esc(r.code) + ' \u00b7 ' + money(Vou.bal(r)) + (r.status === 'unpaid' ? ' \u00b7 awaiting payment' : '') : 'Reward ' + esc(r.code || '') + ' \u00b7 ' + esc(Loy.rLabel(r))}</b><small class="muted">${esc(nameOr(r) || (t === 'v' ? 'Anyone with the card' : 'No client'))}${r.expires_at ? ' \u00b7 until ' + esc(fmtDay(r.expires_at)) : ''}</small></span></label>`;
+  const pick = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    o.innerHTML = `<div class="card"><h2>Transfer to another artist</h2><p class="muted" style="margin-top:0;font-size:13px">Tick what to send. They import the file into their workspace; each one keeps its code, terms and rules there, separate from their own settings.</p>
+      <div class="setx-list">${V.length ? '<div class="lbl">Vouchers</div>' + V.map(r => item('v', r)).join('') : ''}${L.length ? '<div class="lbl">Loyalty rewards</div>' + L.map(r => item('l', r)).join('') : ''}</div>
+      <div class="lbl" style="margin-top:10px">Send with them</div>
+      <label class="toggle"><input type="checkbox" data-xo="client" checked><span>The client\u2019s contact details</span></label>
+      <label class="toggle"><input type="checkbox" data-xo="med"><span>Their medical notes (private: only if the other artist needs them)</span></label>
+      <label class="toggle"><input type="checkbox" data-xo="book" checked><span>Their bookings still to come</span></label>
+      <label class="toggle"><input type="checkbox" data-xo="mark" checked><span>Mark them here as transferred, so they can\u2019t be used twice (you can reinstate one)</span></label>
+      <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-x>Cancel</button><span style="flex:1"></span><button class="btn primary" data-ok>Save the file</button></div></div>`;
+    o.querySelectorAll(`[data-xi^="${first === 'loy' ? 'l' : 'v'}:"]`).length === 1 && (o.querySelector(`[data-xi^="${first === 'loy' ? 'l' : 'v'}:"]`).checked = true);
+    o.onclick = (e) => { if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
+      if (e.target.closest('[data-ok]')) { const ids = [...o.querySelectorAll('[data-xi]:checked')].map(c => c.dataset.xi); if (!ids.length) return toast('Tick at least one.');
+        const op = Object.fromEntries([...o.querySelectorAll('[data-xo]')].map(c => [c.dataset.xo, c.checked])); o.remove(); res({ ids, op }); } };
+    document.body.appendChild(o); });
+  if (!pick) return;
+  const uid = await wsUid(), wsName = Settings.get('studio_name') || Settings.get('artist_name') || WS.cur?.name || 'another workspace', artist = Settings.get('artist_name') || wsName, items = [], cl = new Map();
+  const clientOf = async (id) => { if (!id || !pick.op.client) return null; if (cl.has(id)) return cl.get(id); const c = await DB.one('SELECT * FROM clients WHERE id = ?', [id]); if (!c) return null;
+    const o = Object.fromEntries(CX_FIELDS.filter(k => k !== 'medical' || pick.op.med).map(k => [k, c[k] ?? null]));
+    o.bookings = pick.op.book ? (await DB.all(`SELECT start_at, duration_min, kind, description, placement, size, quote, deposit, deposit_paid, notes FROM bookings WHERE client_id = ? AND substr(start_at, 1, 10) >= ? AND coalesce(cancelled, 0) = 0 AND coalesce(ghost, 0) = 0 AND coalesce(completed, 0) = 0 ORDER BY start_at`, [id, ymd(new Date())])) : [];
+    cl.set(id, o); return o; };
+  for (const k of pick.ids) { const [t, id] = k.split(':'), type = t === 'v' ? 'voucher' : 'reward', r = await DB.one(`SELECT * FROM ${type === 'voucher' ? 'vouchers' : 'loyalty_rewards'} WHERE id = ?`, [+id]); if (!r) continue;
+    items.push({ type, uid: uid + ':' + type + ':' + r.id, row: Object.fromEntries(xferRowCols(type).map(c => [c, r[c] ?? null])), client: await clientOf(r.client_id) }); }
+  const out = { inkforge: 'transfer', v: XFER_V, at: new Date().toISOString(), ws: { uid, name: wsName, artist }, items };
+  await xSave(new File([JSON.stringify(out)], `transfer-${wsName.replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inktransfer`, { type: 'application/json' }), 'Transfer', `Saved ${items.length} to transfer.`);
+  if (pick.op.mark) { for (const it of items) { const [, type, id] = it.uid.split(':');
+      await DB.run(`UPDATE ${type === 'voucher' ? 'vouchers' : 'loyalty_rewards'} SET status = 'void', del_reason = ? WHERE id = ?`, [`Transferred to another artist ${ymd(new Date())}`, +id]); }
+    toast('Marked as transferred. Reinstate one if it comes back.', 2600); render(); } }
+/* What a transferred one becomes here: its own rules (prog) with where it came from. */
+const xferProg = (prog, P, it) => { let p = {}; try { p = JSON.parse(prog || '{}') || {}; } catch {} return JSON.stringify({ ...p, xfer: { uid: it.uid, from: P.ws.name, artist: P.ws.artist, at: P.at, code0: it.row.code } }); };
+async function xferImport(file) {   /* file: one already in hand, or pick one */
+  const f = file || await xPickFile('.inktransfer,application/json'); if (!f) return; let P = null; try { P = JSON.parse(await f.text()); } catch {}
+  if (!P || P.inkforge !== 'transfer' || !Array.isArray(P.items)) return toast('That isn\u2019t an InkForge transfer file.', 3000);
+  if (P.v > XFER_V) return toast('That file is from a newer InkForge: update first.', 3000);
+  if (P.ws?.uid && P.ws.uid === await wsUid()) return toast('That transfer came from this workspace.', 3000);
+  /* what's already here, to catch every clash before anything changes */
+  const codes = new Set([...(await DB.all('SELECT code FROM vouchers')), ...(await DB.all('SELECT code FROM loyalty_rewards WHERE code IS NOT NULL'))].map(r => String(r.code).toUpperCase()));
+  const had = new Set([...(await DB.all(`SELECT prog FROM vouchers WHERE prog LIKE '%"xfer"%'`)), ...(await DB.all(`SELECT prog FROM loyalty_rewards WHERE prog LIKE '%"xfer"%'`))].map(r => { try { return JSON.parse(r.prog).xfer.uid; } catch { return ''; } }));
+  const cBy = new Map(); for (const c of await DB.all('SELECT * FROM clients')) for (const k of clientKeys(c)) if (!cBy.has(k)) cBy.set(k, c);
+  const books = await DB.all(`SELECT b.start_at, b.duration_min, b.description, c.first_name, c.last_name, b.guest_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE coalesce(b.cancelled, 0) = 0 AND substr(b.start_at, 1, 10) >= ?`, [ymd(addDays(new Date(), -1))]);
+  const mins = (t) => new Date(t).getTime() / 60000, clash = (b) => books.find(x => mins(x.start_at) < mins(b.start_at) + (+b.duration_min || 60) && mins(b.start_at) < mins(x.start_at) + (+x.duration_min || 60));
+  const same = (b) => books.find(x => x.start_at === b.start_at && String(x.description || '').trim().toLowerCase() === String(b.description || '').trim().toLowerCase());
+  const items = P.items.map((it, i) => { const c = it.client, m = c ? clientKeys(c).map(k => cBy.get(k)).find(Boolean) : null, dup = had.has(it.uid), codeTaken = !!it.row.code && codes.has(String(it.row.code).toUpperCase());
+    return { i, it, dup, codeTaken, match: m, bk: (c?.bookings || []).map((b, j) => ({ j, b, here: same(b), clash: same(b) ? null : clash(b) })) }; });
+  const lbl = (it) => it.type === 'voucher' ? `Voucher ${esc(it.row.code)} \u00b7 ${money(it.row.balance != null ? +it.row.balance : +it.row.amount)}${it.row.status === 'unpaid' ? ' \u00b7 awaiting payment' : ''}` : `Reward ${esc(it.row.code || '')} \u00b7 ${esc(Loy.rLabel(it.row))}`;
+  const ok = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    o.innerHTML = `<div class="card"><h2>Bring in a transfer</h2><p class="muted" style="margin-top:0;font-size:13px">From ${esc(P.ws?.artist || P.ws?.name || 'another artist')}${P.at ? ', ' + esc(new Date(P.at).toLocaleDateString()) : ''}. Each keeps its own code, terms and rules: your settings aren\u2019t changed. Tick what to bring in.</p>
+      <div class="setx-list">${items.map(x => { const c = x.it.client;
+        return `<div class="xf-item"><label class="setx-row"><input type="checkbox" data-xg="${x.i}" ${x.dup ? '' : 'checked'}><span><b>${lbl(x.it)}</b><small class="muted">${esc(c ? [c.first_name, c.last_name].filter(Boolean).join(' ') : 'No client details')}${x.it.row.expires_at ? ' \u00b7 until ' + esc(fmtDay(x.it.row.expires_at)) : ''}</small>
+          ${x.dup ? '<small class="xf-warn">Already brought in before: tick only to bring it in again.</small>' : ''}${x.codeTaken ? '<small class="xf-warn">Its code is already used here, so it gets a new code (the old one is kept with it). Let the client know.</small>' : ''}</span></label>
+          ${c ? `<label class="toggle xf-sub"><input type="checkbox" data-xc="${x.i}" checked><span>${x.match ? `Link it to ${esc(fullName(x.match))}, already in your contacts` : 'Add the client to your contacts'}</span></label>` : ''}
+          ${x.bk.map(y => `<label class="toggle xf-sub"><input type="checkbox" data-xb="${x.i}:${y.j}" ${y.here || y.clash ? '' : 'checked'} ${y.here ? 'disabled' : ''}><span>Booking ${esc(fmtDay(y.b.start_at))} ${esc(y.b.start_at.slice(11, 16))}${y.b.description ? ' \u00b7 ' + esc(y.b.description) : ''}${y.here ? ' <em class="muted">(already in your calendar)</em>' : y.clash ? ` <em class="xf-warn">clashes with ${esc(bName(y.clash))} at ${esc(y.clash.start_at.slice(11, 16))}: tick to add it anyway</em>` : ''}</span></label>`).join('')}</div>`; }).join('')}</div>
+      <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-x>Cancel</button><span style="flex:1"></span><button class="btn primary" data-ok>Bring in</button></div></div>`;
+    o.onclick = (e) => { if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
+      if (e.target.closest('[data-ok]')) { const g = new Set([...o.querySelectorAll('[data-xg]:checked')].map(c => +c.dataset.xg)); if (!g.size) return toast('Tick at least one.');
+        const cc = new Set([...o.querySelectorAll('[data-xc]:checked')].map(c => +c.dataset.xc)), bb = new Set([...o.querySelectorAll('[data-xb]:checked')].map(c => c.dataset.xb)); o.remove(); res({ g, cc, bb }); } };
+    document.body.appendChild(o); });
+  if (!ok) return;
+  const stock = await DB.all('SELECT id, name FROM inventory_items'), stockId = (n) => n ? stock.find(s => ivName(s.name) === ivName(n))?.id ?? null : null;
+  const made = new Map(); let nV = 0, nL = 0, nC = 0, nB = 0; const recoded = [];
+  for (const x of items) { if (!ok.g.has(x.i)) continue; const it = x.it, r = { ...it.row }; let cid = null;
+    if (it.client && ok.cc.has(x.i)) { const key = clientKeys(it.client).join('|') || it.client.first_name + '|' + it.client.last_name;
+      if (made.has(key)) cid = made.get(key); else if (x.match) cid = x.match.id;
+      else { const F = CX_FIELDS.filter(k => k in it.client); await DB.run(`INSERT INTO clients (${F.join(', ')}) VALUES (${F.map(() => '?').join(', ')})`, F.map(k => it.client[k] ?? null));
+        cid = (await DB.one('SELECT last_insert_rowid() AS id')).id; nC++; }
+      made.set(key, cid);
+      for (const y of x.bk) { if (y.here || !ok.bb.has(x.i + ':' + y.j) || same(y.b)) continue; const b = y.b;   /* same(): a client with a voucher and a reward has the booking listed twice: added once */
+        await DB.run(`INSERT INTO bookings (client_id, start_at, duration_min, kind, description, placement, size, quote, deposit, deposit_paid, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [cid, b.start_at, b.duration_min || 60, b.kind || 'tattoo', b.description, b.placement, b.size, b.quote, b.deposit, b.deposit_paid || 0, [b.notes, `Transferred from ${P.ws?.artist || P.ws?.name || 'another artist'}.`].filter(Boolean).join('\n')]);
+        books.push({ ...b, first_name: it.client.first_name, last_name: it.client.last_name }); nB++; } }
+    if (r.code && codes.has(String(r.code).toUpperCase())) { r.code = await Vou.code();   /* free in both lists */ recoded.push(`${it.row.code} \u2192 ${r.code}`); }
+    if (r.code) codes.add(String(r.code).toUpperCase());
+    r.prog = xferProg(r.prog, P, it);
+    if (it.type === 'voucher') { const C = xferRowCols('voucher'); await DB.run(`INSERT INTO vouchers (${C.join(', ')}, client_id) VALUES (${C.map(() => '?').join(', ')}, ?)`, [...C.map(k => r[k] ?? (k === 'anon' || k === 'pass' ? 0 : k === 'amount' ? 0 : null)), cid]); nV++; }
+    else { const C = xferRowCols('reward'); r.note = [r.note, `Transferred from ${P.ws?.artist || P.ws?.name || 'another artist'}`].filter(Boolean).join(' \u00b7 ');
+      await DB.run(`INSERT INTO loyalty_rewards (${C.join(', ')}, client_id, item_id, alt_id) VALUES (${C.map(() => '?').join(', ')}, ?, ?, ?)`, [...C.map(k => r[k] ?? (k === 'value' ? 0 : null)), cid, stockId(r.item_name), stockId(r.alt_name)]); nL++; } }
+  const bits = [nV && `${nV} voucher${nV === 1 ? '' : 's'}`, nL && `${nL} reward${nL === 1 ? '' : 's'}`, nC && `${nC} new contact${nC === 1 ? '' : 's'}`, nB && `${nB} booking${nB === 1 ? '' : 's'}`].filter(Boolean);
+  if (recoded.length) await ask(`New codes given\n\nThese codes were already used here, so they have new ones. Let the clients know:\n${recoded.join('\n')}`);
+  toast(`Brought in: ${bits.join(', ') || 'nothing'}.`, 3000); render(); }
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-xfer]'); if (!b) return; e.preventDefault(); if (b.dataset.xfer === 'out') xferExport(b.dataset.xk); else xferImport().catch(err => toast('Could not bring it in: ' + err.message, 5000)); });
 /* A cancelled voucher: why it was cancelled, then reinstate it (open again) or leave it cancelled. A refund asks for the
    evidence to be kept. Resolves true when reinstated. */
 async function vouReinstate(v) { const why = v.del_reason || 'No reason was given.', refund = /refund/i.test(why);
@@ -12567,6 +12663,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 583, when: '2026-11-30T17:00', added: [
+    'Transfer vouchers and loyalty rewards to another artist (the arrows beside + on Vouchers and Rewards): with their client and bookings still to come, each keeping its own terms and rules, never changing the other artist’s settings.',
+    'Bringing one in lets you choose what comes in, and shows clashes first: a code already used (it gets a new one), a client already in your contacts (linked), a booking that clashes, or one brought in before.'
+  ], test: ['Transfer a voucher with its client and booking to a test workspace, then bring it in there. Are the code, client and booking right?'] },
   { build: 582, when: '2026-11-30T16:00', added: [
     'Loyalty, like vouchers: send the program guide with a reward, Save PDF puts the card and guide in one file, and you’re reminded to read them through first. Sharing marks it as sent.',
     'Each reward can remind you before it runs out: they show under Rewards running out on Home.',

@@ -3043,7 +3043,7 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .loy-t td { white-space: nowrap; }   /* rewards and vouchers tables: one line a row; the table scrolls sideways */
 .vou-unpaid { color: var(--amber, #e0a030); font-weight: 600; } .vou-open { color: var(--teal); }
 .loy-sum p { font-size: 14px; line-height: 1.45; }
-:root { --app-build: 582; }
+:root { --app-build: 583; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
@@ -3122,3 +3122,8 @@ html.no-ptr, html.no-ptr body, html.no-ptr #main, html.no-ptr #app { overscroll-
 
 /* Mind map as text: the preview */
 .mm-txt { width: 100%; min-height: 240px; max-height: 52vh; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; resize: vertical; }
+/* Transfers: each item with its client and booking choices under it */
+.xf-item { display: grid; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.xf-item:last-child { border-bottom: 0; }
+.xf-sub { margin-left: 30px; font-size: 13px; min-height: 0 !important; }
+.xf-warn { display: block; color: var(--amber, #e0a030); font-style: normal; font-size: 12px; }
