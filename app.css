@@ -3044,8 +3044,10 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .vou-unpaid { color: var(--amber, #e0a030); font-weight: 600; } .vou-open { color: var(--teal); }
 .loy-sum p { font-size: 14px; line-height: 1.45; }
 @media (max-width: 520px) { .mm-txt-act { display: grid; grid-template-columns: 1fr 1fr; } .mm-txt-act > span { display: none; } .mm-txt-act [data-mt="x"] { order: 9; grid-column: 1 / -1; } }   /* mind map as text: buttons in pairs on phones, Close last */
-.bkf-row { gap: 8px; flex-wrap: wrap; align-items: center; } .bkf-row #bkf-name { flex: 1 1 180px; min-width: 0; }
-:root { --app-build: 589; }
+.bkf-row { gap: 8px; flex-wrap: wrap; align-items: center; } .bkf-row #bkf-name { flex: 1 1 100%; min-width: 0; }
+@media (max-width: 520px) { .bkf-row { display: grid; grid-template-columns: 1fr 1fr; } .bkf-row #bkf-name { grid-column: 1 / -1; } }   /* the folder name full width, the buttons in pairs */
+@media (max-width: 520px) { .bk-note { flex-wrap: wrap; } .bk-note .c-main { flex: 1 1 calc(100% - 50px); min-width: 0; } .bk-note .c-sub { white-space: normal; overflow: visible; text-overflow: clip; } .bk-note > .row { flex: 1 1 100%; justify-content: flex-end; } }   /* backup notices on phones: the whole line shows, buttons under it */
+:root { --app-build: 590; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
