@@ -7169,7 +7169,15 @@ DZ.edit = async (id) => {
     ...AL.map(([a, tp, ic]) => ['al:' + a, ic, 'Align: ' + tp]), ...['add', 'subtract', 'intersect', 'contour'].map(v => ['bool:' + v, DZ_BOOL_ICON[v], { add: 'Add: weld into one outline', subtract: 'Subtract', intersect: 'Intersect', contour: 'Contour' }[v]])];
   const DQ_DEF = ['select', 'text', 'image', 'shape', 'undo', 'redo'], DQ_CMAX = 8, DQ_FMAX = 5;
   const dqIcon = (ic) => String(ic).startsWith('<svg') ? ic : `<svg viewBox="0 0 24 24">${DZ_UI[ic] || ic}</svg>`;
-  const dqList = () => { let a; try { a = JSON.parse(Settings.get('dz_strip', 'null')); } catch {} a = Array.isArray(a) ? a : DQ_DEF; return SKT ? a.filter(id => !['select', 'text', 'shape', 'pen', 'pencil', 'nodes'].includes(id)) : a; };
+  /* The strip is one list for every design, but each kind of design shows only what it has: a tool shows when this
+     design's tool rail has it (the Sketchpad and sticky notes have their own brushes, no Select, Text, Shape, Pen or
+     Pencil), Export when there's an Export, and Edit nodes not in the Sketchpad. The rest close up, with no gaps. */
+  const dqAvail = (id) => { if (id.startsWith('c:') || id.startsWith('f:') || id === 'undo' || id === 'redo' || id === 'fit') return true;
+    if (id === 'export') return !!$('#dz-export'); if (id === 'nodes') return !SKT;
+    if (DQ_TOOLS.some(x => x[0] === id)) return !!$(`#dz-rail [data-rail="${id}"], #dz-rail [data-add="${id}"]`);
+    return true; };
+  const dqRaw = () => { let a; try { a = JSON.parse(Settings.get('dz_strip', 'null')); } catch {} return Array.isArray(a) ? a : DQ_DEF; };
+  const dqList = () => dqRaw().filter(dqAvail);
   const dqFont = (v) => { const s = document.createElement('select'); s.innerHTML = fontOpts(v); return s.selectedOptions[0]?.textContent || v; };
   function dqDraw() { const el = $('#dz-qstrip'); if (!el) return; let last = '', fdone = false;
     const on = { select: !toolOn() && tab === 'edit', pen: penOn, pencil: pclOn, layers: tab === 'layers', doc: tab === 'doc', grid: !!doc.grid?.on };
@@ -7202,8 +7210,8 @@ DZ.edit = async (id) => {
     o.style.cssText = 'position:fixed;inset:0;z-index:110;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55)';
     const row = (id, ic, nm) => `<button class="tt-qrow${list.includes(id) ? ' on' : ''}" data-qi="${esc(id)}"><span class="tt-qri">${dqIcon(ic)}</span><span>${esc(nm)}</span><i class="tt-qsw"></i></button>`;
     const cols = () => list.filter(x => x.startsWith('c:')), fonts = () => list.filter(x => x.startsWith('f:'));
-    const draw = () => { const body = tab2 === 'tools' ? `<div class="tt-qrows">${DQ_TOOLS.map(([id, ic, nm]) => row(id, ic, nm)).join('')}</div>`
-        : tab2 === 'acts' ? `<p class="muted" style="font-size:12px;margin:0 2px 6px">These work on what's selected, like the strip under the top bar.</p><div class="tt-qrows">${DQ_ACTS.map(([id, ic, nm]) => row(id, ic, nm)).join('')}</div>`
+    const draw = () => { const body = tab2 === 'tools' ? `<div class="tt-qrows">${DQ_TOOLS.filter(([id]) => dqAvail(id)).map(([id, ic, nm]) => row(id, ic, nm)).join('')}</div>`
+        : tab2 === 'acts' ? `<p class="muted" style="font-size:12px;margin:0 2px 6px">These work on what's selected, like the strip under the top bar.</p><div class="tt-qrows">${DQ_ACTS.filter(([id]) => dqAvail(id)).map(([id, ic, nm]) => row(id, ic, nm)).join('')}</div>`
         : tab2 === 'cols' ? `<p class="muted" style="font-size:12px;margin:0 2px 6px">Tap one on the strip to colour what's selected (text, or a shape's fill). Up to ${DQ_CMAX} (${cols().length} / ${DQ_CMAX}).</p>
             <div class="tt-qadd2"><input type="color" data-qcol value="${addC}" style="width:48px;height:34px;padding:0;border:0;background:none"><span class="muted" style="flex:1">${esc(addC)}</span><button class="btn small primary" data-qe="addc">Add</button></div>
             <div class="tt-qrows">${cols().map(id => `<div class="tt-qrow on"><span class="tt-qri"><i class="dz-qcdot" style="background:${esc(id.slice(2))}"></i></span><span>${esc(id.slice(2))}</span><button class="mini" data-qdel="${esc(id)}" aria-label="Remove">✕</button></div>`).join('') || '<p class="muted" style="font-size:12px;margin:8px 2px">No colours yet.</p>'}</div>`
@@ -7220,8 +7228,9 @@ DZ.edit = async (id) => {
       const a = e.target.closest('[data-qe]')?.dataset.qe;
       if (a === 'addc') { const id = 'c:' + addC; if (list.includes(id)) return toast('That colour is already there.', 1500); if (cols().length >= DQ_CMAX) return toast(`Up to ${DQ_CMAX} colours: remove one first.`, 1800); list = [...list, id]; return draw(); }
       if (a === 'addf') { const id = 'f:' + addF; if (!addF || addF[0] === '+') return toast('Pick a font from the list.', 1500); if (list.includes(id)) return toast('That font is already there.', 1500); if (fonts().length >= DQ_FMAX) return toast(`Up to ${DQ_FMAX} fonts: remove one first.`, 1800); list = [...list, id]; return draw(); }
-      if (a === 'reset') { list = DQ_DEF.slice(); return draw(); }
-      if (a === 'done' || e.target === o) { await Settings.set('dz_strip', JSON.stringify(order())); o.remove(); dqDraw(); } };
+      if (a === 'reset') { list = DQ_DEF.filter(dqAvail); return draw(); }
+      /* tools this kind of design doesn't have stay in the list for the designs that do */
+      if (a === 'done' || e.target === o) { list = [...new Set([...list, ...dqRaw().filter(id => !dqAvail(id))])]; await Settings.set('dz_strip', JSON.stringify(order())); o.remove(); dqDraw(); } };
     o.oninput = (e) => { if (e.target.matches('[data-qcol]')) { addC = e.target.value; const s = e.target.nextElementSibling; if (s) s.textContent = addC; } };
     o.onchange = (e) => { if (e.target.matches('[data-qfont]')) addF = e.target.value; };
     draw(); document.body.appendChild(o); };

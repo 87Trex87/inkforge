@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 592;
+const APP_BUILD = 593;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12766,6 +12766,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 593, when: '2026-12-01T02:00', added: [
+    'Design studio quick strip: it shows only the tools the open design has. In the Sketchpad and sticky notes, Select, Text, Shape, Pen, Pencil and Edit nodes step aside with no gaps left, and come back in your other designs. Its + window lists only what works here.'
+  ], test: ['Open a sketch, then a post. Does each strip show only tools that work there, with no gaps?'] },
   { build: 592, when: '2026-12-01T01:30', added: [
     'Inventory photos: the item form and Count one at a time show the whole photo (a tall bottle isn’t cropped), and the photo in Count one at a time grows on a tablet while the keypad stays in view on a phone.'
   ], test: ['Count one at a time on your tablet and phone. Is each photo clear, with the whole keypad still showing?'] },
