@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 587;
+const APP_BUILD = 588;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12686,6 +12686,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 588, when: '2026-11-30T23:00', added: [
+    'Picture ideas on phones and tablets: the picture and convert buttons no longer crowd the + buttons on a small idea, the Heading field at the top is wide enough to read, and the Mind map as text buttons sit in tidy pairs on a phone.',
+    'A new picture idea is spaced for its size, so it no longer lands close to its parent or overlaps the idea above it.'
+  ], test: ['On your phone, add two pictures off one idea and edit a heading. Do the buttons, the heading and the pictures all sit clear of each other?'] },
   { build: 587, when: '2026-11-30T22:00', added: [
     'Picture ideas in mind maps: the picture button by a selected idea adds a picture from your device, portfolio or assets, linked to it, and the arrow button turns a text idea into a picture idea with its words as the heading. Edit the heading at the top, and drag more ideas or pictures off it.',
     'Mind map as text can include the pictures, numbered P1, P2… where they sit in the map, with picture pages of up to 25 each. Save PDF puts the text and pictures together in one file.'
