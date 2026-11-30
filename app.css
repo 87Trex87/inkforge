@@ -3038,7 +3038,7 @@ html[data-os="ios"] canvas, html[data-os="ios"] img { -webkit-user-select: none;
 a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var(--bg3); }   /* a linked row looks like any other row */
 .qz-perks { font-size: 12px; margin: 6px 0 0; color: var(--teal); }
 @media (max-width: 520px) {   /* phones: an item's name gets the full width, its buttons and count go underneath */
-  .inv-row { flex-wrap: wrap; row-gap: 6px; } .inv-row .c-main { flex: 1 1 100%; min-width: 0; } .inv-row .lib-tools { margin-left: auto; }
+  .inv-row { flex-wrap: wrap; row-gap: 6px; } .inv-row .c-main { flex: 1 1 100%; min-width: 0; } .inv-row > .inv-ph-i + .c-main { flex: 1 1 calc(100% - 80px); } .inv-row .lib-tools { margin-left: auto; }
   .c-row.rule { flex-wrap: wrap; row-gap: 4px; } .c-row.rule .c-main { flex: 1 1 calc(100% - 48px); min-width: 0; } .c-row.rule > .row { margin-left: auto; } }   /* rules: the same, buttons under the rule */
 .loy-t td { white-space: nowrap; }   /* rewards and vouchers tables: one line a row; the table scrolls sideways */
 .vou-unpaid { color: var(--amber, #e0a030); font-weight: 600; } .vou-open { color: var(--teal); }
@@ -3047,7 +3047,12 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .bkf-row { gap: 8px; flex-wrap: wrap; align-items: center; } .bkf-row #bkf-name { flex: 1 1 100%; min-width: 0; }
 @media (max-width: 520px) { .bkf-row { display: grid; grid-template-columns: 1fr 1fr; } .bkf-row #bkf-name { grid-column: 1 / -1; } }   /* the folder name full width, the buttons in pairs */
 @media (max-width: 520px) { .bk-note { flex-wrap: wrap; } .bk-note .c-main { flex: 1 1 calc(100% - 50px); min-width: 0; } .bk-note .c-sub { white-space: normal; overflow: visible; text-overflow: clip; } .bk-note > .row { flex: 1 1 100%; justify-content: flex-end; } }   /* backup notices on phones: the whole line shows, buttons under it */
-:root { --app-build: 590; }
+.inv-ph-i { flex: none; width: 40px; height: 40px; border-radius: 9px; background: var(--bg3, rgba(128,128,128,.12)) center / cover no-repeat; border: 1px solid var(--line); display: inline-grid; place-items: center; margin-right: 10px; }   /* inventory product photos */
+.inv-ph-i.none svg { width: 20px; height: 20px; fill: none; stroke: var(--ink3, #7a8487); stroke-width: 1.6; } .inv-ph-i.big { width: 96px; height: 96px; border-radius: 14px; margin: 0; } .inv-ph-i.big.none svg { width: 38px; height: 38px; }
+.inv-ph-row { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; } .inv-ph { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 14px; } .inv-ph-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.so-ph { width: min(34vw, 150px); height: min(34vw, 150px); flex: none; }
+@media (max-width: 520px) { .stt-list .c-row { flex-wrap: wrap; row-gap: 8px; } #stk .stt-list .c-row > .c-main { flex: 1 1 calc(100% - 80px); min-width: 0; } .stt-list .c-row > .ivc { margin-left: auto; } }   /* stock take on phones: photo and name, the count under them */
+:root { --app-build: 591; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 590;
+const APP_BUILD = 591;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -440,7 +440,9 @@ const MIGRATIONS = [
   `ALTER TABLE vouchers ADD COLUMN left_studio REAL;
    ALTER TABLE vouchers ADD COLUMN remind_days INTEGER;`,
   /* Loyalty rewards, like vouchers: how many days before one runs out to be reminded (null: two weeks, 0: never) */
-  `ALTER TABLE loyalty_rewards ADD COLUMN remind_days INTEGER;`
+  `ALTER TABLE loyalty_rewards ADD COLUMN remind_days INTEGER;`,
+  /* Inventory: a product photo, a filename in the media folder (shown small in the list and the stock take) */
+  `ALTER TABLE inventory_items ADD COLUMN photo_ref TEXT;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -2265,6 +2267,9 @@ const VIEWS = {
       const inp = (n, l, t = 'text', x = '') => `<label class="field"><span>${l}</span><input class="in" name="${n}" type="${t}" value="${esc(it[n] ?? '')}" ${x}></label>`;
       f.innerHTML = `
         <section class="fsec"><h3>Item<small>What it is and how it’s counted</small></h3>
+        <div class="inv-ph-row"><button type="button" class="inv-ph big" id="inv-ph" aria-label="Product photo" data-tip="A photo of the product, to spot it on the shelf">${ivThumb(it.photo_ref, true)}</button>
+          <div class="inv-ph-act"><button type="button" class="btn small" id="inv-ph-add">${it.photo_ref ? 'Change photo' : 'Add photo'}</button>${it.photo_ref ? '<button type="button" class="btn small" id="inv-ph-del">Remove</button>' : ''}
+          <span class="muted" style="font-size:12px">Shown in the list and when counting</span></div></div>
         ${inp('name', 'Name', 'text', 'required placeholder="Black ink 8oz"')}
         <div class="two">
           <label class="field"><span>Category</span><input class="in" name="category" list="inv-cats" value="${esc(it.category ?? '')}">
@@ -2293,7 +2298,16 @@ const VIEWS = {
           <button type="button" class="btn" id="inv-cancel">Cancel</button>
           <button type="submit" class="btn primary" style="flex:1">Save</button>
         </div>`;
-      Dirty.set(false);
+      Dirty.set(false); ivThumbs(f);
+      /* the photo: taken or picked, shrunk to 600px and saved with the item on Save */
+      let photo = it.photo_ref || null;
+      const phDraw = () => { $('#inv-ph').innerHTML = ivThumb(photo, true); ivThumbs(f); const a = f.querySelector('.inv-ph-act');
+        a.innerHTML = `<button type="button" class="btn small" id="inv-ph-add">${photo ? 'Change photo' : 'Add photo'}</button>${photo ? '<button type="button" class="btn small" id="inv-ph-del">Remove</button>' : ''}<span class="muted" style="font-size:12px">Shown in the list and when counting</span>`; };
+      f.addEventListener('click', async (e) => {
+        if (e.target.closest('#inv-ph-del')) { photo = null; Dirty.set(true); return phDraw(); }
+        if (!e.target.closest('#inv-ph-add, #inv-ph')) return;
+        const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
+        try { photo = await Media.save(await Media.shrink(file, 600, 0.85), 'jpg'); Dirty.set(true); phDraw(); } catch { toast('Could not read that photo.'); } });
       f.addEventListener('input', (e) => { Dirty.set(true);
         if (e.target.name === 'pack' || e.target.name === 'step') { const w = f.querySelector('.ivc'); w.dataset.pk = +f.pack.value > 1 ? Math.round(+f.pack.value) : 0; w.dataset.st = +f.step.value || 1; invCountSync(w); } });
       f.addEventListener('change', (e) => { if (e.target.name === 'step') { const w = f.querySelector('.ivc'); w.dataset.st = +e.target.value || 1; } });
@@ -2308,8 +2322,8 @@ const VIEWS = {
         if (f.dataset.saving) return; f.dataset.saving = '1';   // a double tap must not add the item twice
         const d = Object.fromEntries(new FormData(f));
         const n = (v) => v === '' ? null : +v, s = (v) => v.trim() || null;
-        const vals = [d.name.trim(), s(d.category), s(d.unit), Math.max(0, invNum(d.qty) ?? 0), Math.max(0, +d.min_qty || 0), s(d.supplier), n(d.cost), s(d.notes), d.active ? 1 : 0, +d.step || 1, +d.pack > 1 ? Math.round(+d.pack) : null];
-        const cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack';
+        const vals = [d.name.trim(), s(d.category), s(d.unit), Math.max(0, invNum(d.qty) ?? 0), Math.max(0, +d.min_qty || 0), s(d.supplier), n(d.cost), s(d.notes), d.active ? 1 : 0, +d.step || 1, +d.pack > 1 ? Math.round(+d.pack) : null, photo];
+        const cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack, photo_ref';
         if (it.id) await DB.run(`UPDATE inventory_items SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, it.id]);
         else await DB.run(`INSERT INTO inventory_items (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals);
         Dirty.set(false); toast('Saved.'); location.replace('#inventory');
@@ -2339,12 +2353,12 @@ const VIEWS = {
           <div class="row inv-ordrow">${invOrderSel('stk-ord')}</div>
           <button type="button" class="btn primary stk-one-btn" id="stk-one"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h8"/></svg>Count one at a time</button></section>
         ${[...groups].map(([g, list]) => `<section class="fsec"><h3>${esc(g)}<small>${list.length} item${list.length === 1 ? '' : 's'}</small></h3>
-          <div class="stt-list">${list.map(i => { const v = typed.get(i.id), cur = v != null ? (invNum(v) ?? i.qty) : i.qty; return `<div class="c-row"><span class="c-main"><span class="c-n">${esc(i.name)}</span>
+          <div class="stt-list">${list.map(i => { const v = typed.get(i.id), cur = v != null ? (invNum(v) ?? i.qty) : i.qty; return `<div class="c-row">${ivThumb(i.photo_ref)}<span class="c-main"><span class="c-n">${esc(i.name)}</span>
             <span class="muted c-sub">Expected ${fmtQty(i.qty)}${i.unit ? ' ' + esc(i.unit) : ''}${+i.pack > 1 ? ` · packs of ${i.pack}` : ''}</span></span>
             ${invCount(`data-id="${i.id}"`, cur, i.step, i.pack).replace('class="in ivc-in"', `class="in ivc-in ${cur !== i.qty ? 'diff' : ''}"`)}</div>`; }).join('')}</div></section>`).join('')}
         <section class="fsec"><h3>Notes<small>Anything to remember about this count</small></h3>
           <label class="field"><span>Notes</span><input class="in" id="stk-notes" placeholder="optional" value="${esc(notes || '')}"></label></section>`;
-      $('#stk-cancel').onclick = () => history.back(); $('#stk-save').onclick = save;
+      $('#stk-cancel').onclick = () => history.back(); $('#stk-save').onclick = save; ivThumbs(el);
       $('#stk-one').onclick = () => stkOne(el, items, () => { draw(); $('#stk-save')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }); };
       el.addEventListener('submit', (e) => e.preventDefault());
       el.addEventListener('change', (e) => { if (e.target.id === 'stk-ord') { Settings.set('inv_order', e.target.value); draw(); } });
@@ -8732,7 +8746,7 @@ function stkOne(form, items, done) {
         <div class="so-prog"><b>${n ? at + 1 : 0} of ${n}</b><span><i style="width:${n ? (at + 1) / n * 100 : 0}%"></i></span></div>
         <label class="so-cat"><select data-so-cat aria-label="Category">${['all', ...cats].map(c => `<option value="${esc(c)}" ${cat === c ? 'selected' : ''}>${c === 'all' ? 'All categories' : esc(c)}</option>`).join('')}</select></label>
         <label class="toggle so-skip" data-tip="Only items still at the expected amount"><input type="checkbox" data-so-skip ${skip ? 'checked' : ''}><span>Uncounted</span></label></div>
-      ${i ? `<div class="so-card"><div class="so-cat2">${esc(i.category || 'Uncategorised')}</div><div class="so-name">${esc(i.name)}</div>
+      ${i ? `<div class="so-card">${i.photo_ref ? ivThumb(i.photo_ref, true).replace('class="inv-ph-i', 'class="so-ph inv-ph-i') : ''}<div class="so-cat2">${esc(i.category || 'Uncategorised')}</div><div class="so-name">${esc(i.name)}</div>
         <div class="so-exp">Expected <b>${fmtQty(i.qty)}</b>${i.unit ? ' ' + esc(i.unit) : ''}${P ? ` \u00b7 packs of ${P}` : ''}${i.supplier ? ` \u00b7 ${esc(i.supplier)}` : ''}</div>
         <div class="so-val-row"><button class="so-step" data-so-step="-1" aria-label="One less">\u2212</button>
           <div class="so-val ${fresh ? 'sel' : ''}" aria-live="polite"><span>${esc(buf.replace(/x/g, '\u00d7') || '\u00a0')}</span>${!fresh ? '<i class="so-caret"></i>' : ''}</div>
@@ -8743,7 +8757,7 @@ function stkOne(form, items, done) {
 </div><div class="so-pad so-pad2"><button data-so-k="same" class="so-k2">As expected</button><button data-so-k="zero" class="so-k2">None (0)</button><button data-so-k="x" class="so-k2" data-tip="Times, for sums like 3\u00d720+4">\u00d7</button><button data-so-k="+" class="so-k2">+</button></div>
       <div class="so-nav"><button class="btn" data-so="back" ${at ? '' : 'disabled'}>\u2039 Back</button>
         <button class="btn primary" data-so="next">${at + 1 >= n ? 'Finish \u2713' : 'Next \u203a'}</button></div>`
-      : `<div class="so-card"><div class="so-name">Nothing to count here</div><p class="muted">Pick another category${skip ? ', or show the ones already counted' : ''}.</p></div>`}`; };
+      : `<div class="so-card"><div class="so-name">Nothing to count here</div><p class="muted">Pick another category${skip ? ', or show the ones already counted' : ''}.</p></div>`}`; ivThumbs(o); };
   o.addEventListener('click', (e) => { const t = e.target, g = (a) => t.closest(`[${a}]`)?.getAttribute(a);
     if (g('data-so-k') != null) return press(g('data-so-k'));
     if (g('data-so-step')) return step(+g('data-so-step'), false); if (g('data-so-pack')) return step(+g('data-so-pack'), true);
@@ -8820,7 +8834,7 @@ async function renderInventory() {
     el.innerHTML = INV.q ? '<div class="empty muted">No matches.</div>'
       : `<div class="empty"><div class="empty-ico">${ICON.stock}</div><div style="font:24px var(--display)">Nothing stocked yet</div><div class="muted">Tap + to add needles, ink, gloves…</div></div>`;
   } else {
-    const row = (i) => `<a class="c-row inv-row ${i.qty <= i.min_qty ? 'low' : ''}" href="#inv-edit/${i.id}">
+    const row = (i) => `<a class="c-row inv-row ${i.qty <= i.min_qty ? 'low' : ''}" href="#inv-edit/${i.id}">${ivThumb(i.photo_ref)}
       <span class="c-main"><span class="c-n">${esc(i.name)}${cTag(i)}</span>
         <span class="muted c-sub">${esc([i.category, i.supplier].filter(Boolean).join(' · ') || ' ')}</span></span>
       ${Lib.tools('inventory', i.id).replace('class="lib-tools"', 'class="lib-tools rule-lib"')}<span class="inv-cnt">${invCount(`data-iid="${i.id}"`, i.qty, i.step, i.pack, i.unit)}</span></a>`;
@@ -8830,6 +8844,7 @@ async function renderInventory() {
           <span class="c-main"><span class="c-n">${esc(i.name)}</span><span class="muted c-sub">${esc([i.category, 'not counted'].filter(Boolean).join(' · '))}</span></span>
           <svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></a>`).join('')}</div>` : '');
   }
+  ivThumbs(el);
   const h = await DB.all(`SELECT t.id, t.taken_at, t.notes, count(l.take_id) AS n, sum(l.counted <> l.expected) AS diff
     FROM stock_takes t LEFT JOIN stock_take_lines l ON l.take_id = t.id GROUP BY t.id ORDER BY t.taken_at DESC LIMIT 5`);
   const he = $('#inv-hist');
@@ -12224,8 +12239,12 @@ async function cxImport(P0) {
    that same origin, so merging the same rows in again, or from several workspaces, never doubles them. */
 const xVia = (r) => r.src_uid ? { via: { src_uid: r.src_uid, src_ws: r.src_ws ?? null, tag: r.tag ?? null, tag_color: r.tag_color ?? null, ...(r.ghost != null ? { ghost: r.ghost ? 1 : 0 } : {}) } } : {};
 const xSrc = (x, self, P, tag, col) => x.via ? [x.via.src_uid, x.via.src_ws, x.via.tag, x.via.tag_color] : [self ? null : x.uid, self ? null : P.ws.uid, tag, col];
-const IV_FIELDS = ['name', 'category', 'unit', 'qty', 'min_qty', 'step', 'supplier', 'cost', 'notes', 'active', 'pack'];
-const IV_LABEL = { name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
+const IV_FIELDS = ['name', 'category', 'unit', 'qty', 'min_qty', 'step', 'supplier', 'cost', 'notes', 'active', 'pack', 'photo_ref'];
+/* An item's photo: a small square (big: the form and the count-one-at-a-time card), or a plain box with a bottle when there's none.
+   The picture loads after the HTML is in: call ivThumbs(root). */
+const ivThumb = (ref, big) => `<span class="inv-ph-i${big ? ' big' : ''}${ref ? '' : ' none'}"${ref ? ` data-ivp="${esc(ref)}"` : ''} aria-hidden="true">${ref ? '' : '<svg viewBox="0 0 24 24"><path d="M9 3h6v4l2 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V10l2-3z"/><path d="M7 13h10"/></svg>'}</span>`;
+async function ivThumbs(root = document) { for (const e of root.querySelectorAll('[data-ivp]:not([data-ivl])')) { e.dataset.ivl = '1'; const u = await Media.url(e.dataset.ivp).catch(() => null); if (u) e.style.backgroundImage = `url("${u}")`; else e.classList.add('none'); } }
+const IV_LABEL = { photo_ref: 'Photo', name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
 const ivNorm = (k, v) => ['qty', 'min_qty', 'cost', 'step'].includes(k) ? (v == null || v === '' ? '' : String(+v)) : k === 'active' ? String(+(v ?? 1)) : v == null ? '' : String(v).trim();
 const ivName = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const IVX_V = 1;
@@ -12233,7 +12252,8 @@ const ivOwn = async (S) => (await S.rows('inventory_items')).filter(r => !r.src_
 async function ivPack(S, list, own, o = { qty: true, cost: true }) { const uid = await S.uid(), F = IV_FIELDS.filter(k => (k !== 'qty' || o.qty) && (k !== 'cost' || o.cost));
   return { inkforge: 'stock', v: IVX_V, qty: o.qty, cost: o.cost, ws: { uid, name: xWsName(S) }, at: new Date().toISOString(),
     all: own.map(r => uid + ':' + r.id), items: list.map(r => ({ uid: uid + ':' + r.id, ...Object.fromEntries(F.map(k => [k, r[k] ?? null])), ...(r.sort != null ? { sort: r.sort } : {}), ...xVia(r) })),
-    order: o.order === false ? undefined : (S === XS_LOCAL ? Settings.get('inv_order') : (await S.set?.('inv_order'))) || undefined }; }
+    order: o.order === false ? undefined : (S === XS_LOCAL ? Settings.get('inv_order') : (await S.set?.('inv_order'))) || undefined,
+    media: await xPackMedia(list.map(r => r.photo_ref || '').join(' '), S) }; }
 async function ivExport(shown) {
   const own = await ivOwn(XS_LOCAL), vis = (shown || []).filter(r => !r.src_uid), st = { qty: true, cost: true };
   const pick = await xChoose('Export stock', 'A file to load into another workspace, for example the shop owner\'s. Imported items are never exported again.', vis.length, own.length, 'Every item you added',
@@ -12247,7 +12267,9 @@ async function ivExport(shown) {
 }
 async function ivImport(P0) {
   const L = await xLoad(P0, '.inkstock,application/json', 'stock', 'items', IVX_V, 'stock'); if (!L) return 0; const { P, self } = L;
-  const F = IV_FIELDS.filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)));
+  const F = IV_FIELDS.filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)) && (k !== 'photo_ref' || P.items.some(x => x && 'photo_ref' in x)));
+  /* photos come in the file: saved here first, so an item's photo_ref is the name it has here */
+  if (P.media) { const nm = {}; for (const [ref, d] of Object.entries(P.media)) { try { nm[ref] = await xUnpackMedia({ [ref]: d }, ref); } catch {} } for (const x of P.items) if (x?.photo_ref && nm[x.photo_ref]) x.photo_ref = nm[x.photo_ref]; }
   const all = await DB.all('SELECT * FROM inventory_items'), mine = self ? all.filter(r => !r.src_uid).map(r => ({ ...r, src_uid: P.ws.uid + ':' + r.id })) : all.filter(r => r.src_ws === P.ws.uid), byUid = new Map(mine.map(r => [r.src_uid, r]));
   const byName = new Map(); for (const r of all) if (r.src_ws !== P.ws.uid && !byName.has(ivName(r.name))) byName.set(ivName(r.name), r);
   const byVia = new Map(all.filter(r => r.src_uid).map(r => [r.src_uid, r]));
@@ -12259,7 +12281,7 @@ async function ivImport(P0) {
     return { x, h: m, st: diff.length || !m.tag ? 'match' : 'same', diff }; });
   const allSet = new Set(P.all || []), gone = self ? [] : mine.filter(r => !allSet.has(r.src_uid)).map(h => ({ h, st: 'gone' }));
   const st = { tagOn: !self, tag: lastTag?.tag || P.ws.name || 'Imported', col: lastTag?.tag_color || BK_TAG_COLS[0], skip: new Set(gone.map(g => g.h.src_uid)) };   /* removals start unticked */
-  const key = (it) => it.x?.uid || it.h.src_uid, show = (k, v) => k === 'cost' && v != null && v !== '' ? money(+v) : k === 'active' ? (+(v ?? 1) ? 'Yes' : 'No') : v == null || v === '' ? '—' : String(v);
+  const key = (it) => it.x?.uid || it.h.src_uid, show = (k, v) => k === 'photo_ref' ? (v ? 'a photo' : 'none') : k === 'cost' && v != null && v !== '' ? money(+v) : k === 'active' ? (+(v ?? 1) ? 'Yes' : 'No') : v == null || v === '' ? '—' : String(v);
   const ok = await new Promise((res) => {
     const o = document.createElement('div'); o.id = 'merge-dlg';
     const rowsHtml = () => { const L = [...items, ...gone].filter(it => it.st !== 'same');
@@ -12744,6 +12766,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 591, when: '2026-12-01T01:00', added: [
+    'Inventory photos: Add photo in an item (take one or pick one) gives it a thumbnail in the inventory list, the stock take and Count one at a time, so it’s easy to spot on the shelf. Photos go with backups, stock exports and merges.',
+    'Stock take on phones: each item’s count sits under its name, so long names and the expected amount are readable.'
+  ], test: ['Add a photo to a few items, then run Count one at a time. Does each photo match the right item?'] },
   { build: 590, when: '2026-12-01T00:15', added: [
     'Backup folder on phones and tablets: the backup notices on Home show their whole line (when it was last saved, when the newer one was made) with the buttons underneath, the folder name has a full line in Settings › Backup, and its buttons sit in pairs, with Stop using in words instead of a lone ×.'
   ], test: ['On your phone, open Settings › Backup and Home when a backup is due. Can you read every line and reach every button?'] },
