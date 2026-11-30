@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 577;
+const APP_BUILD = 578;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -434,7 +434,11 @@ const MIGRATIONS = [
    CREATE INDEX idx_vouchers_client ON vouchers (client_id);
    ALTER TABLE bookings ADD COLUMN vou_off REAL;`,
   /* Walk-ins: a tattoo booked on the spot, counted in Stats */
-  `ALTER TABLE bookings ADD COLUMN walkin INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE bookings ADD COLUMN walkin INTEGER NOT NULL DEFAULT 0;`,
+  /* Vouchers: the studio's share of what's left over (only the artist's share goes as the tip or to charity), and
+     how many days before it runs out to be reminded (null: the usual two weeks, 0: never) */
+  `ALTER TABLE vouchers ADD COLUMN left_studio REAL;
+   ALTER TABLE vouchers ADD COLUMN remind_days INTEGER;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -1656,7 +1660,9 @@ const VIEWS = {
           ${loySel.size ? `<div class="muted" style="font-size:13px">Takes off ${money(off)}: ${money(Math.max(0, loyPrice() - off))} instead of ${money(loyPrice())}.</div>` : ''}${claim}</div>`; };
       $('#b-loy')?.addEventListener('click', async (e) => { if (!e.target.closest('#b-loy-claim')) return; const code = ($('#b-loy-code')?.value || '').trim().toUpperCase(); if (!code) return toast('Type the code on their card.');
         const r = await DB.one(`SELECT id FROM loyalty_rewards WHERE upper(code) = ? AND client_id IS NULL AND prog LIKE '%"anyone":true%' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);
-        if (!r) { const v = await DB.one(`SELECT id FROM vouchers WHERE upper(code) = ? AND client_id IS NULL AND status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);
+        if (!r) { const cx = await DB.one(`SELECT * FROM vouchers WHERE upper(code) = ? AND status = 'void'`, [code]);   /* a cancelled voucher: why, and the choice */
+          if (cx) { if (!await vouReinstate(cx)) return; if (cx.client_id && cx.client_id !== clientId) return toast('Reinstated. It belongs to another client: use it on their booking.', 3200); }
+          const v = await DB.one(`SELECT id FROM vouchers WHERE upper(code) = ? AND (client_id IS NULL OR client_id = ?) AND status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code, clientId]);
           if (!v) return toast('No open reward card or voucher for anyone has that code.', 2600);
           await DB.run('UPDATE vouchers SET client_id = ? WHERE id = ?', [clientId, v.id]); toast('The voucher is now theirs: tick it to use it.', 2400); Dirty.set(true); return vouDraw(); }
         await DB.run('UPDATE loyalty_rewards SET client_id = ? WHERE id = ?', [clientId, r.id]); toast('The card is now theirs: tick it to use it.', 2400); Dirty.set(true); loyDraw(); });
@@ -2437,7 +2443,8 @@ const VIEWS = {
           <div class="bkt-seg">${[['unpaid', 'Awaiting payment'], ['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-vf="${k}" class="${VOUV.f === k ? 'on' : ''}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-vs="${k}" class="${VOUV.k === k ? 'sorted' : ''}">${l}${VOUV.k === k ? (VOUV.d > 0 ? ' \u25b2' : ' \u25bc') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
             <tbody>${rows.map(v => `<tr class="${v.state !== 'open' && v.state !== 'unpaid' ? 'done' : ''}">${COLS.map(([k]) => `<td class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'vou-' + v.state : ''}">${esc(cell(v, k))}</td>`).join('')}
-              <td class="c-act nw">${v.state === 'unpaid' ? `<button class="btn small primary" data-vpay="${v.id}" data-tip="The payment is in: the voucher can now be sent, and its time starts">Payment received</button>` : ''}
+              <td class="c-act nw">${v.state === 'unpaid' ? `<button class="btn small" data-vmsg="${v.id}" data-tip="A confirmation voucher: the card with the code hidden, for them to check before paying">Confirm</button><button class="btn small primary" data-vpay="${v.id}" data-tip="The payment is in: the voucher can now be sent, and its time starts">Payment received</button>` : ''}
+                ${v.state === 'void' ? `<button class="btn small" data-vrein="${v.id}" data-tip="Open it again${v.del_reason ? ': it was cancelled because ' + esc(v.del_reason) : ''}">Reinstate</button>` : ''}
                 ${v.state === 'open' ? `<label class="loy-sent" data-tip="Sent to them"><input type="checkbox" data-vsent="${v.id}" ${v.sent_at ? 'checked' : ''}><span>Sent</span></label>` : ''}
                 ${v.state === 'open' ? `<button class="btn small primary" data-vmsg="${v.id}" data-tip="The card and message">Send</button>` : ''}
                 ${v.state === 'open' && v.pass ? `<button class="btn small" data-vpass="${v.id}" data-tip="Give it to someone else">Pass on</button>` : ''}
@@ -2480,7 +2487,10 @@ const VIEWS = {
         if (g('vvoid')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vvoid')]); if (!v) return;
           const why = v.status === 'unpaid' ? (await ask('Cancel this voucher?\n\nIt hasn\u2019t been paid for. It stays in the list as Cancelled.') ? '' : null)
             : await askText(`Cancel this paid voucher?\n\nVouchers can\u2019t be refunded, so say why (it\u2019s kept with it):`, '');
-          if (why == null) return; await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [why.trim() || null, v.id]); toast('Voucher cancelled.', 1600); return drawList(); }
+          if (why == null) return; await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [why.trim() || null, v.id]); toast('Voucher cancelled.', 1600);
+          if (/refund/i.test(why)) await ask('Keep the evidence\n\nA refund is a big step. Save screenshots of the conversation and the payment with this voucher, in case it\u2019s ever questioned.');
+          return drawList(); }
+        if (g('vrein')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vrein')]); if (!v || !await vouReinstate(v)) return; return drawList(); }
         if (g('vdel')) { const id = +g('vdel'), why = await askText('Why are you deleting this voucher?\n\nIt moves to Deleted with your reason, and can be restored.', ''); if (why == null) return;
           const v = await DB.one('SELECT status FROM vouchers WHERE id = ?', [id]); await DB.run(`UPDATE vouchers SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [v?.status || 'open', ymd(new Date()), why.trim() || null, id]); toast('Voucher deleted. It\u2019s kept under Deleted.', 2000); return drawList(); }
         if (g('vrest')) { const v = await DB.one('SELECT del_prev FROM vouchers WHERE id = ?', [+g('vrest')]); await DB.run(`UPDATE vouchers SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [v?.del_prev && v.del_prev !== 'deleted' ? v.del_prev : 'open', +g('vrest')]); toast('Voucher restored.', 1400); return drawList(); } });
@@ -6752,9 +6762,16 @@ const Vou = {
   kindName: (k) => VOU_KINDS.find(x => x[0] === k)?.[1] || 'Gift',
   bal: (v) => v.balance != null ? +v.balance : +v.amount,
   state: (v) => v.status === 'deleted' ? 'deleted' : v.status === 'void' ? 'void' : v.status === 'unpaid' ? 'unpaid' : v.status === 'used' ? 'used' : v.expires_at && v.expires_at < ymd(new Date()) ? 'expired' : 'open',
-  snap(v) { let p = null; try { p = JSON.parse(v.prog || 'null'); } catch {} return p || { terms: Vou.terms(Vou.cfg()), stack: Vou.cfg().stack }; },
+  snap(v) { let p = null; try { p = JSON.parse(v.prog || 'null'); } catch {} const c = Vou.cfg(); return p || { terms: Vou.terms(c), stack: c.stack, left: c.left, split: c.split }; },   /* no saved rules: today's, where the leftover goes included */
   /* the terms, as [key, text]; off: the keys left out (the program's, or one voucher's own) */
-  termList(c, v = {}) { const L = [], left = c.left === 'charity' ? `goes to ${c.charity || 'charity'}` : 'is kept by the artist as a tip';
+  /* On commission, a tip or charity is the artist's share of what's left over: the studio keeps its share. The
+     client isn't told the split, only that it's shared. Returns [to the tip or charity, kept by the studio]. */
+  leftSplit(left) { const pc = typeof payCfg === 'function' ? payCfg() : null; if (!pc?.on || pc.mode !== 'comm') return [left, 0];
+    const a = Math.round(left * Math.min(100, Math.max(0, +pc.pct || 0))) / 100; return [a, Math.round((left - a) * 100) / 100]; },
+  leftWords(c, art = 'the artist') { const share = typeof payCfg === 'function' && payCfg().on && payCfg().mode === 'comm';
+    return c.left === 'charity' ? (share ? `is shared: ${art}\u2019s share goes to ${c.charity || 'charity'} and the studio keeps its share` : `goes to ${c.charity || 'charity'}`)
+      : (share ? `is shared: ${art} keeps their share as a tip and the studio keeps its share` : `is kept by ${art} as a tip`); },
+  termList(c, v = {}) { const L = [], left = Vou.leftWords(c);
     if (v.amount) L.push(['worth', `Worth ${money(+v.amount)} towards a tattoo with ${loyArtist()}.`]);
     L.push(['valid', +(v.months ?? c.months) ? `Valid for ${+(v.months ?? c.months)} month${+(v.months ?? c.months) === 1 ? '' : 's'} from the day it\u2019s paid for.` : 'It doesn\u2019t run out.']);
     L.push(['tattoo', 'For tattoos only: it can\u2019t be used on products.']);
@@ -6769,7 +6786,7 @@ const Vou = {
     return L; },
   terms(c, v = {}, off = c.terms.off || []) { const o = new Set(off); return Vou.termList(c, v).filter(([k]) => !o.has(k)).map(x => x[1]); },
   /* what a voucher had before it was used on a booking (to show it again, or put it back) */
-  had: (v) => v.used_booking ? Math.round(((+v.used_amount || 0) + (v.left_to === 'split' ? 0 : +v.left_amount || 0) + (v.left_to === 'split' ? +v.left_amount || 0 : 0)) * 100) / 100 : Vou.bal(v),
+  had: (v) => v.used_booking ? Math.round(((+v.used_amount || 0) + (+v.left_amount || 0) + (+v.left_studio || 0)) * 100) / 100 : Vou.bal(v),
   /* A completed tattoo paid partly with vouchers: each used in turn (soonest to run out first) until what's due is
      covered. What's left on the last one goes as a tip, to charity, or (choice 'split') onto a new voucher. Undoes what
      the booking used before, so it's safe to call again. Returns what the vouchers paid. */
@@ -6777,13 +6794,14 @@ const Vou = {
     for (const v of await DB.all('SELECT * FROM vouchers WHERE used_booking = ?', [bid])) {
       let back = +v.used_amount || 0;
       if (v.left_to === 'split') { const kid = await DB.one(`SELECT id FROM vouchers WHERE parent_id = ? AND status = 'open' AND used_booking IS NULL`, [v.id]); if (kid) { await DB.run('DELETE FROM vouchers WHERE id = ?', [kid.id]); back += +v.left_amount || 0; } }
-      else back += +v.left_amount || 0;
-      await DB.run(`UPDATE vouchers SET status = 'open', balance = ?, used_booking = NULL, used_at = NULL, used_amount = NULL, left_to = NULL, left_amount = NULL WHERE id = ?`, [r2(back), v.id]); }
+      else back += (+v.left_amount || 0) + (+v.left_studio || 0);
+      await DB.run(`UPDATE vouchers SET status = 'open', balance = ?, used_booking = NULL, used_at = NULL, used_amount = NULL, left_to = NULL, left_amount = NULL, left_studio = NULL WHERE id = ?`, [r2(back), v.id]); }
     const rows = ids.length ? (await DB.all(`SELECT * FROM vouchers WHERE id IN (${ids.map(() => '?').join(', ')})`, ids)).sort((a, b) => (a.expires_at || '9999') < (b.expires_at || '9999') ? -1 : 1) : [];
     let rest = r2(due), paid = 0;
     for (const v of rows) { const bal = Vou.bal(v); if (rest <= 0) break; const take = Math.min(bal, rest), left = r2(bal - take), P = Vou.snap(v); rest = r2(rest - take); paid = r2(paid + take);
       const to = left > 0 ? (choice === 'split' && left > (+P.split || 0) ? 'split' : P.left === 'charity' ? 'charity' : 'tip') : null;
-      await DB.run(`UPDATE vouchers SET status = 'used', balance = 0, used_booking = ?, used_at = ?, used_amount = ?, left_to = ?, left_amount = ? WHERE id = ?`, [bid, today, r2(take), to, left || null, v.id]);
+      const [lt, ls] = to === 'tip' || to === 'charity' ? Vou.leftSplit(left) : [left, 0];   /* a tip or charity: the artist's share; the studio keeps the rest */
+      await DB.run(`UPDATE vouchers SET status = 'used', balance = 0, used_booking = ?, used_at = ?, used_amount = ?, left_to = ?, left_amount = ?, left_studio = ? WHERE id = ?`, [bid, today, r2(take), to, lt || null, ls || null, v.id]);
       if (to === 'split') await DB.run(`INSERT INTO vouchers (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, parent_id, prog)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, 'open', ?, 0, 'Split', ?, ?, ?, ?)`, [await Vou.code(), v.kind, left, v.client_id, v.from_name, v.from_client, v.anon, v.message, `What was left of ${v.code}`, new Date().toISOString(), v.months, v.expires_at, v.id, v.prog]); }
     await DB.run('UPDATE bookings SET vou_off = ? WHERE id = ?', [paid || null, bid]); return paid; },
@@ -6841,33 +6859,54 @@ function vouText(v, m) { const mk = vouMsgFor(m, v.kind), studio = Settings.get(
     `Voucher: ${money(Vou.bal(v))} towards a tattoo${v.about ? ' (' + v.about + ')' : ''}.`, m.code ? `Code: ${v.code}` : '', `Redeem with ${loyArtist()} only.`, m.exp ? (v.expires_at ? `Valid until ${fmtDay(v.expires_at)}` : 'No expiry') : '',
     m.terms ? '\nTerms:\n' + (Vou.snap(v).terms || []).map(t => '\u2022 ' + t).join('\n') : '', studio ? `\n${studio}` : ''].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n').trim(); }
 /* The card and message for one voucher: only once it's paid for. */
+/* Before it's paid: a confirmation voucher, for the buyer to check the names, message and amount. The words
+   "Confirmation voucher" run across it and the code is blocked out; payment recorded, the real one goes out. */
+function vouWatermark(cv) { const x = cv.getContext('2d'), w = cv.width, h = cv.height, s = Math.min(w, h * 2.1) * 0.13;
+  x.save(); x.translate(w / 2, h / 2); x.rotate(-Math.atan2(h, w)); x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 ${s}px Inter, system-ui, sans-serif`;
+  x.lineWidth = Math.max(2, s * 0.04); x.strokeStyle = 'rgba(0,0,0,.28)'; x.fillStyle = 'rgba(255,255,255,.42)';
+  for (const [t, dy] of [['Confirmation', -s * 0.55], ['voucher', s * 0.55]]) { x.strokeText(t, 0, dy); x.fillText(t, 0, dy); } x.restore(); return cv; }
+const vouConfText = (v) => { const who = v.first || v.fromName || ''; return `Hi${who ? ' ' + who.split(' ')[0] : ''}, here\u2019s your ${Vou.kindName(v.kind).toLowerCase()} voucher of ${money(+v.amount)} to check before payment. Please make sure the names, message and amount are right, and let us know if anything should change. Once payment is in, you\u2019ll get the final voucher with its code.`; };
+const VOU_REMIND = [[0, 'Don\u2019t remind me'], [7, '1 week before'], [14, '2 weeks before'], [30, '1 month before'], [60, '2 months before']];
 async function vouMessage(id) {
   const v = await DB.one(`SELECT v.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id LEFT JOIN clients f ON f.id = v.from_client WHERE v.id = ?`, [id]);
-  if (!v) return; if (v.status === 'unpaid') return toast('It can be sent once it\u2019s paid for: tap Payment received first.', 3000);
+  if (!v) return; const conf = v.status === 'unpaid';
   v.holder = v.first != null ? fullName({ first_name: v.first, last_name: v.last }) : ''; v.fromName = v.ff != null ? fullName({ first_name: v.ff, last_name: v.fl }) : v.from_name || '';
   const m = vouMsgCfg(), o = document.createElement('div'); o.id = 'merge-dlg'; let url = '';
-  o.innerHTML = `<div class="card rc-card loy-msg"><h2>Voucher</h2><p class="muted" style="margin:-4px 0 10px">${esc(v.holder || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))} \u00b7 ${esc(v.code)}</p>
+  const card = await vouOwnDes(v.kind) || await vouOwnDes('main'), rd = v.remind_days ?? 14, withGuide = Settings.get('vou_send_guide') === '1';
+  o.innerHTML = `<div class="card rc-card loy-msg"><h2>${conf ? 'Confirmation voucher' : 'Voucher'}</h2><p class="muted" style="margin:-4px 0 10px">${esc(v.holder || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))} \u00b7 ${conf ? 'awaiting payment: the code is hidden until it\u2019s paid' : esc(v.code)}</p>
     <div class="loy-prev vou"><img id="vm-img" alt="Voucher card"></div>
+    ${conf ? '' : `<label class="toggle" style="margin-top:10px"><input type="checkbox" id="vm-wg" ${withGuide ? 'checked' : ''}><span>Send the voucher guide with it (how vouchers work, and the terms)</span></label>
+      <label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="vm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+rd === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
     <div class="qz-acts" style="margin-top:12px"><button class="btn" id="vm-copy">Copy message</button><button class="btn" id="vm-img-s">Save image</button><button class="btn primary" id="vm-send">Send</button></div>
     ${v.phone ? '<button class="btn" id="vm-wa" style="width:100%;margin-top:8px">WhatsApp the message</button>' : ''}
-    <button class="btn" id="vm-sent" style="width:100%;margin-top:8px">${v.sent_at ? '\u2713 Sent ' + esc(fmtDay(v.sent_at)) : 'Mark as sent'}</button>
-    <button class="btn" id="vm-guide" style="width:100%;margin-top:8px">Voucher guide\u2026</button>
+    ${conf ? `<button class="btn primary" id="vm-paid" style="width:100%;margin-top:8px">Payment received\u2026</button>${card ? '<button class="btn" id="vm-edit" style="width:100%;margin-top:8px">Edit the card in the design studio</button>' : ''}`
+      : `<button class="btn" id="vm-sent" style="width:100%;margin-top:8px">${v.sent_at ? '\u2713 Sent ' + esc(fmtDay(v.sent_at)) : 'Mark as sent'}</button>
+    <button class="btn" id="vm-guide" style="width:100%;margin-top:8px">Voucher guide\u2026</button>`}
     <button class="btn" id="vm-look" style="width:100%;margin-top:8px">Change the look\u2026</button>
     <button class="btn" id="vm-close" style="width:100%;margin-top:8px">Close</button></div>`;
   document.body.appendChild(o);
-  const cv0 = vouRender(v, m); cv0.then(async cv => { url = URL.createObjectURL(await new Promise(r => cv.toBlob(r, 'image/png'))); const im = $('#vm-img', o); if (im) im.src = url; });
-  const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); }, name = `Voucher-${v.code}.png`;
+  const cv0 = (conf ? vouRender({ ...v, code: '\u2588'.repeat(8) }, m).then(vouWatermark) : vouRender(v, m)); cv0.then(async cv => { url = URL.createObjectURL(await new Promise(r => cv.toBlob(r, 'image/png'))); const im = $('#vm-img', o); if (im) im.src = url; });
+  const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); }, name = conf ? `Voucher-confirmation-${v.code}.png` : `Voucher-${v.code}.png`;
+  const msgText = () => conf ? vouConfText(v) : vouText(v, m);
+  /* the card, and the guide's pages when that's ticked */
+  const allFiles = async () => { const fl = [await canvasFile(await cv0, name)];
+    if (!conf && $('#vm-wg', o)?.checked) { try { const pages = await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg('vou_guide')), GUIDES.vou.title); for (const pg of pages) fl.push(new File([await new Promise(r => pg.cv.toBlob(r, 'image/png'))], pg.name, { type: 'image/png' })); } catch {} }
+    return fl; };
+  o.addEventListener('change', async (e) => { if (e.target.id === 'vm-wg') return Settings.set('vou_send_guide', e.target.checked ? '1' : '');
+    if (e.target.id === 'vm-rd') { v.remind_days = +e.target.value; await DB.run('UPDATE vouchers SET remind_days = ? WHERE id = ?', [v.remind_days, v.id]); toast(v.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); } });
   o.addEventListener('click', async (e) => { const t = e.target;
     if (t.closest('#vm-close')) return close();
+    if (t.closest('#vm-paid')) { close(); if (await vouPaid(v.id)) vouMessage(v.id); return; }   /* paid: the real voucher, with its code */
+    if (t.closest('#vm-edit')) { close(); location.hash = 'design/' + card; return; }
     if (t.closest('#vm-sent')) { v.sent_at = v.sent_at ? null : ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); t.closest('#vm-sent').textContent = v.sent_at ? '\u2713 Sent ' + fmtDay(v.sent_at) : 'Mark as sent'; return; }
     if (t.closest('#vm-guide')) { close(); location.hash = 'vou-guide'; return; }
     if (t.closest('#vm-look')) { close(); VOUV.tab = 'card'; location.hash = 'more'; setTimeout(() => { location.hash = 'vouchers'; }, 0); return; }
-    if (t.closest('#vm-copy')) { try { await navigator.clipboard.writeText(vouText(v, m)); toast('Message copied.'); } catch { await askText('Copy this:', vouText(v, m)); } return; }
-    if (t.closest('#vm-img-s')) return saveFiles([await canvasFile(await cv0, name)]);
-    if (t.closest('#vm-wa')) { open(`https://wa.me/${String(v.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(vouText(v, m))}`, '_blank', 'noopener'); return; }
-    if (t.closest('#vm-send')) { const fl = await canvasFile(await cv0, name);
-      try { if (navigator.canShare?.({ files: [fl] })) { await navigator.share({ files: [fl], title: vouFill(vouMsgFor(m, v.kind).title, v), text: vouText(v, m) }); if (!v.sent_at) { v.sent_at = ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); } return; } } catch (err) { if (err.name === 'AbortError') return; }
-      return shareText(vouText(v, m), 'Message copied.'); } }); }
+    if (t.closest('#vm-copy')) { try { await navigator.clipboard.writeText(msgText()); toast('Message copied.'); } catch { await askText('Copy this:', msgText()); } return; }
+    if (t.closest('#vm-img-s')) return saveFiles(await allFiles());
+    if (t.closest('#vm-wa')) { open(`https://wa.me/${String(v.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(msgText())}`, '_blank', 'noopener'); return; }
+    if (t.closest('#vm-send')) { const fls = await allFiles();
+      try { if (navigator.canShare?.({ files: fls })) { await navigator.share({ files: fls, title: conf ? 'Confirmation voucher' : vouFill(vouMsgFor(m, v.kind).title, v), text: msgText() }); if (!conf && !v.sent_at) { v.sent_at = ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); } return; } } catch (err) { if (err.name === 'AbortError') return; }
+      return shareText(msgText(), 'Message copied.'); } }); }
 /* Vouchers > Card: the default card or custom ones per kind, and each kind's wording. */
 async function vouCardTab(host) {
   const m = vouMsgCfg(); VOUV.mk ||= 'main'; const kk = VOUV.mk === 'main' ? 'gift' : VOUV.mk, mt = vouMsgFor(m, kk), kn = VOU_SLOTS.find(x => x[0] === VOUV.mk)[1];
@@ -6918,7 +6957,7 @@ async function vouCardTab(host) {
       toast(`Imported, and used for ${VOU_SLOTS.find(x => x[0] === to)[1]}.`, 2200); return vouCardTab(host); } };
   prev(); }
 /* The voucher guide: how vouchers work, in plain words, from the voucher settings. */
-function vouGuideParts(c) { const art = loyArtist(), ex = 2500, used = 650, left = c.left === 'charity' ? `goes to ${c.charity || 'charity'}` : `is kept by ${art} as a tip`, out = [];
+function vouGuideParts(c) { const art = loyArtist(), ex = 2500, used = 650, left = Vou.leftWords(c, art), out = [];
   out.push({ k: 'intro', t: 'How our vouchers work', b: `A voucher is money towards a tattoo with ${art}. It makes a great gift: pick any amount, or the price of a tattoo that\u2019s already been quoted. This guide explains how vouchers work. If anything is unclear, just ask.` });
   out.push({ k: 'buy', t: 'Buying a voucher', b: `Choose an amount, who it\u2019s for (or leave it open for whoever has the card) and add a message if you like. The voucher is sent once it\u2019s paid for. You can stay anonymous: your name then isn\u2019t on it.${c.stack ? '\nSeveral people can each buy a voucher for the same person, so everyone\u2019s share shows. They can be used together on one tattoo.' : ''}` });
   out.push({ k: 'valid', t: 'How long it lasts', b: +c.months ? `A voucher is valid for ${+c.months} month${+c.months === 1 ? '' : 's'} from the day it\u2019s paid for. The date is on the card. Anything not used by then is lost, and ${left.replace(/^goes to/, 'goes to')}.` : 'Vouchers don\u2019t run out.' });
@@ -6952,7 +6991,7 @@ async function vouImport(P0) { let P = P0 || null;
   toast('Voucher settings imported.', 2200); return true; }
 /* Home: vouchers waiting for their payment, and open ones about to run out (within two weeks). */
 async function homeVou() { const el = $('#home-vou'); if (!el) return; if (!Vou.on()) { el.innerHTML = ''; return; } let rows = [];
-  try { rows = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.status = 'unpaid' OR (v.status = 'open' AND v.expires_at BETWEEN date('now') AND date('now', '+14 days')) ORDER BY v.status DESC, v.expires_at LIMIT 8`); } catch { return; }
+  try { rows = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.status = 'unpaid' OR (v.status = 'open' AND coalesce(v.remind_days, 14) > 0 AND v.expires_at BETWEEN date('now') AND date('now', '+' || coalesce(v.remind_days, 14) || ' days')) ORDER BY v.status DESC, v.expires_at LIMIT 8`); } catch { return; }
   if (!rows.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="card"><h2>Vouchers ${help('Vouchers waiting for their payment (they can\u2019t be sent until it\u2019s in), and open ones that run out within two weeks.')}</h2><div class="card list flush">${rows.map(v => `<div class="c-row">
       <span class="ico-c">${ICON.voucher}</span><span class="c-main"><span class="c-n">${esc(nameOr(v) || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))}</span>
@@ -6969,6 +7008,11 @@ function vouSplitPick(left, P) { return new Promise((res) => { const o = documen
     <button class="btn" data-vs="gone" style="width:100%;margin-top:8px">${P.left === 'charity' ? 'Give it to ' + esc(P.charity || 'charity') : 'Keep it as a tip'}</button></div>`;
   document.body.appendChild(o); o.addEventListener('click', (e) => { const b = e.target.closest('[data-vs]'); if (!b) return; o.remove(); res(b.dataset.vs === 'split' ? 'split' : null); }); }); }
 /* The payment for a voucher is in: how much and how, and its time starts. Returns true once recorded. */
+/* A cancelled voucher: why it was cancelled, then reinstate it (open again) or leave it cancelled. A refund asks for the
+   evidence to be kept. Resolves true when reinstated. */
+async function vouReinstate(v) { const why = v.del_reason || 'No reason was given.', refund = /refund/i.test(why);
+  if (!await ask(`Reinstate voucher ${v.code}?\n\nIt was cancelled. Reason: ${why}\n\n${refund ? 'It was cancelled for a refund: if you reinstate it, make sure screenshots of the conversation and payment are saved. ' : ''}OK opens it again so it can be used; Cancel leaves it cancelled (declined).`)) { toast('Left cancelled.', 1400); return false; }
+  await DB.run(`UPDATE vouchers SET status = ?, del_reason = ? WHERE id = ?`, [v.paid_at ? 'open' : 'unpaid', `Reinstated ${ymd(new Date())}, was: ${why}`, v.id]); toast('Voucher reinstated.', 1600); return true; }
 function vouPaid(id) { return new Promise(async (res) => { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [id]); if (!v) return res(false);
   const o = document.createElement('div'); o.id = 'merge-dlg'; const cur = esc(Settings.get('currency') || '');
   o.innerHTML = `<div class="card rc-card"><h2>Payment received</h2><p class="muted" style="margin:-4px 0 10px">Voucher ${esc(v.code)} \u00b7 ${money(v.amount)}. Once it\u2019s paid it can be sent, and its time starts today.</p>
@@ -12469,6 +12513,13 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 578, when: '2026-11-30T12:00', added: [
+    'Vouchers: Confirm sends a confirmation voucher before it’s paid, marked across with the code hidden, for them to check. Payment received asks how it was paid, then the real voucher goes out.',
+    'Sending a voucher: add the voucher guide with it, and choose when to be reminded before it runs out.',
+    'On commission, only the artist’s share of what’s left over goes as the tip or to charity; the studio keeps its share.',
+    'A cancelled voucher keeps its reason: typing its code shows why, and you can reinstate it or leave it. Refunds remind you to keep the evidence.',
+    'Mind map as text: long parts are no longer cut short mid-sentence.'
+  ], test: ['Make a voucher, tap Confirm and send the confirmation. Then Payment received, and send the real one with the guide.', 'Use a voucher on a tattoo that costs less, with commission on. Is the charity or tip just your share?'] },
   { build: 577, when: '2026-11-30T10:00', added: [
     'Mind maps: select a box and tap the text button at the start of the top strip to write the whole map out as text. It reads like a story, ends with an outline, and can be copied, shared or saved to paste into an AI as a plan.',
     'Design studio and Sketchpad: pinch zooming on a tablet does much less work, so zooming in and out should feel smoother.'

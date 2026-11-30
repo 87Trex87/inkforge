@@ -7275,7 +7275,7 @@ function dzMmText(all, sel) {
       out.push(`${intro}${intro ? 'there is' : 'There is'} a question: "${strip(t)}?"` + (!c.length ? ' It has no answer yet.' : ''), '');
       y.forEach(k => story(k, 'If yes: ', 0)); n.forEach(k => story(k, 'If no: ', 0)); o.forEach((k, i) => story(k, i ? 'It also leads to this: ' : 'Either way: ', 0)); return; }
     let p = step === -1 ? '' : intro + low(intro, sent(t));   /* -1: the box already named by the section's heading */
-    if (c.length > 1) p += `${p ? ' ' : ''}This splits into ${c.length} parts: ${list(c.map(short))}.`;
+    if (c.length > 1) p += `${p ? ' ' : ''}This splits into ${c.length} parts${c.every(k => strip(clean(k)).length <= 40) ? `: ${list(c.map(short))}` : ', set out below'}.`;   /* long boxes aren't cut short mid-sentence */
     if (p) out.push(p, '');
     if (c.length === 1) story(c[0], step === -1 ? '' : THEN[step % THEN.length] + ', ', Math.max(0, step + 1));
     else c.forEach((k, i) => story(k, (ORD[i] || 'Also') + ', ', 0)); };
