@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 588;
+const APP_BUILD = 589;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -3228,6 +3228,12 @@ const VIEWS = {
       ${homeSetCard()}
       <details class="card qc-sec" data-sec="backup" ${SET_OPEN.has('backup') ? 'open' : ''}><summary><h2>Backup and storage ${help('A backup holds everything: clients, bookings, forms, portfolio, stock, rules, reel templates, settings and all photos. Save one regularly, e.g. to cloud storage.')}</h2></summary>
         <div id="last-backup" class="muted" style="margin-bottom:12px"></div>
+        <div class="lbl">Backup folder ${help('A folder InkForge backs up into, with one tap and from the backup reminder. Pick a folder inside Google Drive, OneDrive or Dropbox on this computer and it goes to the cloud too. The 10 newest backups are kept. When another device backs up a newer one there, Home offers Sync to choose what to bring in.')}</div>
+        ${BKF.can() ? `<div class="row bkf-row"><input class="in" id="bkf-name" readonly value="${esc(Settings.get('bkf_name') || '')}" placeholder="No folder chosen" aria-label="Backup folder">
+          <button class="btn" id="bkf-pick">${Settings.get('bkf_name') ? 'Change…' : 'Choose folder…'}</button>
+          ${Settings.get('bkf_name') ? `<button class="btn primary" id="bkf-save">Back up now</button><button class="btn" id="bkf-check" data-tip="Look for a newer backup from another device">Check for newer</button><button class="btn small" id="bkf-off" data-tip="Stop using this folder (its backups stay)" aria-label="Stop using this folder">×</button>` : ''}</div>`
+        : `<p class="muted" style="margin:4px 0 0;font-size:13px">This browser can’t keep a backup folder (Chrome or Edge on a computer can). Save workspace file below works everywhere.</p>`}
+        <div style="height:12px"></div>
         <div class="row">
           <button class="btn primary" id="b-export" data-tip="Save this workspace as a file on this device: a backup, or to open it on another device">Save workspace file</button>
           <button class="btn" id="b-share" data-tip="Send the workspace file to another app, e.g. email or a cloud storage app">Share</button>
@@ -3342,6 +3348,14 @@ const VIEWS = {
       renderGcalStatus();
       // The workspace itself, not the click event, is what gets saved (passing the event saved nothing).
       $('#b-export').onclick = () => exportBackup(WS.cur).catch(err => toast('Could not save: ' + err.message, 5000));
+      $('#bkf-pick')?.addEventListener('click', async () => { try { const h = await BKF.pick(); toast(`Backups go to ${h.name}.`); const nw = await BKF.newer(true); render();
+          if (nw && await ask(`There’s a backup in ${h.name} from another device (${new Date(nw.t).toLocaleString()}).\n\nSync now and choose what to bring in?`)) await BKF.sync(nw); else if (nw) await BKF.seen(nw); }
+        catch (err) { if (err?.name !== 'AbortError') toast('Could not use that folder: ' + err.message, 5000); } });
+      $('#bkf-save')?.addEventListener('click', () => backupNow().catch(err => toast('Could not save: ' + err.message, 5000)));
+      $('#bkf-check')?.addEventListener('click', async () => { const h = await BKF.get(); if (!h || !await BKF.ok(h, true)) return toast('InkForge wasn’t allowed into the folder.');
+        const nw = await BKF.newer(true); if (!nw) return toast('Nothing newer from another device.', 1800);
+        if (await ask(`A newer backup from another device: ${new Date(nw.t).toLocaleString()}.\n\nSync now and choose what to bring in?`)) await BKF.sync(nw); });
+      $('#bkf-off')?.addEventListener('click', async () => { if (!await ask('Stop backing up to this folder?\n\nThe backups already in it stay there.')) return; await BKF.clear(); render(); });
       $('#b-share').onclick = () => exportBackup(WS.cur, true).catch(err => toast('Could not share: ' + err.message, 5000));
       $('#b-import').onclick = () => $('#import-file').click();
       $('#b-merge').onclick = () => $('#merge-file').click();
@@ -7679,16 +7693,59 @@ async function homeDE() { const el = $('#home-de'); if (!el || wsDesign() || !Se
 /* Backup reminder: every bk_remind days (0 = off) without a workspace file saved, the home screen says so, with Save
    right there. A new workspace counts from when this first ran, so day one isn't nagged; Later puts it off a day. */
 const bkRemind = () => Math.max(0, Math.min(90, Math.round(+Settings.get('bk_remind', '7')) || 0));
-async function homeBK() { const el = $('#home-bk'); if (!el) return; const n = bkRemind(); if (!n) { el.innerHTML = ''; return; }
-  if (!Settings.get('bk_since')) await Settings.set('bk_since', new Date().toISOString());
-  const last = Settings.get('last_backup'), from = new Date(last || Settings.get('bk_since')).getTime(), snooze = +Settings.get('bk_snooze', '0');
-  if (Date.now() - from < n * 864e5 || Date.now() < snooze) { el.innerHTML = ''; return; }
-  const days = Math.floor((Date.now() - from) / 864e5);
-  el.innerHTML = `<div class="card de-note warn"><span class="ico-c"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 19h14"/></svg></span><div class="c-main"><b>Backup</b><span class="muted c-sub">${last ? `Last saved ${days} day${days === 1 ? '' : 's'} ago` : 'Not backed up yet'}</span></div>
-    <div class="row" style="gap:6px;flex:none"><button class="btn small" data-bk="later">Later</button><button class="btn small primary" data-bk="save">Save</button></div></div>`;
+/* Backup folder: a folder picked with the browser's folder picker (a web app can't write to a typed path). Its handle is
+   kept in IndexedDB per workspace, as SQLite can't hold it. Backups go in as <workspace>-<date>~<device>.inkforge, the
+   10 newest of this workspace kept. A file from another device newer than bkf_seen (the newest one saved here or
+   already synced or put off) shows Sync on Home, which opens the usual merge to pick what to bring in. Inside a cloud
+   app's sync folder (Google Drive, OneDrive, Dropbox) that makes it a cloud backup with no API. Chrome and Edge on a
+   computer only; elsewhere Back up saves a file as before. */
+const BKF = {
+  KEEP: 10,
+  can: () => 'showDirectoryPicker' in window,
+  dev() { let d = ''; try { d = localStorage.getItem('ink_dev') || ''; if (!d) { d = Math.random().toString(36).slice(2, 8); localStorage.setItem('ink_dev', d); } } catch { d = 'dev'; } return d; },
+  db: () => new Promise((res, rej) => { const r = indexedDB.open('inkforge-bkf', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
+  key: () => 'ws:' + (WS.cur?.id ?? ''),
+  async get() { if (!BKF.can()) return null; try { const d = await BKF.db(); return await new Promise(res => { const q = d.transaction('h').objectStore('h').get(BKF.key()); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } },
+  async put(h) { const d = await BKF.db(); await new Promise((res, rej) => { const t = d.transaction('h', 'readwrite'), st = t.objectStore('h'); h ? st.put(h, BKF.key()) : st.delete(BKF.key()); t.oncomplete = res; t.onerror = () => rej(t.error); }); },
+  /* access: asking needs a tap, so the home check only looks (ask false) */
+  async ok(h, ask) { const o = { mode: 'readwrite' }; try { if (await h.queryPermission(o) === 'granted') return true; return ask ? await h.requestPermission(o) === 'granted' : false; } catch { return false; } },
+  async pick() { const h = await showDirectoryPicker({ id: 'inkforge-backup', mode: 'readwrite' }); await BKF.put(h); await Settings.set('bkf_name', h.name); return h; },
+  async clear() { await BKF.put(null); await Settings.set('bkf_name', ''); },
+  base: () => (WS.cur?.name || 'InkForge').replace(/[^\w-]+/g, '_') + '-',
+  async list(h) { const out = [], b = BKF.base();
+    for await (const [n, e] of h.entries()) if (e.kind === 'file' && n.endsWith('.inkforge') && n.startsWith(b)) { try { const f = await e.getFile(); out.push({ name: n, file: f, t: f.lastModified, dev: /~(\w+)\.inkforge$/.exec(n)?.[1] || '' }); } catch {} }
+    return out.sort((a, c) => c.t - a.t); },
+  /* resolves true when saved to the folder, false when there's no folder (the caller saves a file instead) */
+  async save() { const h = await BKF.get(); if (!h) return false; if (!await BKF.ok(h, true)) throw new Error('InkForge wasn\u2019t allowed into the backup folder');
+    const blob = await buildBackup(WS.cur), stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), name = `${BKF.base()}${stamp}~${BKF.dev()}.inkforge`;
+    const fh = await h.getFileHandle(name, { create: true }), w = await fh.createWritable(); await w.write(blob); await w.close();
+    const all = await BKF.list(h); for (const o of all.slice(BKF.KEEP)) { try { await h.removeEntry(o.name); } catch {} }
+    const mine = all.find(o => o.name === name); await Settings.set('last_backup', new Date().toISOString()); await Settings.set('bkf_seen', String(Math.max(+Settings.get('bkf_seen', '0'), mine?.t || Date.now())));
+    toast(`Backed up to ${h.name}.`); return true; },
+  /* the newest backup from another device not yet synced or put off */
+  async newer(ask = false) { const h = await BKF.get(); if (!h || !await BKF.ok(h, ask)) return null; const seen = +Settings.get('bkf_seen', '0');
+    try { return (await BKF.list(h)).find(o => o.dev !== BKF.dev() && o.t > seen) || null; } catch { return null; } },
+  async seen(o) { await Settings.set('bkf_seen', String(Math.max(+Settings.get('bkf_seen', '0'), o.t))); },
+  async sync(o) { await BKF.seen(o); await openMerge(o.file); }
+};
+/* Back up: to the folder when one is set, otherwise a file as before */
+async function backupNow() { try { if (await BKF.save()) { if (location.hash === '#settings') render(); return true; } } catch (err) { toast('Could not back up to the folder: ' + err.message + '. Saving a file instead.', 5000); }
+  await exportBackup(WS.cur); return true; }
+async function homeBK() { const el = $('#home-bk'); if (!el) return; const n = bkRemind(); let html = '';
+  if (n) { if (!Settings.get('bk_since')) await Settings.set('bk_since', new Date().toISOString());
+    const last = Settings.get('last_backup'), from = new Date(last || Settings.get('bk_since')).getTime(), snooze = +Settings.get('bk_snooze', '0');
+    if (Date.now() - from >= n * 864e5 && Date.now() >= snooze) { const days = Math.floor((Date.now() - from) / 864e5), dir = Settings.get('bkf_name') && BKF.can();
+      html += `<div class="card de-note warn"><span class="ico-c"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 19h14"/></svg></span><div class="c-main"><b>Backup</b><span class="muted c-sub">${last ? `Last saved ${days} day${days === 1 ? '' : 's'} ago` : 'Not backed up yet'}</span></div>
+    <div class="row" style="gap:6px;flex:none"><button class="btn small" data-bk="later">Later</button><button class="btn small primary" data-bk="save" ${dir ? `data-tip="Save a backup into ${esc(Settings.get('bkf_name'))}"` : ''}>${dir ? 'Back up to folder' : 'Save'}</button></div></div>`; } }
+  const nw = Settings.get('bkf_name') ? await BKF.newer() : null;
+  if (nw) html += `<div class="card de-note"><span class="ico-c"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></svg></span><div class="c-main"><b>Newer backup in your folder</b><span class="muted c-sub">Made on another device ${esc(new Date(nw.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}. Sync to choose what to bring in.</span></div>
+    <div class="row" style="gap:6px;flex:none"><button class="btn small" data-bk="skip" data-tip="Leave it: it won\u2019t ask about this one again">Not now</button><button class="btn small primary" data-bk="sync">Sync</button></div></div>`;
+  el.innerHTML = html;
   el.onclick = async (e) => { const b = e.target.closest('[data-bk]'); if (!b) return;
-    if (b.dataset.bk === 'later') { await Settings.set('bk_snooze', String(Date.now() + 864e5)); el.innerHTML = ''; return; }
-    try { await exportBackup(WS.cur); } catch (err) { return toast('Could not save: ' + err.message, 5000); } homeBK(); }; }
+    if (b.dataset.bk === 'later') { await Settings.set('bk_snooze', String(Date.now() + 864e5)); return homeBK(); }
+    if (b.dataset.bk === 'skip') { await BKF.seen(nw); return homeBK(); }
+    if (b.dataset.bk === 'sync') { await BKF.sync(nw); return homeBK(); }
+    try { await backupNow(); } catch (err) { return toast('Could not save: ' + err.message, 5000); } homeBK(); }; }
 /* Birthdays marked done: { client id: that birthday's date } */
 /* How many days ahead a birthday shows (and notifies): the artist has until the day itself to send a birthday reward. */
 const bdDays = () => Math.max(0, Math.min(30, +Settings.get('bd_days', '3') || 0));
@@ -12686,6 +12743,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 589, when: '2026-11-30T23:45', added: [
+    'Backup folder (Settings › Backup, Chrome or Edge on a computer): choose a folder once, then Back up now, or the backup reminder, saves straight into it, keeping the 10 newest. Pick a folder inside Google Drive, OneDrive or Dropbox and your backups reach the cloud too.',
+    'Sync: when another device leaves a newer backup in that folder, Home shows it with a Sync button, which opens the merge so you choose what to bring in. Check for newer looks any time.'
+  ], test: ['On your computer, choose a backup folder and press Back up now. Is the file there? Back up from a second device into the same folder: does Sync appear on the first?'] },
   { build: 588, when: '2026-11-30T23:00', added: [
     'Picture ideas on phones and tablets: the picture and convert buttons no longer crowd the + buttons on a small idea, the Heading field at the top is wide enough to read, and the Mind map as text buttons sit in tidy pairs on a phone.',
     'A new picture idea is spaced for its size, so it no longer lands close to its parent or overlaps the idea above it.'
