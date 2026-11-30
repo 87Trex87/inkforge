@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 586;
+const APP_BUILD = 587;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12686,6 +12686,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 587, when: '2026-11-30T22:00', added: [
+    'Picture ideas in mind maps: the picture button by a selected idea adds a picture from your device, portfolio or assets, linked to it, and the arrow button turns a text idea into a picture idea with its words as the heading. Edit the heading at the top, and drag more ideas or pictures off it.',
+    'Mind map as text can include the pictures, numbered P1, P2… where they sit in the map, with picture pages of up to 25 each. Save PDF puts the text and pictures together in one file.'
+  ], test: ['Turn an idea into a picture idea, add a picture off it, then export the map as text and as a PDF. Are the numbers and pictures where you expect?'] },
   { build: 586, when: '2026-11-30T20:00', added: [
     'Design studio and Sketchpad on phones: typing into a box placed low (like a mind map idea) slides the page up so the box stays above the keyboard, then back when you’re done.'
   ], test: ['On your phone, add a mind map idea near the bottom of a sketch and type in it. Does it stay above the keyboard?'] },

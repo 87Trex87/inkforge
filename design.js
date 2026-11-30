@@ -1317,6 +1317,7 @@ async function dzDraw(cv, doc, scale = 1, opts = {}) {
       // (fractions of the whole); the box is that part, and the whole sits around it, clipped away.
       const body = (L) => {
         x.save(); flip();
+        if (L.t === 'image' && L.mm?.k === 'img') { dzMmPicDraw(x, doc, L, im); x.restore(); return; }
         if (L.t === 'image') {
         const r = Math.min(L.r || 0, L.w / 2, L.h / 2), clip = L.cover || r;
         if (clip) { x.save(); x.beginPath(); x.roundRect(-L.w / 2, -L.h / 2, L.w, L.h, r); x.clip(); }
@@ -2317,6 +2318,16 @@ const DZ_BRUSH_IC = { pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 
    A mind-map node is a text layer with l.mm = { k: 'node' | 'if', p: parent id, br: 'yes' | 'no', bc: border colour }:
    its box fits its words (wrapping past mm.mw), and a curved connector runs from its parent's edge to its own.
    An "If" node is a diamond with a Yes and a No branch. */
+/* A picture idea (an image layer with l.mm.k 'img'): the picture fitted at the top of a white card, its heading
+   (l.mm.title) along the bottom. The band is part of the layer's height, so links and buttons sit round the whole card. */
+const dzMmPicBand = (l) => l.mm?.title ? Math.max(56, Math.min(120, l.w * 0.2)) : 0;
+function dzMmPicDraw(x, doc, L, im) { const band = dzMmPicBand(L), pad = Math.max(10, L.w * 0.035), r = Math.min(26, L.w * 0.07), iw = L.w - pad * 2, ih = L.h - band - pad * 2;
+  x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect(-L.w / 2, -L.h / 2, L.w, L.h, r); x.fill();
+  if (im && ih > 4) { const s = Math.min(iw / im.naturalWidth, ih / im.naturalHeight), w = im.naturalWidth * s, h = im.naturalHeight * s; x.drawImage(im, -w / 2, -L.h / 2 + pad + (ih - h) / 2, w, h); }
+  else { x.fillStyle = 'rgba(128,128,128,.15)'; x.fillRect(-iw / 2, -L.h / 2 + pad, iw, Math.max(4, ih)); }
+  if (band) { x.fillStyle = '#1d2326'; x.font = `700 ${band * 0.52}px Inter, system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    let t = L.mm.title; while (t.length > 2 && x.measureText(t).width > iw) t = t.slice(0, -2) + '\u2026'; x.fillText(t, 0, L.h / 2 - pad / 2 - band / 2); }
+  x.lineWidth = 4; x.strokeStyle = dzCol(doc, L.mm.bc) || '#1fb5a8'; x.beginPath(); x.roundRect(-L.w / 2, -L.h / 2, L.w, L.h, r); x.stroke(); }
 const dzMmBox = (l) => { const px = l._px || l.size || 40, p = l.tbp ?? Math.round(px * 0.3), hw = l.w / 2 + p, hh = (l.h || px) / 2 + p;
   return l.mm?.k === 'if' ? { hw: hw * 2, hh: hh * 2 } : { hw, hh }; };
 function dzMmLink(x, doc, p, c) {
@@ -3207,7 +3218,8 @@ DZ.edit = async (id) => {
   const mmPicked = () => (many() ? picked() : [layer()]).filter(l => l?.mm);
   const drawCtx = () => { drawCtx0(); const b = $('#dz-ctx'); if (!b || toolOn() || !mmPicked().length || b.querySelector('[data-mmtext]')) return;
     b.insertAdjacentHTML('afterbegin', `<button class="dz-ib dz-mmtext" data-mmtext data-tip="Mind map as text: ${mmPicked().length === 1 ? 'the whole map' : 'these boxes'}, written out to read or paste into an AI" aria-label="Mind map as text"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/></svg></button><i class="dz-csep"></i>`); };
-  $('#dz-ctx')?.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; const t = dzMmText(doc.layers, mmPicked()); if (!t) return toast('Pick a mind map box first.'); dzMmTextShow(t, (name || 'mind-map') + '-text'); });
+  $('#dz-ctx')?.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; if (!dzMmText(doc.layers, mmPicked()).text) return toast('Pick a mind map box first.'); dzMmTextShow(doc.layers, mmPicked(), (name || 'mind-map') + '-text'); });
+  $('#dz-ctx')?.addEventListener('input', (e) => { if (e.target.dataset?.mmtitle == null) return; const l = layer(); if (!l?.mm) return; l.mm.title = e.target.value; redraw(); changed(); });   /* a picture idea's heading, as it's typed */
   const drawCtx0 = () => { const b = $('#dz-ctx'); if (!b) return; const l = layer(), sl = b.scrollLeft, sep = '<i class="dz-csep"></i>';
     if (many() && !toolOn() && !cut && !nodes && !cropping) { cpop = null; const L = picked(), n = L.length, dis = n ? '' : 'disabled', all = (f) => n && L.every(f);
       if (n && all(l => l.lock)) { b.innerHTML = dzIB('data-mact="all"', 'all', 'Select all') + dzIB('data-mact="none"', 'none', 'Select none') + sep + `<span class="muted dz-chint" style="padding-right:8px">Locked</span>` + dzIB('data-mact="lock"', 'lock', 'Unlock', 'on') + dzIB('data-mact="dup"', 'copy', 'Duplicate'); b.scrollLeft = 0; return; }
@@ -3239,6 +3251,7 @@ DZ.edit = async (id) => {
       + sep + col('c', 'Text', 'Text colour');
     else if (l.t === 'shape') own = (l.shape === 'ring' || l.qr ? '' : dzIB('data-curvetext', '<path d="M3 17C8 7 16 7 21 17"/><path d="M9 6V3h6v3M12 3v7"/>', 'Text on this curve') + sep) + (l.shape === 'line' ? col('fill', 'Line', 'Line colour', true) : col('fill', 'Fill', 'Fill colour', true) + col('stroke', 'Line', 'Outline colour', true) + num('sw', l.sw || 0, 'Outline width', 40))
       + `<select class="in dz-cdash" data-dash aria-label="Line style" data-tip="Line style">${[['', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']].map(([v, n]) => `<option value="${v}" ${(l.dash || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+    else if (l.t === 'image' && l.mm?.k === 'img') own = `<label class="field" style="flex:1 1 220px;margin:0"><span>Heading</span><input class="in" data-mmtitle value="${esc(l.mm.title || '')}" placeholder="What the picture is" maxlength="80"></label>`;
     else if (l.t === 'image' && !l.logo) own = col('stroke', 'Line', 'Outline colour', true) + num('sw', l.sw || 0, 'Outline width', 40);
     else if (l.t === 'field') own = `${fontBtn(l.font || '@2')}${num('size', l.size || 46, 'Text size')}${sep}` + tog('b', 'font-weight:800', 'Bold') + tog('it', 'font-style:italic', 'Italic') + sep + col('c', 'Text', 'Text colour') + (l.ft === 'button' ? col('bg', 'Fill', 'Button colour') : '');
     if (doc.chal && l.t === 'shape') own = `<button class="btn small" data-chcopy data-tip="An exact copy on top of this shape, to grade as something else: shading over the outline, say">Copy as…</button>` + sep + `<button class="btn small dz-chrole ${l.role ? 'on' : ''}" data-chrole data-tip="What this shape is in the challenge, and how it is graded">${l.role ? CH_ROLES.find(r => r[0] === l.role)[1] + (l.nd ? ' · ' + dzChNds(l).join('/') : '') : 'Grade as…'}</button>` + sep + own;
@@ -5289,6 +5302,19 @@ DZ.edit = async (id) => {
 
     /* Mind map: a new node at (cx, cy) (its middle), linked to parent if given; snapped to a 20px grid. Then it's selected, ready to type. */
     const mmSnap = (v) => Math.round(v / 20) * 20;
+    /* A picture for a picture idea: from this device, the portfolio or your assets. Resolves { ref, ar } (ar: height / width). */
+    const mmPicPick = async (btn) => { const src = await stripMenu(btn, [['device', 'From this device', 'Inter'], ['pf', 'From your portfolio', 'Inter'], ['asset', 'From your assets', 'Inter']], 'Picture idea'); if (!src) return null;
+      if (src === 'device') { const f = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!f) return null;
+        try { const { ref, ar } = await importPic(f, 1600); return { ref, ar: 1 / ar }; } catch { toast('Could not read that picture.'); return null; } }
+      const ref = src === 'pf' ? await dzPortfolioPick(true) : (await assetPick())?.svg_ref; if (!ref) return null; const im = await dzImg(ref); return { ref, ar: im ? im.naturalHeight / im.naturalWidth : 1 }; };
+    const mmPicLayer = (P, cx, cy, mm) => { const w = 380, band = 76, pad = 14, ph = Math.max(140, Math.min(520, (w - pad * 2) * P.ar)), h = ph + band + pad * 2;
+      return { t: 'image', ref: P.ref, name: 'Picture idea', x: mmSnap(cx) - w / 2, y: mmSnap(cy) - h / 2, w, h, rot: 0, op: 1, mm }; };
+    const mmPicAdd = async (par, btn) => { const P = await mmPicPick(btn); if (!P) return; const [x, y] = mmAuto(par, 'r');
+      add(mmPicLayer(P, x, y, { k: 'img', title: 'Picture', mw: 560, bc: SKB.c, p: par.id })); toast('Picture idea added: give it a heading in the panel.', 2200); };
+    /* a text idea becomes a picture idea, keeping its place, its links (by keeping its id) and its words as the heading */
+    const mmPicConv = async (l, btn) => { const P = await mmPicPick(btn); if (!P) return; const cx = l.x + l.w / 2, cy = l.y + (l.h || 0) / 2;
+      const n = { ...mmPicLayer(P, cx, cy, { ...l.mm, k: 'img', title: String(l.text || 'Picture').replace(/\s+/g, ' ').trim() }), id: l.id };
+      const i = doc.layers.indexOf(l); doc.layers[i] = n; sel = n.id; changed(true); redraw(); drawSide(); toast('Now a picture idea.', 1400); };
     const mmAdd = (cx, cy, par, kind = 'node', br) => { const root = !par, size = root ? 52 : 40, w = size * 3;
       const txt = kind === 'if' ? 'Question?' : root ? 'Main idea' : 'Idea';
       add({ t: 'text', text: txt, size, font: '@2', c: '#1d2326', al: 'center', lh: 1.2, tbg: kind === 'if' ? '#fff6dc' : root ? '#e6f6f4' : '#ffffff', tbr: 22, tbp: Math.round(size * 0.45),
@@ -5309,10 +5335,14 @@ DZ.edit = async (id) => {
       mmBox.innerHTML = l.mm.k === 'if'
         ? btn('r', cx + hw + 22, cy, '<b>Yes</b>', 'Yes branch: tap, or drag it where you want', 'yes') + btn('b', cx, cy + hh + 22, '<b>No</b>', 'No branch: tap, or drag it where you want', 'no')
         : btn('r', cx + hw + 22, cy, '+', 'Add a linked idea: tap, or drag it where you want') + btn('l', cx - hw - 22, cy, '+', 'Add a linked idea on this side') + btn('b', cx, cy + hh + 22, '+', 'Add a linked idea below')
+          + `<button data-mmpic style="left:${cx - hw - 22}px;top:${cy + hh + 22}px" data-tip="Add a picture idea linked to this one" aria-label="Add a picture idea"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg></button>`
+          + (l.t === 'text' ? `<button data-mmconv style="left:${cx + hw + 22}px;top:${cy - hh - 22}px" data-tip="Turn this idea into a picture idea: its words become the heading" aria-label="Turn into a picture idea"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 12h8M13 9l3 3-3 3"/></svg></button>` : '')
           + (l.mm.p ? `<button data-mmcut style="left:${cx}px;top:${cy - hh - 22}px" data-tip="Unlink from the idea it hangs off" aria-label="Unlink">×</button>` : ''); };
     mmBox.addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); e.preventDefault();
       const par = layer(); if (!par) return;
       if (b.dataset.mmcut != null) { delete par.mm.p; delete par.mm.br; changed(true); return; }
+      if (b.dataset.mmpic != null) return mmPicAdd(par, b);
+      if (b.dataset.mmconv != null) return mmPicConv(par, b);
       const dir = b.dataset.mmd, br = b.dataset.mmbr || undefined, x0 = e.clientX, y0 = e.clientY; try { b.setPointerCapture(e.pointerId); } catch {}
       const mv = (ev) => { const p0 = pgPt(x0, y0), p = pgPt(ev.clientX, ev.clientY), lx = liveFit(); lx.save(); lx.setTransform(1, 0, 0, 1, 0, 0); lx.clearRect(0, 0, live.width, live.height); lx.restore();
         if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 10) return; lx.save(); lx.strokeStyle = dzCol(doc, par.mm.bc) || '#555'; lx.lineWidth = 4 / Math.max(0.3, k); lx.setLineDash([10, 8]); lx.beginPath(); lx.moveTo(p0.x, p0.y); lx.lineTo(p.x, p.y); lx.stroke(); lx.restore(); };
@@ -7262,9 +7292,10 @@ async function dzDeviceFont() {
    A mind map written out so it reads on its own: a short overview, the idea in paragraphs that follow its
    connections (a question reads as "if yes … if no …"), then the outline, which an AI (or anyone) can rebuild it
    from exactly. sel: the boxes picked; one box means the whole map it belongs to. */
-function dzMmText(all, sel) {
-  const M = all.filter(l => l.mm && !l.hide), by = new Map(M.map(l => [l.id, l])), kids = (id) => M.filter(c => c.mm.p === id);
-  const clean = (l) => String(l?.text || '').replace(/\s+/g, ' ').trim() || (l?.mm?.k === 'if' ? 'A question' : 'An idea');
+function dzMmText(all, sel, opts = {}) {   /* returns { text, pics }: pics are the picture ideas, P1, P2… in the map's order */
+  const M = all.filter(l => l.mm && !l.hide), by = new Map(M.map(l => [l.id, l])), kids = (id) => M.filter(c => c.mm.p === id), pid = new Map(), pics = [];
+  const clean = (l) => l?.mm?.k === 'img' ? (opts.pics ? `Picture ${pid.get(l.id) || ''}: ` : 'A picture: ') + (String(l.mm.title || '').replace(/\s+/g, ' ').trim() || 'untitled')
+    : String(l?.text || '').replace(/\s+/g, ' ').trim() || (l?.mm?.k === 'if' ? 'A question' : 'An idea');
   const sent = (t) => /[.!?:]$/.test(t) ? t : t + '.';
   const pos = (a, b) => (a.y - b.y) || (a.x - b.x);
   let set;
@@ -7272,12 +7303,13 @@ function dzMmText(all, sel) {
   else set = new Set(sel.filter(l => l.mm).map(l => l.id));
   const inSet = M.filter(l => set.has(l.id)), ch = (id) => inSet.filter(c => c.mm.p === id).sort(pos);
   const roots = inSet.filter(l => !l.mm.p || !set.has(l.mm.p)).sort(pos);
-  if (!inSet.length) return '';
+  if (!inSet.length) return { text: '', pics };
+  { const walk = (l) => { if (l.mm.k === 'img' && !pid.has(l.id)) { pid.set(l.id, 'P' + (pics.length + 1)); pics.push({ id: 'P' + (pics.length + 1), ref: l.ref, title: String(l.mm.title || '').trim() || 'Untitled' }); } ch(l.id).forEach(walk); }; roots.forEach(walk); }
   const strip = (t) => t.replace(/[.!?:;,\s]+$/, ''), short = (l) => { const t = strip(clean(l)); if (t.length <= 60) return t; const c = t.slice(0, 58); return c.slice(0, c.lastIndexOf(' ') > 30 ? c.lastIndexOf(' ') : 58) + '…'; };
   const list = (a) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
   const low = (intro, t) => intro && /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;   /* "Then, select…", but "Then, AI…" stays */
   const ORD = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'], THEN = ['Then', 'From there', 'After that', 'Next', 'Building on that'];
-  const title = roots.length === 1 ? strip(clean(roots[0])) : 'Mind map';
+  const title = roots.length === 1 ? strip(roots[0].mm.k === 'img' ? String(roots[0].mm.title || '').trim() || 'Mind map' : clean(roots[0])) : 'Mind map';
   const out = [`# ${title}`, ''];
   /* the overview: what it is and what it splits into */
   const over = roots.map(r => { const c = ch(r.id).map(short); return c.length ? `${sent(clean(r))} It covers ${c.length === 1 ? 'one part' : c.length + ' parts'}: ${list(c)}.` : sent(clean(r)); });
@@ -7299,19 +7331,50 @@ function dzMmText(all, sel) {
   out.push('## Outline', '', 'Each line is one box. Indented lines hang off the line above them.', '');
   const line = (l, d) => { out.push(`${'  '.repeat(d)}- ${l.mm.br ? `(${l.mm.br === 'yes' ? 'Yes' : 'No'}) ` : ''}${l.mm.k === 'if' ? 'Question: ' : ''}${clean(l)}`); ch(l.id).forEach(k => line(k, d + 1)); };
   roots.forEach(r => line(r, 0));
-  out.push('', `${inSet.length} box${inSet.length === 1 ? '' : 'es'}, made in InkForge.`);
-  return out.join('\n').replace(/…\./g, '…').replace(/\n{3,}/g, '\n\n');   /* a shortened name ends a sentence without a second full stop */
+  if (opts.pics && pics.length) out.push('', '## Pictures', '', `The pictures are on the picture pages, each marked with its number.`, '', ...pics.map(p => `- ${p.id}: ${p.title}`));
+  out.push('', `${inSet.length} box${inSet.length === 1 ? '' : 'es'}${pics.length ? `, ${pics.length} of them picture${pics.length === 1 ? '' : 's'}` : ''}, made in InkForge.`);
+  return { text: out.join('\n').replace(/…\./g, '…').replace(/\n{3,}/g, '\n\n'), pics };   /* a shortened name ends a sentence without a second full stop */
 }
-async function dzMmTextShow(text, name) { const o = document.createElement('div'); o.id = 'merge-dlg';
-  o.innerHTML = `<div class="card"><h2>Mind map as text</h2><p class="muted" style="margin-top:0;font-size:13px">Reads on its own, and can be pasted into an AI as the plan to build from.</p>
+/* Picture pages: A4, up to 25 a page (5 by 5), each picture fitted in its cell with its number and heading under it. */
+async function dzMmSheets(pics, title) { const W = 1240, H = 1754, M = 70, top = 130, cols = 5, rows = 5, gap = 20, cw = (W - M * 2 - gap * (cols - 1)) / cols, chh = (H - top - M - gap * (rows - 1)) / rows, ih = chh - 64, out = [];
+  for (let pg = 0; pg * 25 < pics.length; pg++) { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#1d2326'; x.font = '700 40px Inter, system-ui, sans-serif'; x.textBaseline = 'alphabetic'; x.fillText(`${title}: pictures`, M, 90);
+    x.font = '400 22px Inter, system-ui, sans-serif'; x.fillStyle = '#6b7275'; const n = Math.ceil(pics.length / 25); if (n > 1) { x.textAlign = 'right'; x.fillText(`Page ${pg + 1} of ${n}`, W - M, 90); x.textAlign = 'left'; }
+    for (const [i, p] of pics.slice(pg * 25, pg * 25 + 25).entries()) { const cx = M + (i % cols) * (cw + gap), cy = top + Math.floor(i / cols) * (chh + gap);
+      x.strokeStyle = '#d9dcdd'; x.lineWidth = 2; x.strokeRect(cx, cy, cw, ih);
+      const im = await dzImg(p.ref); if (im) { const sc = Math.min((cw - 12) / im.naturalWidth, (ih - 12) / im.naturalHeight), w = im.naturalWidth * sc, h = im.naturalHeight * sc; x.drawImage(im, cx + (cw - w) / 2, cy + (ih - h) / 2, w, h); }
+      x.fillStyle = '#1fb5a8'; x.font = '700 24px Inter, system-ui, sans-serif'; x.fillText(p.id, cx, cy + ih + 28);
+      x.fillStyle = '#1d2326'; x.font = '400 20px Inter, system-ui, sans-serif'; let t = p.title; while (t.length > 2 && x.measureText(t).width > cw - 4) t = t.slice(0, -2) + '\u2026'; x.fillText(t, cx, cy + ih + 54); }
+    out.push(c); }
+  return out; }
+/* The text laid out on A4 pages for a PDF: # and ## as headings, - as indented points, the rest as paragraphs. */
+function dzMmTextPages(text) { const W = 1240, H = 1754, M = 90, out = []; let c, x, y;
+  const page = () => { c = document.createElement('canvas'); c.width = W; c.height = H; x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); y = M; out.push(c); };
+  const wrap = (t, maxW) => { const words = t.split(' '), L = []; let line = ''; for (const w of words) { const tr = line ? line + ' ' + w : w; if (x.measureText(tr).width > maxW && line) { L.push(line); line = w; } else line = tr; } if (line) L.push(line); return L; };
+  page();
+  for (const raw of text.split('\n')) { if (!raw.trim()) { y += 14; continue; }
+    const h1 = raw.startsWith('# '), h2 = raw.startsWith('## '), li = /^(\s*)- /.exec(raw), ind = li ? 30 + li[1].length * 14 : 0, t = raw.replace(/^#+ /, '').replace(/^\s*- /, '');
+    const size = h1 ? 46 : h2 ? 32 : 24, lh = size * 1.38; x.font = `${h1 || h2 ? 700 : 400} ${size}px Inter, system-ui, sans-serif`; x.fillStyle = h2 ? '#1fb5a8' : '#1d2326';
+    if (h2) y += 12; const lines = wrap(t, W - M * 2 - ind - (li ? 22 : 0));
+    for (const [i, ln] of lines.entries()) { if (y + lh > H - M) { page(); x.font = `${h1 || h2 ? 700 : 400} ${size}px Inter, system-ui, sans-serif`; x.fillStyle = h2 ? '#1fb5a8' : '#1d2326'; }
+      if (li && i === 0) x.fillText('\u2022', M + ind, y + size); x.fillText(ln, M + ind + (li ? 22 : 0), y + size); y += lh; } }
+  return out; }
+async function dzMmTextShow(all, sel, name) { const o = document.createElement('div'); o.id = 'merge-dlg'; let R = dzMmText(all, sel, { pics: true }), text = R.text;
+  const base = (name || 'mind-map').replace(/[^\w-]+/g, '_'), withPics = () => !!o.querySelector('#mmt-pics')?.checked && R.pics.length > 0;
+  o.innerHTML = `<div class="card"><h2>Mind map as text</h2><p class="muted" style="margin-top:0;font-size:13px">Reads on its own, and can be pasted into an AI as the plan to build from. Save PDF puts the text and the pictures in one file.</p>
+    ${R.pics.length ? `<label class="toggle" style="margin-bottom:8px"><input type="checkbox" id="mmt-pics" checked><span>Include the ${R.pics.length} picture${R.pics.length === 1 ? '' : 's'}: numbered P1, P2\u2026 in the text, on picture pages (25 a page)</span></label>` : ''}
     <textarea class="in mm-txt" readonly rows="14">${esc(text)}</textarea>
-    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-mt="x">Close</button><span style="flex:1"></span><button class="btn" data-mt="save">Save</button><button class="btn" data-mt="share">Share</button><button class="btn primary" data-mt="copy">Copy</button></div></div>`;
-  const file = () => new File([text], (name || 'mind-map').replace(/[^\w-]+/g, '_') + '.md', { type: 'text/markdown' });
+    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-mt="x">Close</button><span style="flex:1"></span><button class="btn" data-mt="save">Save text</button><button class="btn" data-mt="pdf">Save PDF</button><button class="btn" data-mt="share">Share</button><button class="btn primary" data-mt="copy">Copy</button></div></div>`;
+  o.addEventListener('change', (e) => { if (e.target.id !== 'mmt-pics') return; R = dzMmText(all, sel, { pics: e.target.checked }); text = R.text; o.querySelector('textarea').value = text; });
+  const file = () => new File([text], base + '.md', { type: 'text/markdown' });
+  const sheetFiles = async () => withPics() ? Promise.all((await dzMmSheets(R.pics, name || 'Mind map')).map(async (c, i, A) => new File([await new Promise(r => c.toBlob(r, 'image/png'))], `${base}-pictures${A.length > 1 ? '-' + (i + 1) : ''}.png`, { type: 'image/png' }))) : [];
   o.onclick = async (e) => { const a = e.target.closest('[data-mt]')?.dataset.mt; if (!a && e.target !== o) return;
     if (!a || a === 'x') return o.remove();
+    if (a === 'pdf') { toast('Preparing\u2026'); const cvs = [...dzMmTextPages(text), ...(withPics() ? await dzMmSheets(R.pics, name || 'Mind map') : [])];
+      return xSave(new File([pagesPdf(cvs)], base + '.pdf', { type: 'application/pdf' }), 'Mind map', 'Saved ' + base + '.pdf'); }
     if (a === 'copy') { try { await navigator.clipboard.writeText(text); toast('Copied. Paste it anywhere.', 1800); } catch { const t = o.querySelector('textarea'); t.select(); document.execCommand?.('copy'); toast('Copied.', 1400); } return; }
     if (a === 'share') { try { if (navigator.share) return await navigator.share({ title: name, text }); } catch (err) { if (err.name === 'AbortError') return; } return xSave(file(), 'Mind map', 'Saved ' + file().name); }
-    if (a === 'save') return xSave(file(), 'Mind map', 'Saved ' + file().name); };
+    if (a === 'save') { const extra = await sheetFiles(); if (!extra.length) return xSave(file(), 'Mind map', 'Saved ' + file().name); return saveFiles([file(), ...extra]); } };
   document.body.appendChild(o); }
 /* ---------- Export ---------- */
 function dzExport(doc, name, id) {   /* id: the design's own, for a form's Fill in now */
