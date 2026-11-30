@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 580;
+const APP_BUILD = 581;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -6894,8 +6894,8 @@ async function vouMessage(id) {
   const card = await vouOwnDes(v.kind) || await vouOwnDes('main'), rd = v.remind_days ?? 14, withGuide = Settings.get('vou_send_guide') === '1';
   o.innerHTML = `<div class="card rc-card loy-msg"><h2>${conf ? 'Confirmation voucher' : 'Voucher'}</h2><p class="muted" style="margin:-4px 0 10px">${esc(v.holder || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))} \u00b7 ${conf ? 'awaiting payment: the code is hidden until it\u2019s paid' : esc(v.code)}</p>
     <div class="loy-prev vou"><img id="vm-img" alt="Voucher card"></div>
-    ${conf ? '' : `<label class="toggle" style="margin-top:10px"><input type="checkbox" id="vm-wg" ${withGuide ? 'checked' : ''}><span>Send the voucher guide with it (how vouchers work, and the terms)</span></label>
-      <label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="vm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+rd === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
+    <label class="toggle" style="margin-top:10px"><input type="checkbox" id="vm-wg" ${withGuide ? 'checked' : ''}><span>Send the voucher guide with it (how vouchers work, and the terms)</span></label>
+    ${conf ? '' : `<label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="vm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+rd === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
     <div class="qz-acts" style="margin-top:12px"><button class="btn" id="vm-copy">Copy message</button><button class="btn" id="vm-img-s">Save image</button><button class="btn" id="vm-pdf" data-tip="One PDF: the voucher, and the guide after it when that's ticked">Save PDF</button><button class="btn primary" id="vm-send">Send</button></div>
     ${v.phone ? '<button class="btn" id="vm-wa" style="width:100%;margin-top:8px">WhatsApp the message</button>' : ''}
     ${conf ? `<button class="btn primary" id="vm-paid" style="width:100%;margin-top:8px">Payment received\u2026</button>${card ? '<button class="btn" id="vm-edit" style="width:100%;margin-top:8px">Edit the card in the design studio</button>' : ''}`
@@ -6908,7 +6908,7 @@ async function vouMessage(id) {
   const close = () => { if (url) URL.revokeObjectURL(url); o.remove(); }, name = conf ? `Voucher-confirmation-${v.code}.png` : `Voucher-${v.code}.png`;
   const msgText = () => conf ? vouConfText(v) : vouText(v, m);
   /* the card, and the guide's pages when that's ticked */
-  const guideOn = () => !conf && !!$('#vm-wg', o)?.checked;
+  const guideOn = () => !!$('#vm-wg', o)?.checked;   /* the confirmation voucher can take the guide too */
   const guidePages = async () => { try { return await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg('vou_guide')), GUIDES.vou.title); } catch { return []; } };
   const allFiles = async () => { const fl = [await canvasFile(await cv0, name)];
     if (guideOn()) for (const pg of await guidePages()) fl.push(new File([await new Promise(r => pg.cv.toBlob(r, 'image/png'))], pg.name, { type: 'image/png' }));
@@ -12540,6 +12540,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 581, when: '2026-11-30T15:00', added: [
+    'Confirmation vouchers can include the voucher guide too, in the same PDF, with the reminder to read it through first.'
+  ] },
   { build: 580, when: '2026-11-30T14:00', added: [
     'Vouchers: Save PDF puts the voucher, and the voucher guide when it’s ticked, into one PDF.',
     'Sending the guide with a voucher first asks you to read it and the voucher through, so the terms and wording match your settings.'
