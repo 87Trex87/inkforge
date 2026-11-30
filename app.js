@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 583;
+const APP_BUILD = 584;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1208,10 +1208,22 @@ const VIEWS = {
         const vh = await DB.all(`SELECT * FROM vouchers WHERE client_id = ? AND status IN ('open', 'unpaid') AND (expires_at IS NULL OR expires_at >= date('now')) ORDER BY expires_at`, [c.id]);
         const vb = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.from_client = ? AND v.status != 'deleted' ORDER BY v.issued_at DESC LIMIT 5`, [c.id]);
         const pe = $('#c-perks'), till = (d) => d ? ' \u00b7 until ' + fmtDay(d) : '';
-        if (pe && (lr.length || vh.length || vb.length)) pe.innerHTML = `<div class="card"><h2>Rewards and vouchers</h2>
+        /* their history with rewards and vouchers: each one's steps (earned or bought, sent, used, ran out, cancelled),
+           newest first */
+        const ev = [], d10 = (t) => String(t || '').slice(0, 10), today = ymd(new Date());
+        for (const r of await DB.all(`SELECT * FROM loyalty_rewards WHERE client_id = ? AND status != 'deleted'`, [c.id])) { const w = `${Loy.rLabel(r)} reward${r.code ? ' ' + r.code : ''}`;
+          ev.push([d10(r.issued_at), `${w} earned`]); if (r.sent_at) ev.push([d10(r.sent_at), `${w} sent`]); if (r.used_at) ev.push([d10(r.used_at), `${w} used`]);
+          if (r.status === 'void') ev.push([d10(r.used_at || r.sent_at || r.issued_at), `${w} cancelled${r.del_reason ? ': ' + r.del_reason : ''}`]); else if (!r.used_at && r.expires_at && r.expires_at < today) ev.push([r.expires_at, `${w} ran out unused`]); }
+        for (const v of await DB.all(`SELECT * FROM vouchers WHERE client_id = ? AND status != 'deleted'`, [c.id])) { const w = `${money(+v.amount)} voucher ${v.code}`;
+          ev.push([d10(v.issued_at), `${w} made${v.from_name ? ' (from ' + v.from_name + ')' : ''}`]); if (v.paid_at) ev.push([d10(v.paid_at), `${w} paid${v.pay_method ? ' by ' + v.pay_method : ''}`]); if (v.sent_at) ev.push([d10(v.sent_at), `${w} sent`]);
+          if (v.used_at) ev.push([d10(v.used_at), `${w} used${+v.used_amount ? ': ' + money(+v.used_amount) : ''}`]);
+          if (v.status === 'void') ev.push([d10(v.used_at || v.sent_at || v.paid_at || v.issued_at), `${w} cancelled${v.del_reason ? ': ' + v.del_reason : ''}`]); else if (!v.used_at && v.expires_at && v.expires_at < today) ev.push([v.expires_at, `${w} ran out unused`]); }
+        ev.sort((a, b) => b[0].localeCompare(a[0]));
+        const histHtml = ev.length ? `<div class="lbl" style="margin-top:8px">History</div>${ev.slice(0, 12).map(([d, t]) => `<div class="stat"><span>${esc(t)}</span><span class="muted">${esc(fmtDay(d))}</span></div>`).join('')}${ev.length > 12 ? `<p class="muted" style="font-size:12px;margin:4px 0 0">${ev.length - 12} older in Loyalty and Vouchers.</p>` : ''}` : '';
+        if (pe && (lr.length || vh.length || vb.length || ev.length)) pe.innerHTML = `<div class="card"><h2>Rewards and vouchers</h2>
           ${lr.map(r => `<a class="stat" href="#loyalty"><span>${esc(Loy.rLabel(r))} <span class="muted">${esc(r.code || '')}${till(r.expires_at)}</span></span><span class="chip">Reward</span></a>`).join('')}
           ${vh.map(v => `<a class="stat" href="#vouchers"><span>${money(Vou.bal(v))} voucher <span class="muted">${esc(v.code)}${v.status === 'unpaid' ? ' \u00b7 awaiting payment' : till(v.expires_at)}</span></span><span class="chip">Voucher</span></a>`).join('')}
-          ${vb.length ? `<div class="lbl" style="margin-top:8px">Vouchers they bought</div>${vb.map(v => `<a class="stat" href="#vouchers"><span>${money(v.amount)} for ${esc(nameOr(v) || 'anyone with the card')}</span><span class="muted">${esc(Vou.state(v) === 'used' ? 'Used' : Vou.state(v) === 'unpaid' ? 'Awaiting payment' : 'Open')}</span></a>`).join('')}` : ''}</div>`; }
+          ${vb.length ? `<div class="lbl" style="margin-top:8px">Vouchers they bought</div>${vb.map(v => `<a class="stat" href="#vouchers"><span>${money(v.amount)} for ${esc(nameOr(v) || 'anyone with the card')}</span><span class="muted">${esc(Vou.state(v) === 'used' ? 'Used' : Vou.state(v) === 'unpaid' ? 'Awaiting payment' : 'Open')}</span></a>`).join('')}` : ''}${histHtml}</div>`; }
       { const G = await refGraph(), up = G.byId.get(c.referred_by), down = refDesc(G, c.id), direct = down.filter(x => x.d === 1), re = $('#c-refs');
         const sum = (L) => L.reduce((t, x) => { const e = G.earn.get(x.c.id); return { s: t.s + (e?.s || 0), n: t.n + (e?.n || 0) }; }, { s: 0, n: 0 }), all = sum(down), dir = sum(direct);
         const src = up ? `<a href="#client/${up.id}" style="color:var(--teal)">${esc(fullName(up))}</a>${c.ref_note ? ` <span class="muted">(${esc(c.ref_note)})</span>` : ''}` : refSrcText(c) ? esc(refSrcText(c)) : '';
@@ -2362,7 +2374,7 @@ const VIEWS = {
     mount() { payForm($('#pay-view')); }
   },
   'loy-new': {
-    title: () => 'Create a reward',
+    title: () => 'New reward',
     render: () => '<form id="ln-form" class="card pro" autocomplete="off"></form>',
     async mount() {
       if (!Loy.on()) { location.hash = 'loyalty'; return; }
@@ -2436,18 +2448,19 @@ const VIEWS = {
           kindN: Vou.kindName(v.kind) + (v.parent_id ? ' (split)' : ''), bal: Vou.bal(v), state: Vou.state(v), paid: v.paid_at ? fmtDay(v.paid_at.slice(0, 10)) + (v.pay_method ? ' \u00b7 ' + v.pay_method : '') : '' }));
       const cell = (v, k) => k === 'state' ? ST[v.state] : k === 'amount' || k === 'bal' ? money(v[k]) : k === 'sent_at' ? (v.sent_at ? fmtDay(v.sent_at) : v.state === 'unpaid' ? '' : 'Not yet') : k === 'expires_at' ? (v.expires_at ? fmtDay(v.expires_at) : v.state === 'unpaid' ? 'From payment' : 'Never') : v[k] ?? '';
       const drawList = async () => { const all = await rows0(), q = VOUV.q.trim().toLowerCase(), cnt = (f) => all.filter(v => f === 'all' ? v.state !== 'deleted' : v.state === f).length;
-        let rows = all.filter(v => (VOUV.f === 'all' ? v.state !== 'deleted' : v.state === VOUV.f) && (!q || COLS.some(([k]) => String(cell(v, k)).toLowerCase().includes(q))));
+        let rows = all.filter(v => (VOUV.f === 'all' ? v.state !== 'deleted' : v.state === VOUV.f) && (!q || COLS.some(([k]) => String(cell(v, k)).toLowerCase().includes(q)))); VOUV.shown = rows;
         const key = (v) => ['amount', 'bal'].includes(VOUV.k) ? +v[VOUV.k] : String(VOUV.k === 'issued_at' || VOUV.k === 'expires_at' ? v[VOUV.k] || '9999' : cell(v, VOUV.k)).toLowerCase();
         rows.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * VOUV.d);
         const ow = await Vou.owed(), sold = all.filter(v => v.paid_at && v.state !== 'deleted').reduce((t, v) => t + (+v.paid_amount || +v.amount), 0);
         el.innerHTML = `${Vou.on() ? '' : '<div class="card muted">Vouchers are off, so no new ones can be made. Open ones can still be used.</div>'}
-          <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search code, name, kind\u2026" value="${esc(VOUV.q)}" autocomplete="off">
+          <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search vouchers\u2026" value="${esc(VOUV.q)}" autocomplete="off">
+            <button class="btn icon-btn" id="vou-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
             <button class="btn icon-btn" data-xfer="out" data-xk="vou" data-tip="Transfer to another artist: vouchers (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
             ${Vou.on() ? '<a class="btn primary icon-btn" href="#vou-new" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>' : ''}</div>
           ${all.length ? `<div class="loy-use"><div><b>${money(sold)}</b><span>sold</span></div><div><b>${ow.n}</b><span>open</span></div><div><b>${money(ow.a)}</b><span>still to use</span></div><div class="${cnt('unpaid') ? 'warn' : ''}"><b>${cnt('unpaid')}</b><span>awaiting payment</span></div></div>` : ''}
           <div class="bkt-seg">${[['unpaid', 'Awaiting payment'], ['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-vf="${k}" class="${VOUV.f === k ? 'on' : ''}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-vs="${k}" class="${VOUV.k === k ? 'sorted' : ''}">${l}${VOUV.k === k ? (VOUV.d > 0 ? ' \u25b2' : ' \u25bc') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
-            <tbody>${rows.map(v => `<tr class="${v.state !== 'open' && v.state !== 'unpaid' ? 'done' : ''}">${COLS.map(([k]) => `<td class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'vou-' + v.state : ''}">${esc(cell(v, k))}</td>`).join('')}
+            <tbody>${rows.map(v => `<tr class="${v.state !== 'open' && v.state !== 'unpaid' ? 'done' : ''}">${COLS.map(([k, l]) => `<td data-l="${l}" class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'vou-' + v.state : ''}">${esc(cell(v, k))}</td>`).join('')}
               <td class="c-act nw">${v.state === 'unpaid' ? `<button class="btn small" data-vmsg="${v.id}" data-tip="A confirmation voucher: the card with the code hidden, for them to check before paying">Confirm</button><button class="btn small primary" data-vpay="${v.id}" data-tip="The payment is in: the voucher can now be sent, and its time starts">Payment received</button>` : ''}
                 ${v.state === 'void' ? `<button class="btn small" data-vrein="${v.id}" data-tip="Open it again${v.del_reason ? ': it was cancelled because ' + esc(v.del_reason) : ''}">Reinstate</button>` : ''}
                 ${v.state === 'open' ? `<label class="loy-sent" data-tip="Sent to them"><input type="checkbox" data-vsent="${v.id}" ${v.sent_at ? 'checked' : ''}><span>Sent</span></label>` : ''}
@@ -2485,6 +2498,8 @@ const VIEWS = {
         if (t.closest('#vou-guide')) { location.hash = 'vou-guide'; return; }
         if (t.closest('#vou-ownadd')) { c.terms.own.push(''); await keep(); drawProg(); el.querySelector(`[data-vown="${c.terms.own.length - 1}"]`)?.focus(); return; }
         if (g('vowndel') != null) { c.terms.own.splice(+g('vowndel'), 1); await keep(); return drawProg(); }
+        if (t.closest('#vou-csv')) { const R0 = VOUV.shown || []; if (!R0.length) return toast('Nothing to export.');   /* amounts as plain numbers, for adding up */
+          return saveCsv(`InkForge-vouchers-${ymd(new Date())}.csv`, COLS.map(x => x[1]), R0.map(v => COLS.map(([k]) => k === 'amount' || k === 'bal' ? +v[k] : cell(v, k)))); }
         if (g('vpay')) { if (await vouPaid(+g('vpay'))) { drawList(); vouMessage(+g('vpay')); } return; }
         if (g('vmsg')) return vouMessage(+g('vmsg'));
         if (g('vpass')) { const cid = await Loy.pickClient('Pass this voucher on to:'); if (!cid) return; const v = await DB.one('SELECT client_id FROM vouchers WHERE id = ?', [+g('vpass')]);
@@ -2509,7 +2524,7 @@ const VIEWS = {
     }
   },
   'vou-new': {
-    title: () => 'Create a voucher',
+    title: () => 'New voucher',
     render: () => '<form id="vn-form" class="card pro" autocomplete="off"></form>',
     async mount(arg) {
       if (!Vou.on()) { location.hash = 'vouchers'; return; }
@@ -2694,14 +2709,14 @@ const VIEWS = {
         const nOld = all.filter(r => r.state === 'open' && Loy.old(r)).length;
         el.innerHTML = `${Loy.on() ? '' : `<div class="card muted">The program is off, so no new rewards are earned. ${cnt('open') ? `The ${cnt('open')} still open can be used until they’re claimed or run out.` : 'Switch it on in Program.'}</div>`}
           ${Loy.on() && nOld ? `<div class="card muted">${nOld} open reward${nOld === 1 ? ' was' : 's were'} earned under an older version of your program and keep${nOld === 1 ? 's' : ''} the rules ${nOld === 1 ? 'it was' : 'they were'} earned under.</div>` : ''}
-          <div class="search-bar"><input class="in" id="loy-q" type="search" placeholder="Search code, client, reward…" value="${esc(LOYV.q)}" autocomplete="off">
+          <div class="search-bar"><input class="in" id="loy-q" type="search" placeholder="Search rewards…" value="${esc(LOYV.q)}" autocomplete="off">
+            <button class="btn icon-btn" id="loy-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
             <button class="btn icon-btn" data-xfer="out" data-xk="loy" data-tip="Transfer to another artist: rewards (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
-            ${Loy.on() ? '<button class="btn primary icon-btn" id="loy-new" data-tip="Create a reward: a gift, a holiday, an apology\u2026" aria-label="Create a reward"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' : ''}
-            <button class="btn icon-btn" id="loy-csv" data-tip="Export what's shown as a spreadsheet (CSV)" aria-label="Export"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg></button></div>
+            ${Loy.on() ? '<button class="btn primary icon-btn" id="loy-new" data-tip="Create a reward: a gift, a holiday, an apology\u2026" aria-label="Create a reward"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' : ''}</div>
           ${useHtml}
           <div class="bkt-seg">${[['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-lf="${k}" class="${LOYV.f === k ? 'on' : ''}" ${k === 'expired' ? 'data-tip="Rewards that ran out without being claimed"' : k === 'deleted' ? 'data-tip="Deleted rewards, kept with the reason; restore them from here"' : ''}>${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-ls="${k}" class="${LOYV.k === k ? 'sorted' : ''}">${l}${LOYV.k === k ? (LOYV.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
-            <tbody>${rows.map(r => `<tr class="${r.state !== 'open' ? 'done' : ''}">${COLS.map(([k]) => `<td class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'loy-' + r.state : ''}">${esc(cellR(r, k))}</td>`).join('')}
+            <tbody>${rows.map(r => `<tr class="${r.state !== 'open' ? 'done' : ''}">${COLS.map(([k, l]) => `<td data-l="${l}" class="${k === 'code' ? 'loy-code' : ''} ${k === 'state' ? 'loy-' + r.state : ''}">${esc(cellR(r, k))}</td>`).join('')}
               <td class="c-act nw"><label class="loy-sent" data-tip="Sent to the client"><input type="checkbox" data-lsentc="${r.id}" ${r.sent_at ? 'checked' : ''}><span>Sent</span></label>${r.state === 'open' && (r.kind === 'item' || r.alt_id || Loy.snap(r).tiers?.length > 1) ? `<button class="btn small" data-lgive="${r.id}" data-tip="${r.kind === 'item' ? 'Give them the product' : 'They choose the product instead of the tattoo discount'}">${r.kind === 'item' ? 'Hand over' : 'Take product'}</button>` : ''}${r.state === 'open' ? `<button class="btn small primary" data-lmsg="${r.id}" data-tip="The card and message telling them about it">Send</button>` : ''}${r.state === 'open' && Loy.snap(r).pass ? `<button class="btn small" data-lpass="${r.id}" data-tip="Give this reward to another client">Pass on</button>` : ''}
                 ${r.state === 'open' ? `<button class="btn small" data-lvoid="${r.id}" data-tip="Cancel this reward (kept in the list)">Cancel</button>` : ''}
                 ${r.state === 'void' && !(r.expires_at && r.expires_at < ymd(new Date())) ? `<button class="btn small" data-lrein="${r.id}" data-tip="Open it again${r.del_reason ? ': it was cancelled because ' + esc(r.del_reason) : ''}">Reinstate</button>` : ''}
@@ -7032,7 +7047,7 @@ async function homeVou() { const el = $('#home-vou'); if (!el) return; if (!Vou.
   el.innerHTML = `<div class="card"><h2>Vouchers ${help('Vouchers waiting for their payment (they can\u2019t be sent until it\u2019s in), and open ones that run out within two weeks.')}</h2><div class="card list flush">${rows.map(v => `<div class="c-row">
       <span class="ico-c">${ICON.voucher}</span><span class="c-main"><span class="c-n">${esc(nameOr(v) || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))}</span>
         <span class="muted c-sub">${v.status === 'unpaid' ? `Awaiting payment \u00b7 ${esc(v.code)}${v.from_name ? ' \u00b7 from ' + esc(v.from_name) : ''}` : `Runs out ${esc(fmtDay(v.expires_at))} \u00b7 ${esc(v.code)}`}</span></span>
-      ${v.status === 'unpaid' ? `<button class="btn small primary" data-hvpay="${v.id}">Payment received</button>` : `<button class="btn small" data-hvmsg="${v.id}" data-tip="Remind them with the card">Send</button>`}</div>`).join('')}</div></div>`;
+      ${v.status === 'unpaid' ? `<button class="btn small" data-hvmsg="${v.id}" data-tip="A confirmation voucher for them to check before paying">Confirm</button><button class="btn small primary" data-hvpay="${v.id}">Payment received</button>` : `<button class="btn small" data-hvmsg="${v.id}" data-tip="Remind them with the card">Send</button>`}</div>`).join('')}</div></div>`;
   el.onclick = async (e) => { const p = e.target.closest('[data-hvpay]'); if (p) { if (await vouPaid(+p.dataset.hvpay)) { homeVou(); vouMessage(+p.dataset.hvpay); } return; }
     const m = e.target.closest('[data-hvmsg]'); if (m) vouMessage(+m.dataset.hvmsg); }; }
 /* A booking about to be deleted: the loyalty rewards and vouchers it used are open again (an unused split is removed). */
@@ -12663,6 +12678,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 584, when: '2026-11-30T18:00', added: [
+    'Vouchers and Loyalty on phones: each one is a card with its buttons along the bottom, instead of a table to scroll sideways. The figures sit in two even columns.',
+    'A client’s page shows the history of their rewards and vouchers: made, paid, sent, used, cancelled (with why) or ran out.',
+    'Vouchers can be saved as a spreadsheet, like rewards, and both sections have their buttons in the same order. Unpaid vouchers on Home have Confirm too.'
+  ] },
   { build: 583, when: '2026-11-30T17:00', added: [
     'Transfer vouchers and loyalty rewards to another artist (the arrows beside + on Vouchers and Rewards): with their client and bookings still to come, each keeping its own terms and rules, never changing the other artist’s settings.',
     'Bringing one in lets you choose what comes in, and shows clashes first: a code already used (it gets a new one), a client already in your contacts (linked), a booking that clashes, or one brought in before.'

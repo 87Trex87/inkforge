@@ -3043,7 +3043,7 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .loy-t td { white-space: nowrap; }   /* rewards and vouchers tables: one line a row; the table scrolls sideways */
 .vou-unpaid { color: var(--amber, #e0a030); font-weight: 600; } .vou-open { color: var(--teal); }
 .loy-sum p { font-size: 14px; line-height: 1.45; }
-:root { --app-build: 583; }
+:root { --app-build: 584; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
@@ -3127,3 +3127,19 @@ html.no-ptr, html.no-ptr body, html.no-ptr #main, html.no-ptr #app { overscroll-
 .xf-item:last-child { border-bottom: 0; }
 .xf-sub { margin-left: 30px; font-size: 13px; min-height: 0 !important; }
 .xf-warn { display: block; color: var(--amber, #e0a030); font-style: normal; font-size: 12px; }
+/* Vouchers, Loyalty and Day end figures: two even columns on phones, labels with room */
+@media (max-width: 520px) { .loy-use { display: grid; grid-template-columns: 1fr 1fr; } .loy-use > div { min-width: 0; } }
+/* Vouchers and Loyalty on phones: each row a card (labels from the column names), buttons along its foot */
+@media (max-width: 600px) {
+  .bkt-scroll:has(> .loy-t) { overflow: visible; }
+  .loy-t { min-width: 0 !important; border: 0; }
+  .loy-t thead { display: none; }
+  .loy-t, .loy-t tbody { display: block; width: 100%; }
+  .loy-t tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+  .loy-t tr.done { opacity: .75; }
+  .loy-t td { display: block; padding: 0 !important; border: 0 !important; white-space: normal !important; min-width: 0; overflow-wrap: anywhere; }
+  .loy-t td::before { content: attr(data-l); display: block; font: 600 10px var(--ui); letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); margin-bottom: 1px; }
+  .loy-t td:empty, .loy-t td[data-l]:not(.c-act):empty { display: none; }
+  .loy-t td.c-act { grid-column: 1 / -1; width: auto !important; max-width: none !important; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; padding-top: 8px !important; border-top: 1px solid var(--line) !important; }
+  .loy-t td.c-act::before { display: none; }
+}
