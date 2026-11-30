@@ -3218,7 +3218,7 @@ DZ.edit = async (id) => {
   const mmPicked = () => (many() ? picked() : [layer()]).filter(l => l?.mm);
   const drawCtx = () => drawCtx0();
   /* Mind map as text or PDF: in the side panel's Saving, with the other ways to save, when a mind map box is selected */
-  const mmSaveBtn = () => mmPicked().length ? dzIB('data-mmtext', '<path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/>', `Mind map as text or PDF: ${mmPicked().length === 1 ? 'the whole map' : 'these boxes'}, to read, paste into an AI or save`) : '';
+  const mmSaveBtn = () => mmPicked().length ? `<button class="btn small dz-mmsave" data-mmtext data-tip="${mmPicked().length === 1 ? 'The whole map' : 'These boxes'}, written out to read, paste into an AI, or save as text or a PDF"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/></svg>Mind map as text or PDF</button>` : '';
   side.addEventListener('click', (e) => { if (!e.target.closest('[data-mmtext]')) return; if (!dzMmText(doc.layers, mmPicked()).text) return toast('Pick a mind map box first.'); dzMmTextShow(doc.layers, mmPicked(), (name || 'mind-map') + '-text'); });
   $('#dz-ctx')?.addEventListener('input', (e) => { if (e.target.dataset?.mmtitle == null) return; const l = layer(); if (!l?.mm) return; l.mm.title = e.target.value; redraw(); changed(); });   /* a picture idea's heading, as it's typed */
   const drawCtx0 = () => { const b = $('#dz-ctx'); if (!b) return; const l = layer(), sl = b.scrollLeft, sep = '<i class="dz-csep"></i>';
@@ -3452,7 +3452,7 @@ DZ.edit = async (id) => {
         <p class="muted" style="font-size:11px;margin:-2px 0 6px">Size and Rotate work on all of them together, around their middle. Let go and they start again from 100% and 0°.</p>`,
         { fold: true, open: true, hint: `${n} items` }) : ''}
       ${fsec('Saving', `<div class="dz-tb">${dzIB(`data-mact="refs" ${dis}`, 'refs', 'Save to references')}${dzIB(`data-mact="png" ${dis}`, 'png', 'Save as PNG')}
-        ${n ? dzIB('data-mact="svg"', 'svg', vecOnly(L.map(l => l.id)) ? 'Save as SVG' : 'Save as SVG (as a picture: not all vector shapes)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets') : ''}${dzIB(`data-mact="stencil" ${dis}`, 'stencil', 'Make a stencil')}${mmSaveBtn()}</div>`)}`;
+        ${n ? dzIB('data-mact="svg"', 'svg', vecOnly(L.map(l => l.id)) ? 'Save as SVG' : 'Save as SVG (as a picture: not all vector shapes)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets') : ''}${dzIB(`data-mact="stencil" ${dis}`, 'stencil', 'Make a stencil')}</div>${mmSaveBtn()}`)}`;
   };
   const drawEdit = () => {
     if (cont) { side.innerHTML = contPanel(); return; }
@@ -3596,7 +3596,7 @@ DZ.edit = async (id) => {
       ${fsec('Rotation and opacity', `${slider('rot', 'Rotation', -180, 180, 1, Math.round(l.rot || 0), v => v + '°')}
         ${slider('op', 'Opacity', 0, 1, 0.05, l.op ?? 1, v => Math.round(v * 100) + '%')}`, { fold: true, hint: `${Math.round(l.rot || 0)}° · ${Math.round((l.op ?? 1) * 100)}%` })}
       ${fsec('Saving', `<div class="dz-tb">${dzIB('data-mact="refs"', 'refs', 'Save to references')}${dzIB('data-mact="png"', 'png', 'Save as PNG')}
-        ${dzIB('data-mact="svg"', 'svg', vecOnly([l.id]) ? 'Save as SVG' : 'Save as SVG (as a picture: not a vector shape)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets')}${dzIB('data-mact="stencil"', 'stencil', 'Make a stencil')}${mmSaveBtn()}</div>
+        ${dzIB('data-mact="svg"', 'svg', vecOnly([l.id]) ? 'Save as SVG' : 'Save as SVG (as a picture: not a vector shape)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets')}${dzIB('data-mact="stencil"', 'stencil', 'Make a stencil')}</div>${mmSaveBtn()}
         ${l.t !== 'image' || l.crop || l.r ? `<button class="btn small" data-mact="merge" style="margin-top:4px">Turn into a picture</button>` : ''}`, { fold: true })}`;
   };
   const select = (idv) => { if (idv !== sel) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); } sel = idv; panel = null; picks = new Set(); picking = false; placeSel(); drawSide(); };
@@ -7375,7 +7375,7 @@ function dzMmTextPages(text) { const W = 1240, H = 1754, M = 90, out = []; let c
 async function dzMmTextShow(all, sel, name) { const o = document.createElement('div'); o.id = 'merge-dlg'; let R = dzMmText(all, sel, { pics: true }), text = R.text;
   const base = (name || 'mind-map').replace(/[^\w-]+/g, '_'), withPics = () => !!o.querySelector('#mmt-pics')?.checked && R.pics.length > 0;
   o.innerHTML = `<div class="card"><h2>Mind map as text</h2><p class="muted" style="margin-top:0;font-size:13px">Reads on its own, and can be pasted into an AI as the plan to build from. Save PDF puts the text and the pictures in one file.</p>
-    ${R.pics.length ? `<label class="toggle" style="margin-bottom:8px"><input type="checkbox" id="mmt-pics" checked><span>Include the ${R.pics.length} picture${R.pics.length === 1 ? '' : 's'}: numbered P1, P2\u2026 in the text, on picture pages (25 a page)</span></label>` : ''}
+    ${R.pics.length ? `<label class="toggle" style="margin-bottom:8px"><input type="checkbox" id="mmt-pics" checked><span>${R.pics.length === 1 ? 'Include the picture: numbered P1 in the text, on a picture page' : `Include the ${R.pics.length} pictures: numbered P1, P2\u2026 in the text, on picture pages (25 a page)`}</span></label>` : ''}
     <textarea class="in mm-txt" readonly rows="14">${esc(text)}</textarea>
     <div class="row mm-txt-act" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-mt="x">Close</button><span style="flex:1"></span><button class="btn" data-mt="save">Save text</button><button class="btn" data-mt="pdf">Save PDF</button><button class="btn" data-mt="share">Share</button><button class="btn primary" data-mt="copy">Copy</button></div></div>`;
   o.addEventListener('change', (e) => { if (e.target.id !== 'mmt-pics') return; R = dzMmText(all, sel, { pics: e.target.checked }); text = R.text; o.querySelector('textarea').value = text; });
