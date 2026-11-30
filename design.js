@@ -2727,6 +2727,19 @@ DZ.edit = async (id) => {
     box.innerHTML = fl.map(x => `<i class="dz-fl" style="left:${x * k}px;top:0;height:${doc.h * k}px"></i>`).join('')
       + (face === 'm' ? '' : nm.map((n, i) => `<span class="dz-pl" style="left:${ed[i] * k}px;width:${(ed[i + 1] - ed[i]) * k}px;top:0">${esc(n)}</span>`).join(''));
   };
+  /* Phones: typing into a box (a mind map idea, a text) with the keyboard up. If the box would sit under the keyboard
+     or the side sheet, the page slides up just enough to show it above them (never past the top), and slides back when
+     the keyboard goes. Stops itself once the editor is left. */
+  let kbShift = 0; const kbAC = new AbortController();
+  const kbKeep = () => { if (!stage.isConnected) return kbAC.abort(); const vv = window.visualViewport; if (!vv || innerWidth > 700) return;
+    const ae = document.activeElement, typing = innerHeight - vv.height > 120 && ae && ae.closest?.('#dz') && ae.matches?.('textarea, input:not([type=range]):not([type=checkbox]), [contenteditable="true"]');
+    if (!typing) { if (kbShift) { vy += kbShift; kbShift = 0; fit(false); crispLater(); } return; }
+    const l = layer(); if (!l) return; const g = page.getBoundingClientRect(), top = g.top + l.y * k, bottom = g.top + (l.y + (l.h || 0)) * k;
+    const sheet = side && !side.hidden ? side.getBoundingClientRect().top : Infinity, limit = Math.min(vv.offsetTop + vv.height, sheet) - 16, roof = stage.getBoundingClientRect().top + 12;
+    const d = Math.min(bottom - limit, top - roof); if (d > 1) { vy -= d; kbShift += d; fit(false); crispLater(); } };
+  window.visualViewport?.addEventListener('resize', () => setTimeout(kbKeep, 80), { signal: kbAC.signal });
+  document.addEventListener('focusin', () => setTimeout(kbKeep, 380), { signal: kbAC.signal });
+  document.addEventListener('focusout', () => setTimeout(kbKeep, 380), { signal: kbAC.signal });
   const zoomTo = (nz, sx, sy) => {
     const r = stage.getBoundingClientRect();
     if (sx == null) { sx = r.width / 2; sy = r.height / 2; }

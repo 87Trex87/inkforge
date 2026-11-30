@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 585;
+const APP_BUILD = 586;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12686,6 +12686,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 586, when: '2026-11-30T20:00', added: [
+    'Design studio and Sketchpad on phones: typing into a box placed low (like a mind map idea) slides the page up so the box stays above the keyboard, then back when you’re done.'
+  ], test: ['On your phone, add a mind map idea near the bottom of a sketch and type in it. Does it stay above the keyboard?'] },
   { build: 585, when: '2026-11-30T19:00', added: [
     'Practice studio: vouchers are on, with an example of each kind: awaiting payment, open, running out soon, for anyone, used on a tattoo, and cancelled.',
     'Cancelling a paid voucher asks whether the money was given back. Refunded vouchers no longer count as sold, in Vouchers, Stats and Day end.',
