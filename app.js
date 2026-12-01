@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 600;
+const APP_BUILD = 601;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2025,7 +2025,7 @@ const VIEWS = {
         const done = () => { document.body.classList.remove('printing'); pa.innerHTML = ''; removeEventListener('afterprint', done); }; afterPrint(done); window.print(); }; }
   },
   'pc-dayend': {
-    title: () => 'Piercing day end',
+    title: () => 'Day end',
     render: () => '<div id="pcde" class="pcde"></div>',
     mount() { pcDeDraw(); }
   },
@@ -4733,7 +4733,7 @@ const pcDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([],
 async function pcDeDraw() { const el = $('#pcde'); if (!el) return; const R = await pcDayEnd(), note = $('#pcde-note')?.value || '';
   const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const rows = (L, f) => L.length ? `<div class="card list flush">${L.map(f).join('')}</div>` : '<p class="muted" style="margin:4px 0">None.</p>';
-  el.innerHTML = `<div class="card"><h2>Since ${esc(tm(R.from))} ${help('Everything since the last piercing day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo day end.')}</h2>
+  el.innerHTML = `<div class="card"><h2>Piercing since ${esc(tm(R.from))} ${help('Everything since the last piercing day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo day end.')}</h2>
       ${R.pay.map(e => stat(esc(e.k), `${money(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total</b>', `<b>${money(R.total)}</b>`)}</div>
     <div class="card"><h2>Piercings done <span class="muted" style="font-weight:400">${R.done.length}</span></h2>${rows(R.done, b => `<a class="c-row" href="#booking-edit/${b.id}"><span class="c-main"><span class="c-n">${esc(b.who)}</span><span class="muted c-sub">${esc([b.pc_site, b.pc_jewel, b.pc_batch ? 'batch ' + b.pc_batch : ''].filter(Boolean).join(' \u00b7 '))}</span></span><b>${b.paid != null ? money(b.paid) : '\u2014'}</b></a>`)}</div>
     ${R.checks.length || R.cx.length ? `<div class="card"><h2>Check-ups and cancellations</h2>${stat('Check-ups', R.checks.length)}${stat('Cancelled or no-show', R.cx.length)}</div>` : ''}
@@ -13161,6 +13161,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 601, when: '2026-12-02T00:15', added: [
+    'Piercing day end on phones: each piercing shows its whole jewellery name and batch number, and the page title fits. The post picker says Show off a tattoo or piercing when piercing is on.'
+  ], test: ['On your phone, open Piercing › Day end after a piercing with long jewellery. Can you read the whole line, batch included?'] },
   { build: 600, when: '2026-12-01T23:30', added: [
     'Piercing day end (Piercing › Day end, or from Piercing stats): takings by payment, each piercing with its jewellery and batch, check-ups, cancellations and stock, since the last one you filed. Share it or save a PDF, then File it. Kept apart from the tattoo day end.',
     'Piercing posts: with piercing on, the design studio’s post layouts start with Fresh piercing, Curated ear, Jewellery drop, Piercing aftercare tips and Piercing special. The tattoo layouts are all still there.'
