@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 599;
+const APP_BUILD = 600;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1182,7 +1182,7 @@ const deskApp = (i, t, g) => `<a class="ha" href="#${g}"><span class="ha-i">${IC
 const pcHome = () => deskGroup('Clients and bookings', [deskApp('book', 'Book', 'book'), deskApp('clients', 'Clients', 'clients')])
   + deskGroup('Jewellery and supplies', [deskApp('stock', 'Piercing stock', 'pc-stock'), deskApp('stock', 'Stock take', 'pc-take')])
   + deskGroup('Consent and aftercare', [deskApp('forms', 'Forms', 'forms'), deskApp('forms', 'Aftercare sheets', 'pc-care')])
-  + deskGroup('Earnings', [deskApp('stats', 'Piercing stats', 'pc-stats')])
+  + deskGroup('Earnings', [deskApp('stats', 'Piercing stats', 'pc-stats'), deskApp('stats', 'Day end', 'pc-dayend')])
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio')]);
 const deskGroup = (label, apps) => `<div class="mgrp">${label}</div><div class="home-apps">${apps.join('')}</div>`;
 const studioGroups = (draw = true) => (draw ? deskGroup('Draw', DRAW_APPS.filter(a => !wsHidden(a[3])).map(([i, t, , g]) => deskApp(i, t, g))) : '')
@@ -2024,11 +2024,16 @@ const VIEWS = {
         pa.innerHTML = `<div class="pcc-print">${$('#pcc-sheet').innerHTML}</div>`; document.body.classList.add('printing');
         const done = () => { document.body.classList.remove('printing'); pa.innerHTML = ''; removeEventListener('afterprint', done); }; afterPrint(done); window.print(); }; }
   },
+  'pc-dayend': {
+    title: () => 'Piercing day end',
+    render: () => '<div id="pcde" class="pcde"></div>',
+    mount() { pcDeDraw(); }
+  },
   'pc-stats': {
     title: () => 'Piercing stats',
     render: () => `
       <div class="seg st-period" id="pcs-period">${[['month', 'Month'], ['3m', '3 months'], ['year', 'Year'], ['all', 'All'], ['custom', 'Custom']].map(([k, l]) => `<button data-p="${k}" class="${PCS.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <div class="row st-head">${PCS.period === 'custom' ? `<input class="in" type="date" id="pcs-from" value="${PCS.from}"><span class="muted">to</span><input class="in" type="date" id="pcs-to" value="${PCS.to}">` : '<span class="muted" id="pcs-range"></span>'}</div>
+      <div class="row st-head"><a class="btn small" href="#pc-dayend" style="order:2;margin-left:auto" data-tip="Piercing day end: everything since you last filed one">Day end</a>${PCS.period === 'custom' ? `<input class="in" type="date" id="pcs-from" value="${PCS.from}"><span class="muted">to</span><input class="in" type="date" id="pcs-to" value="${PCS.to}">` : '<span class="muted" id="pcs-range"></span>'}</div>
       <div class="st-wrap"><div id="pcs-body"></div><div id="pcs-side"></div></div>`,
     mount() { $('#pcs-period').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; PCS.period = b.dataset.p; render(); };
       const f = $('#pcs-from'), t = $('#pcs-to'); if (f) { f.onchange = () => { PCS.from = f.value; pcStats(); }; t.onchange = () => { PCS.to = t.value; pcStats(); }; }
@@ -4704,6 +4709,43 @@ async function pcStats() { const el = $('#pcs-body'); if (!el) return;
       ${stat(c.mode === 'own' ? 'You keep' : 'Your take-home', money(Math.round(mine)))}</div>
     <div class="card"><h2>Piercing stock</h2>${stat('Items', st.n, '#pc-stock')}${stat('Stock value (cost)', money(Math.round(st.v)))}${+st.sv ? stat('Sells for', money(Math.round(st.sv))) : ''}${+st.low ? stat('Running low', st.low, '#pc-stock') : ''}</div>`;
   $('#pcs-pay').onclick = pcPayEdit; }
+/* Piercing day end: everything since the last one filed (setting pc_de_at; the first starts this morning), apart
+   from the tattoo day end. Share it as text or a PDF, then File it to start the next. Filed ones are listed
+   (setting pc_de_log, the 60 newest). */
+const pcDeLog = () => { try { return JSON.parse(Settings.get('pc_de_log') || '[]') || []; } catch { return []; } };
+async function pcDayEnd() { const from = Settings.get('pc_de_at') || new Date(new Date().setHours(0, 0, 0, 0)).toISOString(), to = new Date().toISOString();
+  const r2 = (v) => Math.round(v * 100) / 100, nm = `coalesce(nullif(trim(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')), ''), b.guest_name, 'No name')`;
+  const done = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'piercing' AND b.completed = 1 AND coalesce(b.ghost, 0) = 0 AND datetime(b.completed_at) > datetime(?) AND datetime(b.completed_at) <= datetime(?) ORDER BY b.completed_at`, [from, to]);
+  const cx = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'piercing' AND b.cancelled = 1 AND datetime(b.cancelled_at) > datetime(?) AND datetime(b.cancelled_at) <= datetime(?) ORDER BY b.cancelled_at`, [from, to]);
+  const checks = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'pccheck' AND coalesce(b.cancelled, 0) = 0 AND b.start_at > ? AND b.start_at <= ? ORDER BY b.start_at`, [from.slice(0, 16), to.slice(0, 16)]);
+  const takes = await DB.all(`SELECT t.*, (SELECT count(*) FROM pc_take_lines l WHERE l.take_id = t.id) AS n, (SELECT count(*) FROM pc_take_lines l WHERE l.take_id = t.id AND l.counted <> l.expected) AS diff FROM pc_takes t WHERE datetime(t.taken_at) > datetime(?) AND datetime(t.taken_at) <= datetime(?)`, [from, to]);
+  const low = await DB.all(`SELECT name, qty, min_qty, unit FROM pc_items WHERE active = 1 AND min_qty > 0 AND qty <= min_qty ORDER BY name COLLATE NOCASE`);
+  const by = new Map(); for (const b of done) { const k = b.pay_method || 'Not recorded', e = by.get(k) || { k, n: 0, a: 0 }; e.n++; e.a = r2(e.a + (+b.paid || 0)); by.set(k, e); }
+  return { from, to, done, cx, checks, takes, low, pay: [...by.values()], total: r2(done.reduce((t, b) => t + (+b.paid || 0), 0)) }; }
+const pcDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), who = Settings.get('artist_name') || '';
+  return [`# Piercing day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${money(e.a)} (${e.n})`), `- Total: ${money(R.total)} from ${R.done.length} piercing${R.done.length === 1 ? '' : 's'}`, '',
+    '## Piercings done', '', ...(R.done.length ? R.done.map(b => `- ${b.who}: ${b.pc_site || 'Piercing'}${b.pc_jewel ? ', ' + b.pc_jewel : ''}${b.pc_batch ? ' (batch ' + b.pc_batch + ')' : ''}, ${b.paid != null ? money(b.paid) : 'not paid'}${b.pay_method ? ' ' + b.pay_method.toLowerCase() : ''}`) : ['- None']),
+    ...(R.checks.length ? ['', '## Check-ups', '', ...R.checks.map(b => `- ${b.who}: ${b.pc_site || 'check-up'}`)] : []),
+    ...(R.cx.length ? ['', '## Cancelled', '', ...R.cx.map(b => `- ${b.who}: ${b.pc_site || 'piercing'}${b.cancel_reason ? ' (' + b.cancel_reason + ')' : ''}`)] : []),
+    ...(R.takes.length ? ['', '## Stock takes', '', ...R.takes.map(t => `- ${tm(t.taken_at)}: ${t.n} counted, ${t.diff} adjusted`)] : []),
+    ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${fmtQty(i.qty)}${i.unit ? ' ' + i.unit : ''} (min ${fmtQty(i.min_qty)})`)] : []),
+    ...(note ? ['', '## Notes', '', note] : [])].join('\n'); };
+async function pcDeDraw() { const el = $('#pcde'); if (!el) return; const R = await pcDayEnd(), note = $('#pcde-note')?.value || '';
+  const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const rows = (L, f) => L.length ? `<div class="card list flush">${L.map(f).join('')}</div>` : '<p class="muted" style="margin:4px 0">None.</p>';
+  el.innerHTML = `<div class="card"><h2>Since ${esc(tm(R.from))} ${help('Everything since the last piercing day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo day end.')}</h2>
+      ${R.pay.map(e => stat(esc(e.k), `${money(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total</b>', `<b>${money(R.total)}</b>`)}</div>
+    <div class="card"><h2>Piercings done <span class="muted" style="font-weight:400">${R.done.length}</span></h2>${rows(R.done, b => `<a class="c-row" href="#booking-edit/${b.id}"><span class="c-main"><span class="c-n">${esc(b.who)}</span><span class="muted c-sub">${esc([b.pc_site, b.pc_jewel, b.pc_batch ? 'batch ' + b.pc_batch : ''].filter(Boolean).join(' \u00b7 '))}</span></span><b>${b.paid != null ? money(b.paid) : '\u2014'}</b></a>`)}</div>
+    ${R.checks.length || R.cx.length ? `<div class="card"><h2>Check-ups and cancellations</h2>${stat('Check-ups', R.checks.length)}${stat('Cancelled or no-show', R.cx.length)}</div>` : ''}
+    ${R.takes.length || R.low.length ? `<div class="card"><h2>Stock</h2>${R.takes.map(t => stat('Stock take ' + esc(tm(t.taken_at)), `${t.n} counted \u00b7 ${t.diff} adjusted`)).join('')}${R.low.map(i => stat(esc(i.name), `${fmtQty(i.qty)} left (min ${fmtQty(i.min_qty)})`)).join('')}</div>` : ''}
+    <div class="card"><label class="field" style="margin:0"><span>Notes for the report</span><textarea class="in" id="pcde-note" rows="2" placeholder="optional">${esc(note)}</textarea></label></div>
+    <div class="row pcde-acts"><button class="btn" id="pcde-share">Share</button><button class="btn" id="pcde-pdf">Save PDF</button><button class="btn primary" id="pcde-file">File it</button></div>
+    ${pcDeLog().length ? `<div class="letter">Filed</div><div class="card">${pcDeLog().slice(0, 10).map(x => stat(esc(tm(x.at)), `${x.n} piercing${x.n === 1 ? '' : 's'} \u00b7 ${money(x.total)}`)).join('')}</div>` : ''}`;
+  const txt = () => pcDeText(R, $('#pcde-note').value.trim());
+  $('#pcde-share').onclick = () => shareText(txt(), 'Day end copied.');
+  $('#pcde-pdf').onclick = () => { const name = 'piercing-day-end-' + ymd(new Date()) + '.pdf'; xSave(new File([pagesPdf(dzMmTextPages(txt()))], name, { type: 'application/pdf' }), 'Day end', 'Saved ' + name); };
+  $('#pcde-file').onclick = async () => { if (!await ask(`File this piercing day end?\n\n${R.done.length} piercing${R.done.length === 1 ? '' : 's'}, ${money(R.total)}. The next one starts from now.`)) return;
+    await Settings.set('pc_de_log', JSON.stringify([{ at: R.to, from: R.from, n: R.done.length, total: R.total }, ...pcDeLog()].slice(0, 60))); await Settings.set('pc_de_at', R.to); toast('Filed.', 1400); pcDeDraw(); }; }
 async function pcPayEdit() { const c = pcPay(), cur = esc(Settings.get('currency') || ''), o = document.createElement('div'); o.id = 'merge-dlg';
   const draw = () => { o.innerHTML = `<div class="card" style="max-width:420px"><h2>Piercing pay</h2><p class="muted" style="margin-top:0;font-size:13px">Kept apart from your tattoo pay.</p>
     <div class="seg" id="pcp-mode" style="margin-bottom:12px">${[['own', 'Own studio'], ['comm', 'Commission'], ['rent', 'Chair rent']].map(([k, l]) => `<button data-pm="${k}" class="${c.mode === k ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>
@@ -13119,6 +13161,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 600, when: '2026-12-01T23:30', added: [
+    'Piercing day end (Piercing › Day end, or from Piercing stats): takings by payment, each piercing with its jewellery and batch, check-ups, cancellations and stock, since the last one you filed. Share it or save a PDF, then File it. Kept apart from the tattoo day end.',
+    'Piercing posts: with piercing on, the design studio’s post layouts start with Fresh piercing, Curated ear, Jewellery drop, Piercing aftercare tips and Piercing special. The tattoo layouts are all still there.'
+  ], test: ['Mark a piercing done, open Piercing › Day end, then File it. Was it all there, and did the next one start empty?'] },
   { build: 599, when: '2026-12-01T12:00', added: [
     'Piercing: switch it on in More › Settings (or make a Piercing only workspace) for body piercing as its own side of the studio, with its own button in the main strip. Clients and bookings are shared; everything else is kept apart from tattoos.',
     'Piercing stock: jewellery with type, material, gauge, size, thread, gem, sell price and batch, plus supplies like steri-peel, swabs and chemicals. Its own list, table, stock take, Count one at a time, shopping list, photos and buy links.',
@@ -14016,7 +14062,7 @@ const wsPierce = () => wsMode() === 'piercing';
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'split', 'sizes']);
-const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care']);
+const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend']);
 /* Stock is kept in two stores that never mix: tattoo (inventory_items) and piercing (pc_items, with jewellery fields).
    The same screens serve both; IVS is the store the open page works on, set by the router from the page (pc-* pages
    are piercing), and by anything working on a store from elsewhere (merge) through ivWith. */
@@ -14031,7 +14077,7 @@ const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'client
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', split: 'studio',
-  'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
+  'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory-table'], 'pc-edit': VIEWS['inv-edit'], 'pc-take': VIEWS.stocktake });   /* piercing stock: the same screens on its own store (IVS) */
 let currentHash = location.hash;

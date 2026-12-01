@@ -2091,6 +2091,38 @@ const DZ_TEMPLATES = {
 // Photo spots: `slot` n takes the piece's n-th photo; cover crops to fill the spot.
 const dzPh = (slot, x, y, w, h, o = {}) => ({ id: dzId(), t: 'image', slot, cover: 1, x, y, w, h, ...o });
 const dzMark = (W, H, o = {}) => dzLogo(W * 0.78, W * 0.04, W * 0.18, W * 0.12, { op: 0.85, ...o });   // logo watermark
+/* Piercing posts: in the post layouts wherever piercing is on (the tattoo ones stay too). {title} is the piercing,
+   {tags} the jewellery, the same fill-ins as the tattoo layouts. */
+const DZ_PIERCE = [
+  ['Piercing: fresh', (W, H) => { const m = W * 0.06, band = H * 0.2;
+    return [dzPh(0, m, m, W - 2 * m, H - band - m * 1.5, { r: W * 0.03 }),
+      dzT('FRESH PIERCING', m, H - band + m * 0.05, W * 0.6, Math.min(W * 0.028, H * 0.02), { c: '@accent', b: 1 }),
+      dzT('{title}', m, H - band + H * 0.035, W * 0.62, Math.min(W * 0.06, H * 0.045), { font: '@1', fit: 1 }),
+      dzT('{tags}', m, H - band + H * 0.1, W * 0.62, Math.min(W * 0.03, H * 0.021), { c: '@soft', lh: 1.35 }),
+      dzLogo(W - m - W * 0.2, H - band + m * 0.1, W * 0.2, band - m * 1.2, { op: 0.9 })]; }],
+  ['Piercing: curated ear', (W, H) => { const m = W * 0.05, g = W * 0.02, top = H * 0.13, bh = H - top - H * 0.14, cw = (W - 2 * m - g) / 2;
+    return [dzT('{title}', m, H * 0.035, W - 2 * m, Math.min(W * 0.065, H * 0.05), { font: '@1', al: 'center', fit: 1 }),
+      dzPh(0, m, top, cw, bh, { r: W * 0.025 }), dzPh(1, m + cw + g, top, cw, (bh - g) / 2, { r: W * 0.025 }), dzPh(2, m + cw + g, top + (bh - g) / 2 + g, cw, (bh - g) / 2, { r: W * 0.025 }),
+      dzT('{tags}', m, H - H * 0.11, W - 2 * m, Math.min(W * 0.03, H * 0.022), { al: 'center', c: '@soft', lh: 1.35 }),
+      dzT('{studio}  \u00b7  {instagram}', m, H - H * 0.055, W - 2 * m, Math.min(W * 0.026, H * 0.02), { al: 'center', c: '@accent' })]; }],
+  ['Jewellery drop', (W, H) => { const m = W * 0.07;
+    return [dzS('rect', 0, 0, W, H * 0.16, { fill: '@accent' }), dzT('NEW JEWELLERY', m, H * 0.05, W - 2 * m, Math.min(W * 0.06, H * 0.045), { font: '@1', al: 'center', c: '@bg', fit: 1 }),
+      dzPh(0, m, H * 0.2, W - 2 * m, H * 0.56, { r: W * 0.03 }),
+      dzT('{title}', m, H * 0.79, W - 2 * m, Math.min(W * 0.055, H * 0.04), { font: '@1', al: 'center', fit: 1 }),
+      dzT('{tags}', m, H * 0.86, W - 2 * m, Math.min(W * 0.03, H * 0.022), { al: 'center', c: '@soft' }),
+      dzT('In studio now  \u00b7  {studio}', m, H * 0.92, W - 2 * m, Math.min(W * 0.028, H * 0.02), { al: 'center', c: '@accent', b: 1 })]; }],
+  ['Piercing aftercare tips', (W, H) => { const m = W * 0.09, s = Math.min(W * 0.036, H * 0.026), tips = ['Spray with sterile saline twice a day', 'Hands off: no twisting or turning', 'Pat dry with clean paper towel', 'No pools, baths or the sea while healing', 'Come back for your check-up and downsize'];
+    return [dzT('Aftercare', m, H * 0.08, W - 2 * m, Math.min(W * 0.1, H * 0.075), { font: '@1', fit: 1 }), dzS('line', m, H * 0.2, W * 0.16, 6),
+      ...tips.map((t, i) => dzT(`${i + 1}.  ${t}`, m, H * 0.26 + i * s * 3, W - 2 * m, s, { lh: 1.3 })),
+      dzT('Questions? Message us any time.', m, H * 0.26 + tips.length * s * 3 + s, W - 2 * m, s * 0.85, { c: '@soft' }),
+      dzLogo(m, H - m - W * 0.16, W * 0.3, W * 0.16, { op: 0.9 }), dzT('{studio}  \u00b7  {instagram}', W * 0.42, H - m - W * 0.1, W * 0.5, s * 0.8, { c: '@accent', al: 'right' })]; }],
+  ['Piercing special', (W, H) => { const m = W * 0.07;
+    return [dzPh(0, 0, 0, W, H * 0.58), dzS('rect', 0, H * 0.55, W, H * 0.45, { fill: '@bg' }),
+      dzT('PIERCING SPECIAL', m, H * 0.6, W - 2 * m, Math.min(W * 0.03, H * 0.022), { c: '@accent', b: 1, al: 'center' }),
+      dzT('{title}', m, H * 0.65, W - 2 * m, Math.min(W * 0.08, H * 0.06), { font: '@1', al: 'center', fit: 1 }),
+      dzT('{tags}', m, H * 0.76, W - 2 * m, Math.min(W * 0.034, H * 0.025), { al: 'center', lh: 1.35 }),
+      dzT('Book now  \u00b7  {phone}', m, H * 0.88, W - 2 * m, Math.min(W * 0.03, H * 0.022), { al: 'center', c: '@accent', b: 1 })]; }]
+];
 const DZ_TATTOO = [
   ['Showcase', (W, H) => { const m = W * 0.06, band = H * 0.17;
     return [dzPh(0, m, m, W - 2 * m, H - band - m * 1.5, { r: W * 0.02 }),
@@ -2161,7 +2193,7 @@ const DZ_TATTOO = [
 // Layout choices for a type: built-in ones, your saved templates, then a blank page.
 const dzCustom = () => { try { return JSON.parse(Settings.get('dz_tpls', '[]')); } catch { return []; } };
 function dzLayouts(kind) {
-  const built = DZ_KINDS[kind]?.social ? [...DZ_TATTOO, ...DZ_TEMPLATES.post] : kind === 'challenge' ? dzChTemplates() : DZ_TEMPLATES[kind];
+  const built = DZ_KINDS[kind]?.social ? [...(typeof pcOn === 'function' && pcOn() ? DZ_PIERCE : []), ...DZ_TATTOO, ...DZ_TEMPLATES.post] : kind === 'challenge' ? dzChTemplates() : DZ_TEMPLATES[kind];
   return [{ name: 'Blank' }, ...(built || []).map(t => ({ name: t[0], make: t[1], chal: t[2] })), ...dzCustom().filter(c => c.kind === kind).map(c => ({ name: c.name, custom: c }))];   /* Blank first, picked by default */
 }
 // A portfolio piece for a post: its photos (in order) and details.
