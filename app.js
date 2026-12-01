@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 598;
+const APP_BUILD = 599;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -444,7 +444,36 @@ const MIGRATIONS = [
   /* Inventory: a product photo, a filename in the media folder (shown small in the list and the stock take) */
   `ALTER TABLE inventory_items ADD COLUMN photo_ref TEXT;`,
   /* Inventory: a link to buy the product online (opened from the list and the table) */
-  `ALTER TABLE inventory_items ADD COLUMN buy_url TEXT;`
+  `ALTER TABLE inventory_items ADD COLUMN buy_url TEXT;`,
+  /* Piercing stock: its own store, never mixed with the tattoo one. The same columns as inventory_items, plus the
+     jewellery's type, material, gauge, size, thread, gem, sell price and batch; its own stock takes. */
+  `CREATE TABLE pc_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL, category TEXT, unit TEXT,
+     qty REAL NOT NULL DEFAULT 0, min_qty REAL NOT NULL DEFAULT 0,
+     supplier TEXT, cost REAL, notes TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     active INTEGER NOT NULL DEFAULT 1, step REAL NOT NULL DEFAULT 1,
+     src_uid TEXT, src_ws TEXT, tag TEXT, tag_color TEXT, pack INTEGER, sort INTEGER, photo_ref TEXT, buy_url TEXT,
+     jtype TEXT, material TEXT, gauge TEXT, jsize TEXT, thread TEXT, gem TEXT, price REAL, batch TEXT);
+   CREATE INDEX idx_pc_items_src ON pc_items (src_uid);
+   CREATE TABLE pc_takes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     taken_at TEXT NOT NULL DEFAULT (datetime('now')), notes TEXT);
+   CREATE TABLE pc_take_lines (
+     take_id INTEGER NOT NULL REFERENCES pc_takes(id) ON DELETE CASCADE,
+     item_id INTEGER REFERENCES pc_items(id) ON DELETE SET NULL,
+     item_name TEXT NOT NULL, expected REAL, counted REAL NOT NULL);`,
+  /* Piercing bookings: where (pc_site), the jewellery picked from piercing stock (pc_item, its name in pc_jewel), and
+     once it's done, the batch it came from (pc_batch) and whether it was taken off the stock (pc_used) */
+  `ALTER TABLE bookings ADD COLUMN pc_site TEXT;
+   ALTER TABLE bookings ADD COLUMN pc_item INTEGER;
+   ALTER TABLE bookings ADD COLUMN pc_jewel TEXT;
+   ALTER TABLE bookings ADD COLUMN pc_batch TEXT;
+   ALTER TABLE bookings ADD COLUMN pc_used INTEGER NOT NULL DEFAULT 0;`,
+  /* Portfolio: a piercing (pc 1) is client work like a tattoo (kind 'tattoo', so it links to the client), kept in its
+     own Piercing section and out of the tattoo lists */
+  `ALTER TABLE portfolio_items ADD COLUMN pc INTEGER NOT NULL DEFAULT 0;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -452,10 +481,21 @@ const CLIENT_CATS = ['Client', 'Supporter', 'Supplier', 'Service'];   /* Support
 /* Booking types. ink: shows the tattoo fields (placement, size, quote, deposit, references). */
 const BOOKING_KINDS = {
   tattoo: { label: 'Tattoo', ink: true }, consult: { label: 'Consultation', ink: true }, touchup: { label: 'Touch-up', ink: true },
+  piercing: { label: 'Piercing', pc: true }, pccheck: { label: 'Piercing check-up', pc: true },
   followup: { label: 'Follow-up' }, hold: { label: 'Hold' }, meeting: { label: 'Meeting' }, leave: { label: 'Leave' }, other: { label: 'Other' }
 };
 // Kinds that can be marked completed (and so count in Stats, get a receipt and a follow-up).
-const DONE_KINDS = ['tattoo', 'touchup'];
+const DONE_KINDS = ['tattoo', 'touchup'];   /* tattoo Stats and Day end count these only, so piercings stay out */
+const FIN_KINDS = [...DONE_KINDS, 'piercing'];
+const TAT_SQL = (t = '') => `${t}kind IN (${DONE_KINDS.map(k => `'${k}'`).join(', ')})`;   /* tattoo work only, in SQL (t: a table alias with its dot) */   /* can be marked done and paid */
+/* The booking types this workspace offers: piercing ones where piercing is on, tattoo ones except in a piercing-only
+   workspace (cur: a booking's own type always shows) */
+const bkKindsHere = (cur) => Object.entries(BOOKING_KINDS).filter(([k, v]) => k === cur || ((!v.pc || pcOn()) && (!v.ink || !wsPierce())));
+const PC_SITES = ['Earlobe', 'Upper lobe', 'Helix', 'Forward helix', 'Flat', 'Conch', 'Tragus', 'Anti-tragus', 'Rook', 'Daith', 'Industrial', 'Snug',
+  'Nostril', 'Septum', 'High nostril', 'Bridge', 'Eyebrow', 'Labret', 'Monroe', 'Medusa', 'Vertical labret', 'Tongue', 'Smiley', 'Navel', 'Nipple', 'Dermal anchor', 'Other'];
+/* Book's switch where piercing is on: everything, everything but piercings, or piercings with your leave and holds */
+const calDept = () => pcOn() && !wsPierce() ? (Settings.get('cal_dept') || 'all') : 'all';
+const calKeep = (b) => { const d = calDept(), pc = !!BOOKING_KINDS[kindOf(b)]?.pc; return d === 'all' || (d === 'tat' ? !pc : pc || ['leave', 'hold', 'meeting', 'other'].includes(kindOf(b))); };
 const PAY_METHODS = ['Cash', 'Card', 'EFT', 'Voucher'];
 const kindOf = (b) => BOOKING_KINDS[b.kind] ? b.kind : 'tattoo';
 const kindLabel = (b) => BOOKING_KINDS[kindOf(b)].label;
@@ -585,6 +625,62 @@ const LEGACY_TEMPLATES = [
     { t: 'p', text: '{artist} · {studio}' }
   ] }
 ];
+/* Piercing's own starter forms, as blocks (forms.js lays them out as form designs: 'Piercing consent' and 'Piercing
+   aftercare'). Added to Forms once, the first time piercing is on (app_meta forms_pc2). Starters to review against the
+   rules where you work. */
+const PC_TEMPLATES = [
+  { kind: 'consent', title: 'Piercing consent form', blocks: [
+    { t: 'h', text: 'Piercing consent form' },
+    { t: 'p', text: 'Piercer: {artist} \u00b7 Date: {date}' },
+    { t: 'field', text: 'Full name', v: '{client}' },
+    { t: 'field', text: 'Contact number', v: '{phone}' },
+    { t: 'field', text: 'Date of birth' },
+    { t: 'field', text: 'ID number' },
+    { t: 'field', text: 'Emergency contact (name and number)' },
+    { t: 'sub', text: 'Age' },
+    { t: 'choice', text: 'Age', opts: 'I am 18 or older / I am under 18 and my parent or legal guardian is here to consent', req: true },
+    { t: 'field', text: 'Parent or guardian name (under 18 only)' },
+    { t: 'field', text: 'Parent or guardian ID number (under 18 only)' },
+    { t: 'field', text: 'Relationship to the client (under 18 only)' },
+    { t: 'sub', text: 'Health' },
+    { t: 'check', text: 'I am not under the influence of alcohol or drugs.' },
+    { t: 'check', text: 'I am not pregnant or breastfeeding.' },
+    { t: 'check', text: 'I have eaten in the last few hours.' },
+    { t: 'check', text: 'I have told the piercer about any medical conditions, including diabetes, epilepsy, heart conditions, bleeding disorders, a weak immune system or any blood-borne disease.' },
+    { t: 'check', text: 'I have told the piercer about any medication I take, including blood thinners, and any allergies (metals such as nickel, latex, or skin preparations).' },
+    { t: 'check', text: 'I have no skin condition, infection, cut or irritation at the piercing site.' },
+    { t: 'field', text: 'Medical conditions, medication or allergies', long: true },
+    { t: 'sub', text: 'The piercing' },
+    { t: 'field', text: 'Piercing', v: '{description}' },
+    { t: 'field', text: 'Jewellery (type, material, gauge, size)' },
+    { t: 'field', text: 'Price', v: '{quote}' },
+    { t: 'sub', text: 'Understanding and responsibility' },
+    { t: 'check', text: 'I understand a piercing is a wound that takes time to heal, and that swelling, tenderness and some bleeding are normal at first.' },
+    { t: 'check', text: 'I understand healing times differ for each person and each piercing, and that a piercing can be rejected, migrate or leave a scar.' },
+    { t: 'check', text: 'I understand the jewellery may need to be downsized once the swelling has gone down, and that I should come back for a check-up.' },
+    { t: 'check', text: 'I have received aftercare instructions and will follow them, and will see a doctor if I notice signs of infection.' },
+    { t: 'check', text: 'I will not remove the jewellery if I think the piercing is infected, but will contact the piercer or a doctor.' },
+    { t: 'check', text: 'I agree that photos of the piercing may be used in the piercer\u2019s portfolio and promotion.' },
+    { t: 'check', text: 'I have read and understood every part of this form.' },
+    { t: 'p', text: 'This is a starter form. Review it against the regulations where you work before using it.' }
+  ] },
+  { kind: 'aftercare', title: 'Piercing aftercare', blocks: [
+    { t: 'h', text: 'Looking after your new piercing' },
+    { t: 'p', text: 'Hi {first}, thanks for coming in! Your piercing is a fresh wound: follow these steps while it heals.' },
+    { t: 'check', text: 'Wash your hands before touching it, and only touch it to clean it.' },
+    { t: 'check', text: 'Clean it twice a day with a sterile saline wound wash spray. Pat dry with clean paper towel, not cloth towels.' },
+    { t: 'check', text: 'Don\u2019t twist, turn or move the jewellery, and don\u2019t change it until it has healed.' },
+    { t: 'check', text: 'No swimming pools, baths, hot tubs, the sea or saunas until it has healed.' },
+    { t: 'check', text: 'Avoid make-up, creams, sprays and perfume near it, and keep hair and hair products away.' },
+    { t: 'check', text: 'Come back for your check-up: the jewellery may need to be downsized once the swelling has gone down.' },
+    { t: 'p', text: 'Some swelling, tenderness and clear or whitish fluid are normal. Heat, spreading redness, green or yellow pus, fever or pain that gets worse are not: contact me or see a doctor, and leave the jewellery in.' },
+    { t: 'p', text: '{artist} \u00b7 {studio}' }
+  ] }
+];
+async function pcSeedForms() { if (Settings.get('pc_forms2') === '1' || typeof dzLayouts !== 'function') return; await Settings.set('pc_forms2', '1');
+  try { if (await DB.one(`SELECT 1 AS x FROM app_meta WHERE key = 'forms_pc2'`)) return; await FF.seed();   /* the usual starters first, so they aren't held back */
+    for (const t of dzLayouts('form').filter(t => t.make?.pc)) { await DZF.load('Inter').catch(() => {}); const doc = dzNew('form', t, 'paper'); await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [t.name, 'form', JSON.stringify(doc)]); }
+    await DB.run(`INSERT INTO app_meta VALUES ('forms_pc2', '1')`); } catch (e) { await Settings.set('pc_forms2', ''); } }
 const SCHEMA_VERSION = MIGRATIONS.length;
 
 async function migrate() {
@@ -822,7 +918,7 @@ const Lib = {
   ui: {},
   /* Libraries where one item can sit in several folders at once (o.in[id] is then a list): inventory, where a
      folder is a stock section or sheet, and an item can be on more than one without being copied. */
-  multi: { inventory: true },
+  multi: { inventory: true, pcstock: true },
   fl: (v) => Array.isArray(v) ? v : v ? [v] : [],
   org(key) { let o = {}; try { o = JSON.parse(Settings.get('lib_' + key, '{}')); } catch {} return { fav: o.fav || [], in: o.in || {}, folders: o.folders || [] }; },
   save(key, o) { return Settings.set('lib_' + key, JSON.stringify(o)); },
@@ -996,6 +1092,9 @@ function railFit(rail) { if (!rail || rail._fit) return; const fit = () => { if 
   ro.observe(rail.parentElement); mo.observe(rail, { childList: true }); rail._fit = true; later(); }
 /* ---------- Views ---------- */
 const ICON = {
+  book: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  clients: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M17 4a4 4 0 0 1 0 8M22 21c0-3-2-5-4-5.5"/></svg>',
+  piercing: '<svg viewBox="0 0 24 24"><path d="M15.5 5.5a6.5 6.5 0 1 1-9.2 9.2"/><circle cx="6.3" cy="14.7" r="1.9"/><circle cx="16.9" cy="4.1" r="1.9"/></svg>',
   needle: '<svg viewBox="0 0 24 24"><path d="M3 21l6-6"/><path d="M9 15l3-3 3 3-3 3zM12 12l7-7 2 2-7 7"/><path d="M17 3l4 4"/></svg>',
   stencil: '<svg viewBox="0 0 24 24"><path d="M4 20c4-1 6-5 8-9s5-6 8-7"/><path d="M4 4l16 16" stroke-dasharray="2 3"/></svg>',
   portfolio: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>',
@@ -1029,12 +1128,13 @@ const DRAW_APPS = [['design', 'Design studio', 'Vouchers, cards, flyers and tatt
    home_apps: up to 10 shortcuts { go, label, i (an icon name) or svg }, picked like a sticky note's shortcut: an app, or
    one client, design, booking and so on. home_show: which parts show. home_ico: icon size. */
 const HOME_MAX = 10;
-const HOME_DEF = () => wsDesign()
+const HOME_DEF = () => wsPierce() ? [['piercing', 'Piercing', 'piercing'], ['book', 'Book', 'book'], ['clients', 'Clients', 'clients'], ['designs', 'Design studio', 'design'], ['sketches', 'Sketchpad', 'sketch'], ['portfolio', 'Portfolio', 'portfolio']]
+  : wsDesign()
   ? [['designs', 'Design studio', 'design'], ['tattoo', 'Simulator', 'needle'], ['sketches', 'Sketchpad', 'sketch'], ['stencil', 'Stencil', 'stencil'], ['portfolio', 'Portfolio', 'portfolio'], ['forms', 'Forms', 'forms']]
   : [['designs', 'Design studio', 'design'], ['tattoo', 'Simulator', 'needle'], ['sketches', 'Sketchpad', 'sketch'], ['stencil', 'Stencil', 'stencil'], ['quote', 'Quick quote', 'quote'], ['quotes', 'Saved quotes', 'saved']];
 const homeApps = () => { let a = null; try { a = JSON.parse(Settings.get('home_apps', 'null')); } catch {}
   if (!Array.isArray(a)) a = HOME_DEF().map(([go, label, i]) => ({ go, label, i }));
-  return a.filter(x => x && x.go && !(wsDesign() && WS_BIZ.has(String(x.go).split('/')[0]))).slice(0, HOME_MAX); };
+  return a.filter(x => x && x.go && !wsHidden(x.go)).slice(0, HOME_MAX); };
 const homeIco = (a) => a.svg || ICON[a.i] || (typeof noteIco === 'function' ? noteIco(a.i) : '') || ICON.design;
 const homeShow = () => { let o = {}; try { o = JSON.parse(Settings.get('home_show', '{}')) || {}; } catch {} return { head: o.head !== false, today: o.today !== false, notices: o.notices !== false }; };
 const homeCls = () => 'ico-' + (Settings.get('home_ico', 'm') || 'm');
@@ -1077,14 +1177,21 @@ function homeSetMount() { const card = document.querySelector('[data-sec="home"]
     if (t.id === 's-bkr') { const v = Math.max(0, Math.min(90, Math.round(+t.value) || 0)); t.value = v; return Settings.set('bk_remind', String(v)); } }); }
 /* Menus as a desktop, like the home screen: small app icons with a short name, in labelled groups. */
 const deskApp = (i, t, g) => `<a class="ha" href="#${g}"><span class="ha-i">${ICON[i] || ICON.design}</span><span class="ha-t">${t}</span></a>`;
+/* The Piercing page: its own groups, in the same order and style as Studio and More. Shared pages (bookings,
+   clients, forms, portfolio) open filtered to piercing where they can. */
+const pcHome = () => deskGroup('Clients and bookings', [deskApp('book', 'Book', 'book'), deskApp('clients', 'Clients', 'clients')])
+  + deskGroup('Jewellery and supplies', [deskApp('stock', 'Piercing stock', 'pc-stock'), deskApp('stock', 'Stock take', 'pc-take')])
+  + deskGroup('Consent and aftercare', [deskApp('forms', 'Forms', 'forms'), deskApp('forms', 'Aftercare sheets', 'pc-care')])
+  + deskGroup('Earnings', [deskApp('stats', 'Piercing stats', 'pc-stats')])
+  + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio')]);
 const deskGroup = (label, apps) => `<div class="mgrp">${label}</div><div class="home-apps">${apps.join('')}</div>`;
-const studioGroups = (draw = true) => (draw ? deskGroup('Draw', DRAW_APPS.map(([i, t, , g]) => deskApp(i, t, g))) : '')
-  + deskGroup('Create', [deskApp('stencil', 'Stencil maker', 'stencil'), deskApp('reels', 'Reel maker', 'reels'), deskApp('bend', 'Bend', 'bend'), deskApp('split', 'Split for printing', 'split'), deskApp('sizes', 'Size sheet', 'sizes')])
+const studioGroups = (draw = true) => (draw ? deskGroup('Draw', DRAW_APPS.filter(a => !wsHidden(a[3])).map(([i, t, , g]) => deskApp(i, t, g))) : '')
+  + deskGroup('Create', [['stencil', 'Stencil maker', 'stencil'], ['reels', 'Reel maker', 'reels'], ['bend', 'Bend', 'bend'], ['split', 'Split for printing', 'split'], ['sizes', 'Size sheet', 'sizes']].filter(a => !wsHidden(a[2])).map(a => deskApp(...a)))
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio'), deskApp('forms', 'Forms', 'forms')]);
 const drawTiles = () => tileGroup('Draw', DRAW_APPS.map(([i, t, s0, g]) => tile(i, t, s0, false, g)), 'draw-grid');
 /* quick buttons beside full screen at the top of every main page */
 function drawBar() { const el = document.getElementById('tb-draw'); if (!el) return; const v = (location.hash.slice(1) || 'home').split('/')[0];
-  el.innerHTML = DRAW_APPS.map(([i, t, , g]) => `<a class="tb-ic ${v === g || (g === 'designs' && v === 'design') ? 'on' : ''}" href="#${g}" data-tip="${t}" aria-label="${t}">${ICON[i]}</a>`).join(''); }
+  el.innerHTML = DRAW_APPS.filter(a => !wsHidden(a[3])).map(([i, t, , g]) => `<a class="tb-ic ${v === g || (g === 'designs' && v === 'design') ? 'on' : ''}" href="#${g}" data-tip="${t}" aria-label="${t}">${ICON[i]}</a>`).join(''); }
 addEventListener('hashchange', drawBar); setTimeout(drawBar, 0);
 /* Form sections, the same look as the quote screens: a heading per group of fields. Folded sections
    hold the less-used fields and open by themselves when something in them is already filled in. */
@@ -1129,7 +1236,7 @@ const VIEWS = {
       const bw = document.querySelector('[data-go-ws]'); if (bw) bw.onclick = () => { Dirty.set(false); Snapshot.save().finally(() => WS.switchTo(bw.dataset.goWs || null)); };
       const box = $('#home-alerts'), count = () => { if (!box?.isConnected || box.hasAttribute('data-off')) return; const n = box.querySelectorAll('.c-row, .de-note').length; if (box.hidden !== !n) box.hidden = !n; const c = $('#hn-n'); if (c && c.textContent !== String(n)) c.textContent = n; };   /* only on a change: writing the count is itself a change it watches */
       if (box) new MutationObserver(count).observe(box, { childList: true, subtree: true });
-      homeLoy(); homeDE(); homeVou(); homeBK();
+      if (!wsPierce()) { homeLoy(); homeDE(); homeVou(); } homeBK();   /* a piercing-only workspace has no tattoo rewards, vouchers or day end */
       // Birthdays in the next 7 days, with a one-tap WhatsApp greeting.
       const bd = (await DB.all('SELECT id, first_name, last_name, phone, dob, loy_off FROM clients WHERE dob IS NOT NULL AND dob <> \'\''))
         .map(c => { const [y, m, d] = c.dob.split('-').map(Number); let n = new Date(t.getFullYear(), m - 1, d); if (n < t) n = new Date(t.getFullYear() + 1, m - 1, d);
@@ -1231,10 +1338,13 @@ const VIEWS = {
           return `<div class="card c-avs"><h2>Open days you sent ${help('What you shared with them from Share open appointments. Sharing again replaces it, and it goes once the last day has passed.')}<button class="btn small" id="c-avsend" style="margin-left:auto">Send new</button></h2>
             <p class="muted" style="margin:0 0 6px;font-size:12px">Sent ${esc(fmtDay(v.at))}${v.msg ? ` · “${esc(v.msg)}”` : ''}</p>
             <div class="c-avdays">${up.map(d => `<span class="chip ${part.has(d) ? 'part' : ''}">${esc(new Date(d + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }))}</span>`).join('')}</div></div>`; })()}
-        <div class="card"><h2>Bookings ${help('All sessions for this client, newest first.')}
+        <div class="card" data-tat><h2>Bookings ${help(pcOn() ? 'Their tattoo sessions and other bookings, newest first. Piercings have their own card.' : 'All sessions for this client, newest first.')}
             <button class="btn small" id="c-book" style="margin-left:auto">+ Book</button></h2>
           <div id="c-hist" class="muted">…</div></div>
-        <div class="card"><h2>Tattoos ${help('Portfolio pieces done on this client.')}
+        ${pcOn() ? `<div class="card c-pcs"><h2>Piercings ${help('Their piercings and check-ups, newest first, with the jewellery and its batch.')}
+            <button class="btn small" id="c-pcbook" style="margin-left:auto">+ Book</button></h2>
+          <div id="c-pchist" class="muted">…</div></div>` : ''}
+        <div class="card"><h2>${pcOn() ? 'Portfolio' : 'Tattoos'} ${help(pcOn() ? 'Portfolio pieces done on this client: tattoos, then piercings.' : 'Portfolio pieces done on this client.')}
             <button class="btn small" id="c-pf" style="margin-left:auto">+ Add</button></h2>
           <div id="c-pfs" class="muted">…</div></div>
         <div class="card"><h2>Forms ${help('Signed consent forms and aftercare sent to this client.')}
@@ -1279,8 +1389,16 @@ const VIEWS = {
             <div class="ref-list">${direct.sort((a, b) => fullName(a.c).localeCompare(fullName(b.c))).map(x => `<a class="chip" href="#client/${x.c.id}">${esc(fullName(x.c))}</a>`).join('')}</div>` : ''}`;
         if (re && !re.innerHTML) re.remove();
         const tb = $('#c-rtree'); if (tb) tb.onclick = () => refTree(c.id); }
-      const hist = await DB.all(`SELECT b.*, c.first_name, c.last_name, NULL AS medical FROM bookings b JOIN clients c ON c.id = b.client_id
-        WHERE b.client_id = ? ORDER BY b.start_at DESC`, [c.id]);
+      const hist0 = await DB.all(`SELECT b.*, c.first_name, c.last_name, NULL AS medical FROM bookings b JOIN clients c ON c.id = b.client_id
+        WHERE b.client_id = ? ORDER BY b.start_at DESC`, [c.id]), isPc = (b) => !!BOOKING_KINDS[kindOf(b)]?.pc;
+      const hist = pcOn() ? hist0.filter(b => !isPc(b)) : hist0, pch = hist0.filter(isPc), pce = $('#c-pchist');
+      if (pce) { if (!pch.length) pce.textContent = 'No piercings yet.';
+        else { pce.className = 'card list flush'; const paid = pch.reduce((t, b) => t + (+b.paid || 0), 0);
+          pce.innerHTML = pch.map(b => `<a class="c-row" href="#booking-edit/${b.id}"><span class="c-main"><span class="c-n">${esc(b.pc_site || kindLabel(b))}${b.completed ? '' : ' <span class="chip">' + (b.cancelled ? 'Cancelled' : kindOf(b) === 'pccheck' ? 'Check-up' : 'Booked') + '</span>'}</span>
+            <span class="muted c-sub">${esc([new Date(b.start_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' }), b.pc_jewel, b.pc_batch ? 'batch ' + b.pc_batch : ''].filter(Boolean).join(' \u00b7 '))}</span></span>
+            ${b.paid != null ? `<b>${money(b.paid)}</b>` : ''}<svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></a>`).join('')
+            + `<div class="muted count">${pch.filter(b => kindOf(b) === 'piercing' && b.completed).length} done${paid ? ' \u00b7 ' + money(paid) + ' paid' : ''}</div>`; } }
+      $('#c-pcbook')?.addEventListener('click', () => { Cal.prefillKind = 'piercing'; $('#c-book')?.click(); });
       const he = $('#c-hist');
       if (he) {
         if (!hist.length) he.textContent = 'No bookings yet.';
@@ -1293,7 +1411,7 @@ const VIEWS = {
       }
       $('#c-pf').onclick = () => { PF.ctx = { kind: 'tattoo', clientId: c.id }; location.hash = 'pf-edit/new'; };
       const pfs = await DB.all(`SELECT p.id, p.bg, (SELECT thumb_ref FROM portfolio_photos x WHERE x.item_id = p.id ORDER BY sort, id LIMIT 1) AS thumb
-        FROM portfolio_items p WHERE p.client_id = ? ORDER BY coalesce(p.made_on, p.created_at) DESC`, [c.id]);
+        FROM portfolio_items p WHERE p.client_id = ? ORDER BY coalesce(p.pc, 0), coalesce(p.made_on, p.created_at) DESC`, [c.id]);   /* their tattoos, then their piercings */
       const pe = $('#c-pfs');
       if (pe) {
         const urls = await Promise.all(pfs.map(p => Media.url(p.thumb)));
@@ -1449,10 +1567,12 @@ const VIEWS = {
           <button class="btn primary icon-btn" id="cal-add" data-tip="New booking" aria-label="New booking"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
       </div>
+      ${pcOn() && !wsPierce() ? `<div class="seg cal-dept" id="cal-dept">${[['all', 'All'], ['tat', 'Tattoo'], ['pc', 'Piercing']].map(([k, l]) => `<button data-cd="${k}" class="${calDept() === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <div class="cal-label" id="cal-label"></div>
       <div id="cal"></div>`,
     mount() {
       $('#cal-mode').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; Cal.mode = b.dataset.m; Settings.set('cal_mode', Cal.mode); render(); };
+      $('#cal-dept')?.addEventListener('click', async (e) => { const b = e.target.closest('[data-cd]'); if (!b) return; await Settings.set('cal_dept', b.dataset.cd); $('#cal-dept').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderCal(); });
       $('#cal-prev').onclick = () => Cal.shift(-1);
       $('#cal-next').onclick = () => Cal.shift(1);
       $('#cal-today').onclick = () => { Cal.date = new Date(); renderCal(); };
@@ -1496,7 +1616,7 @@ const VIEWS = {
     render: () => '<form id="b-form" class="card pro" autocomplete="off"></form>',
     async mount(id) {
       const b = id === 'new'
-        ? { start_at: Cal.prefill || ymd(new Date()) + 'T10:00', duration_min: 120, client_id: Cal.prefillClient || null }
+        ? { start_at: Cal.prefill || ymd(new Date()) + 'T10:00', duration_min: 120, client_id: Cal.prefillClient || null, ...(wsPierce() || calDept() === 'pc' || Cal.prefillKind === 'piercing' ? { kind: 'piercing', duration_min: 30 } : {}) }
         : await DB.one('SELECT * FROM bookings WHERE id = ?', [+id]);
       if (b?.ghost) return bkGhostView(b);
       if (id === 'new' && Cal.prefillQuote) {
@@ -1505,7 +1625,8 @@ const VIEWS = {
           placement: q.placement || null, description: q.description || null, notes: q.notes || null, job: q.job || 'new' });
       }
       const fromQuote = id === 'new' ? Cal.prefillQuote : null;
-      Cal.prefill = Cal.prefillClient = Cal.prefillQuote = null;
+      Cal.prefill = Cal.prefillClient = Cal.prefillQuote = Cal.prefillKind = null;
+      const pcStock = pcOn() ? await DB.all('SELECT id, name, qty, price, batch, active FROM pc_items WHERE active = 1 OR id = ? ORDER BY coalesce(category, \'\') COLLATE NOCASE, name COLLATE NOCASE', [b?.pc_item || 0]) : [];
       if (!b) { location.hash = 'book'; return; }
       const photos = b.id ? await DB.all('SELECT id, photo_ref FROM booking_photos WHERE booking_id = ? ORDER BY sort, id', [b.id]) : [];
       const keep = photos.map(p => p.photo_ref);       // existing refs still attached
@@ -1521,7 +1642,7 @@ const VIEWS = {
       let kind = kindOf(b);
       f.innerHTML = `
         <section class="fsec"><h3>Type<small>What kind of appointment</small></h3>
-          <div class="seg kinds" id="b-kind">${Object.entries(BOOKING_KINDS).map(([k, v]) => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${v.label}</button>`).join('')}</div>
+          <div class="seg kinds" id="b-kind">${bkKindsHere(kind).map(([k, v]) => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${v.label}</button>`).join('')}</div>
           <label class="toggle b-walk" data-tip="Someone who came in off the street, tattooed the same day. Counted in Stats." ${kind === 'tattoo' ? '' : 'hidden'}><input type="checkbox" name="walkin" ${b.walkin ? 'checked' : ''}><span>Walk-in</span></label></section>
         <section class="fsec"><h3>Who and when<small>Client, day and length</small></h3>
         <label class="field"><span>Client ${help('Search existing clients, or type a new name and pick "Add" to create one. Optional for meetings and leave.')}</span>
@@ -1553,6 +1674,13 @@ const VIEWS = {
         </div></div>
         <label class="field"><span>Notes</span><textarea class="in" name="notes" rows="2">${esc(b.notes)}</textarea></label>
         </section>
+        <section class="fsec b-pc"><h3>Piercing<small>Where, the jewellery and the price</small></h3>
+          <div class="two"><label class="field"><span>Piercing</span><input class="in" name="pc_site" list="b-pcsites" value="${esc(b.pc_site || '')}" placeholder="choose or type"><datalist id="b-pcsites">${PC_SITES.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+            <label class="field"><span>Price${cur ? ` (${esc(cur)})` : ''}</span><input class="in" name="pc_price" type="number" inputmode="decimal" min="0" step="any" value="${b.quote ?? ''}"></label></div>
+          <label class="field"><span>Jewellery ${help('From your piercing stock. Marking the piercing done takes one off the stock and keeps its batch number on the booking; unticking it, picking other jewellery or deleting the booking puts it back.')}</span>
+            <select class="in" name="pc_item"><option value="">${pcStock.length ? 'None picked' : 'No piercing stock yet'}</option>${pcStock.map(i => `<option value="${i.id}" data-price="${i.price ?? ''}" ${+b.pc_item === i.id ? 'selected' : ''}>${esc(i.name)} (${fmtQty(i.qty)} left)</option>`).join('')}</select></label>
+          <button type="button" class="btn small" id="b-pccare" style="margin-top:4px" data-tip="Saves the booking, then opens the aftercare sheet for this piercing, ready to send">Aftercare sheet</button>
+          ${b.pc_used ? `<p class="muted" style="font-size:12px;margin:4px 0 0">Taken off stock: ${esc(b.pc_jewel || '')}${b.pc_batch ? ', batch ' + esc(b.pc_batch) : ''}.</p>` : ''}</section>
         <section class="fsec b-ink"><h3>Price and deposit<small>The quote and what was paid up front</small></h3>
         <div class="two">
           <label class="field"><span>Quote${cur ? ` (${esc(cur)})` : ''}</span><input class="in" name="quote" type="number" inputmode="decimal" min="0" step="any" value="${b.quote ?? ''}"></label>
@@ -1582,7 +1710,7 @@ const VIEWS = {
             <div class="two">
               <label class="field"><span>Final price paid${cur ? ` (${esc(cur)})` : ''} ${help('What the client paid in total, deposit included. Used in Stats and on the receipt.')}</span>
                 <input class="in" name="paid" type="number" inputmode="decimal" min="0" step="any" value="${b.paid ?? b.quote ?? ''}"></label>
-              <label class="field"><span>Time tattooed ${help('Needle time only, breaks not included. Used in Stats.')}</span>
+              <label class="field b-ttime"><span>Time tattooed ${help('Needle time only, breaks not included. Used in Stats.')}</span>
                 <div class="unit-in"><input class="in" name="time_h" type="number" inputmode="decimal" min="0" step="0.25" value="${b.time_min != null ? +(b.time_min / 60).toFixed(2) : +(b.duration_min / 60).toFixed(2)}"><em>hours</em></div></label>
             </div>
             <div id="b-loy"></div>
@@ -1613,7 +1741,7 @@ const VIEWS = {
       };
       f.date.addEventListener('change', offWarn);
       $('#b-offwarn').addEventListener('click', (e) => { if (e.target.id === 'b-nextday') { f.date.value = nextOpenDay(new Date(f.date.value + 'T00:00')); offWarn(); Dirty.set(true); } });
-      const showDone = () => { $('#b-done').hidden = !DONE_KINDS.includes(kind); $('#b-done-in').hidden = !f.completed.checked; };
+      const showDone = () => { $('#b-done').hidden = !FIN_KINDS.includes(kind); $('#b-done-in').hidden = !f.completed.checked; };
       let payMethod = b.pay_method || null;
       $('#b-pay').onclick = (e) => { const x = e.target.closest('[data-pay]'); if (!x) return;
         payMethod = payMethod === x.dataset.pay ? null : x.dataset.pay;
@@ -1622,11 +1750,17 @@ const VIEWS = {
       const showKind = () => {
         const ink = BOOKING_KINDS[kind].ink;
         showDone(); offWarn();
+        const pcK = !!BOOKING_KINDS[kind].pc;
         f.querySelectorAll('.b-ink').forEach(x => x.hidden = !ink); f.querySelector('.b-walk').hidden = kind !== 'tattoo';
-        $('#b-desc-l').textContent = kind === 'tattoo' || kind === 'touchup' ? 'Tattoo description' : kind === 'consult' ? 'Idea / what to discuss' : kind === 'followup' ? 'What to check' : kind === 'hold' ? 'Held for (private)' : 'Details';
+        f.querySelectorAll('.b-pc').forEach(x => x.hidden = !pcK); f.querySelector('.b-ttime').hidden = pcK; $('#b-receipt').hidden = pcK;
+        f.querySelector('.b-done-t span').textContent = pcK ? 'Piercing done' : 'Tattoo completed'; $('#b-followup').textContent = pcK ? 'Book check-up' : 'Book follow-up';
+        $('#b-followup').dataset.tip = pcK ? 'Book a check-up to see how it healed and whether to downsize the jewellery' : 'Book a check-up to see how it healed and whether a touch-up is needed';
+        $('#b-desc-l').textContent = pcK ? (kind === 'pccheck' ? 'What to check' : 'Details') : kind === 'tattoo' || kind === 'touchup' ? 'Tattoo description' : kind === 'consult' ? 'Idea / what to discuss' : kind === 'followup' ? 'What to check' : kind === 'hold' ? 'Held for (private)' : 'Details';
         f.description.placeholder = ink ? 'e.g. Fine-line peony with stem' : kind === 'leave' ? 'e.g. Holiday' : '';
       };
       showKind();
+      /* the jewellery's sell price fills an empty price */
+      f.elements.pc_item?.addEventListener('change', (e) => { const pr = e.target.selectedOptions[0]?.dataset.price; if (pr && !f.elements.pc_price.value) f.elements.pc_price.value = pr; });
       $('#b-kind').onclick = (e) => {
         const x = e.target.closest('button'); if (!x) return;
         kind = x.dataset.k; $('#b-kind').querySelectorAll('button').forEach(y => y.classList.toggle('on', y === x));
@@ -1787,18 +1921,30 @@ const VIEWS = {
         const gPhone = gName ? intlPhone(d.guest_phone) : '';
         if (gPhone === null) { toast(phoneBad()); return null; }
         const num = (v) => v === '' || v == null ? null : +v;
-        const can = !!d.cancelled, done = DONE_KINDS.includes(kind) && !!d.completed && !can;   /* a cancelled booking is never completed */
+        const can = !!d.cancelled, done = FIN_KINDS.includes(kind) && !!d.completed && !can, pcK = !!BOOKING_KINDS[kind].pc;
+        if (pcK) d.quote = d.pc_price ?? '';   /* a piercing's price is its quote */   /* a cancelled booking is never completed */
         if (done && vouSel.size && !(+d.paid > 0) && vouOff() >= vouDue() - 0.005) payMethod = 'Voucher';   /* vouchers paid it all */
         const vals = [clientId, d.date + 'T' + d.time, +d.duration_min, d.description.trim() || null, d.placement.trim() || null,
           d.size.trim() || null, num(d.quote), num(d.deposit), d.deposit_paid ? 1 : 0, d.notes.trim() || null, kind,
           done ? 1 : 0, done ? (b.completed_at || new Date().toISOString()) : null,
           done ? num(d.paid) : null, done && d.time_h !== '' ? Math.round(+d.time_h * 60) : null, done ? payMethod : null, d.job && d.job !== 'new' ? d.job : null, gName, gPhone || null, d.notify ? +d.notify_min || 60 : null, can ? 1 : 0, can ? d.cancel_by || 'client' : null, can ? (d.cancel_reason || '').trim() || null : null, can ? (b.cancelled_at || new Date().toISOString()) : null, kind === 'tattoo' && d.walkin ? 1 : 0];
-        const cols = 'client_id, start_at, duration_min, description, placement, size, quote, deposit, deposit_paid, notes, kind, completed, completed_at, paid, time_min, pay_method, job, guest_name, guest_phone, notify_min, cancelled, cancel_by, cancel_reason, cancelled_at, walkin';
+        let cols = 'client_id, start_at, duration_min, description, placement, size, quote, deposit, deposit_paid, notes, kind, completed, completed_at, paid, time_min, pay_method, job, guest_name, guest_phone, notify_min, cancelled, cancel_by, cancel_reason, cancelled_at, walkin';
+        const pcItem = pcK && d.pc_item ? +d.pc_item : null;
+        if (pcK) { cols += ', pc_site, pc_item, pc_jewel'; vals.push((d.pc_site || '').trim() || null, pcItem, pcItem ? pcStock.find(i => i.id === pcItem)?.name || b.pc_jewel || null : null); }
+        if (pcK) vals[14] = null;   /* no tattoo time on a piercing */
         const refs = [...keep];
         for (const a of added) refs.push(await Media.save(a.blob, 'jpg'));
         let bid = b.id;
         if (bid) await DB.run(`UPDATE bookings SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, bid]);
         else { await DB.run(`INSERT INTO bookings (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals); bid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
+        /* jewellery: off the piercing stock once when the piercing is done, back on if it's undone, swapped or the type changes */
+        { const now = done && kind === 'piercing' && pcItem ? pcItem : null, was = b.pc_used ? b.pc_item : null;
+          if (now !== was) { const ops = [];
+            if (was) ops.push({ sql: `UPDATE pc_items SET qty = qty + 1, updated_at = datetime('now') WHERE id = ?`, params: [was] });
+            if (now) { const it = await DB.one('SELECT name, batch FROM pc_items WHERE id = ?', [now]);
+              ops.push({ sql: `UPDATE pc_items SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?`, params: [now] }, { sql: 'UPDATE bookings SET pc_used = 1, pc_item = ?, pc_jewel = ?, pc_batch = ? WHERE id = ?', params: [now, it?.name || null, it?.batch || null, bid] }); }
+            else ops.push({ sql: 'UPDATE bookings SET pc_used = 0, pc_batch = NULL WHERE id = ?', params: [bid] });
+            await DB.tx(ops); b.pc_used = now ? 1 : 0; b.pc_item = now ?? pcItem; } }
         await DB.tx([{ sql: 'DELETE FROM booking_photos WHERE booking_id = ?', params: [bid] },
           ...refs.map((r, i) => ({ sql: 'INSERT INTO booking_photos (booking_id, photo_ref, sort) VALUES (?, ?, ?)', params: [bid, r, i] }))]);
         for (const p of photos) if (!refs.includes(p.photo_ref)) await Media.release(p.photo_ref);
@@ -1840,11 +1986,15 @@ const VIEWS = {
         const weeks = Math.max(1, +$('#b-fu-w').value || 6);
         await Settings.set('followup_weeks', String(weeks));
         const when = ymd(addDays(new Date(b.start_at.slice(0, 10) + 'T00:00'), weeks * 7)) + 'T' + Settings.get('day_start', '10:00');
-        await DB.run(`INSERT INTO bookings (client_id, start_at, duration_min, kind, description, placement, followup_of) VALUES (?, ?, 30, 'followup', ?, ?, ?)`,
-          [b.client_id, when, `Check healing${b.description ? ': ' + b.description : ''}. Touch-up needed?`, b.placement, bid]);
+        const pcK = !!BOOKING_KINDS[kind].pc, site = f.elements.pc_site?.value.trim();
+        await DB.run(`INSERT INTO bookings (client_id, start_at, duration_min, kind, description, placement, followup_of, pc_site) VALUES (?, ?, ${pcK ? 15 : 30}, ?, ?, ?, ?, ?)`,
+          [b.client_id, when, pcK ? 'pccheck' : 'followup', pcK ? `Check healing${site ? ': ' + site : ''}. Downsize the jewellery?` : `Check healing${b.description ? ': ' + b.description : ''}. Touch-up needed?`, b.placement, bid, pcK ? site || null : null]);
         Gcal.soon(); toast(`Follow-up booked for ${fmtDay(when)}.`); fuInfo();
       };
       $('#b-receipt').onclick = async () => { const bid = await save(); if (bid) openReceipt(bid); };
+      $('#b-pccare')?.addEventListener('click', async () => { const bid = await save(); if (!bid) return; const site = f.elements.pc_site.value.trim();
+        PCC.site = PC_HEAL[site] ? site : Object.keys(PC_HEAL).find(k => k.toLowerCase() === site.toLowerCase()) || PCC.site; PCC.first = clientId ? (await DB.one('SELECT first_name FROM clients WHERE id = ?', [clientId]))?.first_name || '' : (ci.value.trim().split(' ')[0] || '');
+        location.hash = 'pc-care'; });
       $('#b-brief')?.addEventListener('click', () => briefLink());
       $('#b-fill').onclick = async (e) => { const btn = e.currentTarget, tpls = await FF.all(); if (!tpls.length) return toast('No forms yet: make one in Forms.');
         const pick = tpls.length === 1 ? String(tpls[0].id) : await stripMenu(btn, tpls.map(t => [String(t.id), t.name, 'Inter']), 'Fill in a form'); if (!pick) return;
@@ -1857,13 +2007,44 @@ const VIEWS = {
       $('#b-canby')?.addEventListener('click', (e) => { const b0 = e.target.closest('[data-cby]'); if (!b0) return; f.elements.cancel_by.value = b0.dataset.cby; $('#b-canby').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b0)); Dirty.set(true); });
     }
   },
+  'pc-care': {
+    title: () => 'Aftercare',
+    render: () => `<form class="card pro" id="pcc-form" onsubmit="return false"><section class="fsec"><h3>Aftercare<small>A sheet for each piercing, to send or print</small></h3>
+        <div class="two"><label class="field"><span>Piercing</span><select class="in" id="pcc-site">${Object.keys(PC_HEAL).map(k => `<option ${PCC.site === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
+          <label class="field"><span>Client’s first name <span class="muted">(optional)</span></span><input class="in" id="pcc-first" value="${esc(PCC.first)}" autocomplete="off"></label></div>
+        <p class="muted" id="pcc-heal" style="margin:0 0 4px"></p>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" id="pcc-share">Share</button><button class="btn" id="pcc-copy">Copy</button><button class="btn" id="pcc-print">Print / PDF</button></div></section>
+      <div class="pcc-sheet" id="pcc-sheet"></div>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">General guidance: healing differs between people. Edit the wording you send as you need. The Piercing aftercare form in Forms can be filled in and sent like your other forms.</p></form>`,
+    mount() { const go = () => { PCC.site = $('#pcc-site').value; PCC.first = $('#pcc-first').value.trim(); pcCare(); };
+      $('#pcc-site').onchange = go; $('#pcc-first').oninput = go; pcCare();
+      $('#pcc-share').onclick = () => shareText(pcCareText(PCC.site, PCC.first), 'Aftercare copied.');
+      $('#pcc-copy').onclick = async () => { try { await navigator.clipboard.writeText(pcCareText(PCC.site, PCC.first)); toast('Copied.', 1400); } catch { toast('Could not copy.'); } };
+      $('#pcc-print').onclick = () => { let pa = $('#print-area'); if (!pa) { pa = document.createElement('div'); pa.id = 'print-area'; document.body.appendChild(pa); }
+        pa.innerHTML = `<div class="pcc-print">${$('#pcc-sheet').innerHTML}</div>`; document.body.classList.add('printing');
+        const done = () => { document.body.classList.remove('printing'); pa.innerHTML = ''; removeEventListener('afterprint', done); }; afterPrint(done); window.print(); }; }
+  },
+  'pc-stats': {
+    title: () => 'Piercing stats',
+    render: () => `
+      <div class="seg st-period" id="pcs-period">${[['month', 'Month'], ['3m', '3 months'], ['year', 'Year'], ['all', 'All'], ['custom', 'Custom']].map(([k, l]) => `<button data-p="${k}" class="${PCS.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="row st-head">${PCS.period === 'custom' ? `<input class="in" type="date" id="pcs-from" value="${PCS.from}"><span class="muted">to</span><input class="in" type="date" id="pcs-to" value="${PCS.to}">` : '<span class="muted" id="pcs-range"></span>'}</div>
+      <div class="st-wrap"><div id="pcs-body"></div><div id="pcs-side"></div></div>`,
+    mount() { $('#pcs-period').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; PCS.period = b.dataset.p; render(); };
+      const f = $('#pcs-from'), t = $('#pcs-to'); if (f) { f.onchange = () => { PCS.from = f.value; pcStats(); }; t.onchange = () => { PCS.to = t.value; pcStats(); }; }
+      pcStats(); }
+  },
+  piercing: {
+    title: () => 'Piercing',
+    render: () => `<div class="home desk">${pcHome()}</div>`
+  },
   studio: {
     title: () => 'Studio',
     render: () => `<div class="home desk">${studioGroups()}</div>`
   },
   more: {
     title: () => 'More',
-    render: () => `<div class="home desk">${wsDesign() ? '' : deskGroup('Quotes and earnings', [
+    render: () => `<div class="home desk">${wsDesign() ? '' : wsPierce() ? deskGroup('Running the studio', [deskApp('rules', 'Rule book', 'rules')]) : deskGroup('Quotes and earnings', [
         deskApp('quote', 'Quote calculator', 'quote'), deskApp('saved', 'Saved quotes', 'quotes'), deskApp('stats', 'Stats', 'stats'), deskApp('stats', 'Day end', 'day-end'),
         ...(payOn() ? [deskApp('stats', 'Your pay', 'pay')] : [])])
       + deskGroup('Running the studio', [
@@ -1884,7 +2065,7 @@ const VIEWS = {
         <button class="btn primary icon-btn" id="pf-add" data-tip="Add to portfolio" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div class="seg pf-seg" id="pf-filter">
-        ${[['all', 'All'], ['tattoo', 'Tattoos'], ['art', 'Art'], ['flash', 'Flash'], ['sim', 'Simulator'], ['fav', '★'], ['refs', 'References'], ['assets', 'Assets'], ['stencils', 'Stencils']].map(([k, l]) =>
+        ${[['all', 'All'], ...(wsPierce() ? [] : [['tattoo', 'Tattoos']]), ...(pcOn() ? [['pc', 'Piercing']] : []), ['art', 'Art'], ['flash', 'Flash'], ...(wsPierce() ? [] : [['sim', 'Simulator']]), ['fav', '\u2605'], ['refs', 'References'], ['assets', 'Assets'], ...(wsPierce() ? [] : [['stencils', 'Stencils']])].map(([k, l]) =>
           `<button data-f="${k}" class="${PF.filter === k ? 'on' : ''}" ${k === 'fav' ? 'data-tip="Favourites" aria-label="Favourites"' : ''}>${l}</button>`).join('')}
       </div>
       <div id="pf-grid"></div>`,
@@ -1895,7 +2076,7 @@ const VIEWS = {
       $('#pf-print').onclick = openPortfolioPrint;
       $('#pf-exp').onclick = pxExport; $('#pf-imp').onclick = () => pxImport().then(n => { if (n) renderPfGrid(); });
       $('#pf-add').onclick = () => { if (PF.filter === 'refs') return refImport(); if (PF.filter === 'assets') return assetImport(); if (PF.filter === 'stencils') { ST.src = null; location.hash = 'stencil'; return; } if (PF.filter === 'sim') { location.hash = 'tattoo'; return; }
-        PF.ctx = { kind: ['tattoo', 'art', 'flash'].includes(PF.filter) ? PF.filter : 'tattoo' }; location.hash = 'pf-edit/new'; };
+        PF.ctx = { kind: ['tattoo', 'art', 'flash'].includes(PF.filter) ? PF.filter : 'tattoo', pc: PF.filter === 'pc' || (wsPierce() && !['art', 'flash'].includes(PF.filter)) ? 1 : 0 }; location.hash = 'pf-edit/new'; };
       renderPfGrid();
     }
   },
@@ -2001,10 +2182,10 @@ const VIEWS = {
     title: (id) => id === 'new' ? 'Add to portfolio' : 'Edit',
     render: () => '<form id="pf-form" class="card pro" autocomplete="off"></form>',
     async mount(id) {
-      const ctx = PF.ctx || {}; PF.ctx = null;
+      const ctx = PF.ctx || {}; PF.ctx = null;   /* ctx.pc: a new piercing photo */
       const it = id === 'new'
         ? { kind: ctx.kind || 'tattoo', title: ctx.title || '', description: ctx.description || '', placement: ctx.placement || '', tags: '',
-            client_id: ctx.clientId || null, booking_id: ctx.bookingId || null, made_on: ctx.date || ymd(new Date()), price: null, claimed: 0 }
+            client_id: ctx.clientId || null, booking_id: ctx.bookingId || null, made_on: ctx.date || ymd(new Date()), price: null, claimed: 0, pc: ctx.pc ? 1 : 0 }
         : await DB.one('SELECT * FROM portfolio_items WHERE id = ?', [+id]);
       if (!it) { location.hash = 'portfolio'; return; }
       const old = it.id ? await DB.all('SELECT * FROM portfolio_photos WHERE item_id = ? ORDER BY sort, id', [it.id]) : [];
@@ -2016,7 +2197,8 @@ const VIEWS = {
       const f = $('#pf-form');
       f.innerHTML = `
         <section class="fsec"><h3>Type<small>A tattoo you did, art, or flash for sale</small></h3>
-        <div class="seg" id="pf-kind" style="margin-bottom:12px">${Object.entries(PF_KIND).map(([k, l]) => `<button type="button" data-k="${k}" class="${it.kind === k ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div></section>
+        <div class="seg" id="pf-kind" style="margin-bottom:12px">${[...Object.entries(PF_KIND).filter(([k]) => k !== 'tattoo' || !wsPierce() || (it.kind === 'tattoo' && !it.pc)), ...(pcOn() || it.pc ? [['pc', 'Piercing']] : [])]
+          .map(([k, l]) => `<button type="button" data-k="${k}" class="${(it.pc ? 'pc' : it.kind) === k ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div></section>
         <div class="pf-job" ${it.kind === 'tattoo' ? '' : 'hidden'}><div class="lbl">Kind of work ${help('Cover ups and fix ups: tag a photo Before and one After. The portfolio print shows them side by side, and Post has a before-and-after layout.')}</div>
           <div class="seg" id="pf-job" style="margin-bottom:12px">${PF_JOBS.map(([k, l]) => `<button type="button" data-j="${k}" class="${(it.job || '') === k ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div></div>
         ${fsec(`Photos ${help('The first photo is the cover. Tag each one as fresh, healed, stencil, sketch or process, or Before and After for a cover up or fix up. Tap ◀ to move a photo forward.')}`,
@@ -2050,7 +2232,7 @@ const VIEWS = {
       const syncKind = () => {
         f.querySelector('.pf-flash').hidden = it.kind !== 'flash';
         f.querySelector('.pf-client').hidden = it.kind !== 'tattoo';
-        f.querySelector('.pf-job').hidden = it.kind !== 'tattoo';
+        f.querySelector('.pf-job').hidden = it.kind !== 'tattoo' || !!it.pc;
       };
       $('#pf-job').onclick = (e) => { const b = e.target.closest('[data-j]'); if (!b) return; it.job = b.dataset.j || null;
         $('#pf-job').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); Dirty.set(true);
@@ -2062,7 +2244,7 @@ const VIEWS = {
       $('#pf-bg').onclick = (e) => { const b = e.target.closest('[data-bg]'); if (!b) return; it.bg = b.dataset.bg;
         $('#pf-bg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
         $('#pf-thumbs').className = 'thumbs pf-thumbs' + (it.bg ? ' bg-' + it.bg : ''); Dirty.set(true); };
-      $('#pf-kind').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; it.kind = b.dataset.k;
+      $('#pf-kind').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; it.pc = b.dataset.k === 'pc' ? 1 : 0; it.kind = it.pc ? 'tattoo' : b.dataset.k;
         $('#pf-kind').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); syncKind(); Dirty.set(true); };
       const LABELS = ['', 'Fresh', 'Healed', 'Stencil', 'Sketch', 'Process', 'Before', 'After'];
       const drawThumbs = () => {
@@ -2122,10 +2304,10 @@ const VIEWS = {
         const vals = [it.kind, d.title.trim() || null, d.description.trim() || null, d.placement.trim() || null,
           d.tags.split(',').map(t => t.trim()).filter(Boolean).join(', ') || null,
           it.kind === 'tattoo' ? clientId : null, it.booking_id ?? null, d.made_on || null,
-          flash && d.price !== '' ? Math.max(0, +d.price || 0) : null, flash && d.claimed ? 1 : 0, it.bg || null, it.kind === 'tattoo' ? it.job || null : null];
+          flash && d.price !== '' ? Math.max(0, +d.price || 0) : null, flash && d.claimed ? 1 : 0, it.bg || null, it.kind === 'tattoo' && !it.pc ? it.job || null : null, it.pc ? 1 : 0];
         try {
         const reelRef = reel.file ? await Media.saveBig(reel.file, reelExt(reel.file)) : reel.ref; vals.push(reelRef || null);
-        const cols = 'kind, title, description, placement, tags, client_id, booking_id, made_on, price, claimed, bg, job, reel_ref';
+        const cols = 'kind, title, description, placement, tags, client_id, booking_id, made_on, price, claimed, bg, job, pc, reel_ref';
         const rows = [];
         for (const p of photos) {
           if (p.blob) rows.push({ photo_ref: await Media.save(p.blob, p.ext || 'jpg'), thumb_ref: await Media.save(p.thumb, p.thumbExt || p.ext || 'jpg'), label: p.label || null });
@@ -2244,12 +2426,12 @@ const VIEWS = {
     mount() { qcDraw(); }
   },
   inventory: {
-    title: () => 'Inventory',
+    title: () => IVS.pc ? 'Piercing stock' : 'Inventory',
     render: () => `
       <div class="search-bar">
         <input class="in" id="inv-q" type="search" placeholder="Search stock…" value="${esc(INV.q)}" autocomplete="off">
         <button class="btn icon-btn" id="inv-print" data-tip="Print a blank stock sheet, or your current stock" aria-label="Print stock"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg></button>
-        <a class="btn icon-btn" href="#inventory-table" data-tip="All stock as a table: search, filter, adjust, export and print" aria-label="Inventory table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+        <a class="btn icon-btn" href="#${IVS.r.table}" data-tip="All stock as a table: search, filter, adjust, export and print" aria-label="Inventory table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
         <button class="btn primary icon-btn" id="inv-add" data-tip="Add item" aria-label="Add item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div class="row" style="margin-bottom:12px">
@@ -2260,12 +2442,12 @@ const VIEWS = {
       <div id="inv-hist"></div>`,
     mount() {
       $('#inv-q').addEventListener('input', (e) => { INV.q = e.target.value; renderInventory(); });
-      $('#inv-add').onclick = () => location.hash = 'inv-edit/new';
+      $('#inv-add').onclick = () => location.hash = IVS.r.edit + '/new';
       $('#inv-print').onclick = openStockPrint;
       $('#inv-hist').addEventListener('click', (e) => { if (e.target.id === 'inv-showoff') { INV.showOff = !INV.showOff; renderInventory(); } });
-      $('#inv-take').onclick = () => location.hash = 'stocktake';
+      $('#inv-take').onclick = () => location.hash = IVS.r.take;
       $('#inv-shop').onclick = async () => {
-        const low = await DB.all('SELECT name, qty, min_qty, unit, supplier FROM inventory_items WHERE active = 1 AND qty <= min_qty ORDER BY supplier, name COLLATE NOCASE');
+        const low = await DB.all(`SELECT name, qty, min_qty, unit, supplier FROM ${IVS.t} WHERE active = 1 AND qty <= min_qty ORDER BY supplier, name COLLATE NOCASE`);
         if (!low.length) return toast('Nothing is running low.');
         const text = 'Shopping list\n\n' + low.map(i => `• ${i.name} (have ${fmtQty(i.qty)}${i.unit ? ' ' + i.unit : ''}, min ${fmtQty(i.min_qty)})${i.supplier ? ' – ' + i.supplier : ''}`).join('\n');
         await shareText(text, 'List copied.');
@@ -2274,9 +2456,9 @@ const VIEWS = {
       let stepQ = Promise.resolve(), redo = 0;
       const later = () => { clearTimeout(redo); redo = setTimeout(() => { if (document.activeElement?.matches?.('.ivc-in')) return later(); renderInventory(); }, 1200); };
       $('#inv-list').addEventListener('change', (e) => {
-        if (e.target.id === 'inv-ord') { Settings.set('inv_order', e.target.value); return renderInventory(); }
+        if (e.target.id === 'inv-ord') { Settings.set(IVS.ord, e.target.value); return renderInventory(); }
         if (!e.target.matches('.ivc-in[data-iid]')) return; const id = +e.target.dataset.iid, v = invNum(e.target.value); if (v == null) return;
-        stepQ = stepQ.then(() => DB.run(`UPDATE inventory_items SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [Math.max(0, +v.toFixed(4)), id])).then(later).catch(() => {});
+        stepQ = stepQ.then(() => DB.run(`UPDATE ${IVS.t} SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [Math.max(0, +v.toFixed(4)), id])).then(later).catch(() => {});
       });
       $('#inv-list').addEventListener('click', (e) => { if (e.target.closest('[data-invarr]')) { e.preventDefault(); invArrange(renderInventory); } });
       renderInventory();
@@ -2284,7 +2466,7 @@ const VIEWS = {
   },
   /* Inventory as a table, the same look as the bookings table. */
   'inventory-table': {
-    title: () => 'Stock',
+    title: () => IVS.pc ? 'Piercing stock' : 'Stock',
     render: () => `<div class="bkt-page"><div class="bkt-top">
         <label class="bkt-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="it-q" placeholder="Search stock" value="${esc(IT.q || '')}" aria-label="Search stock"></label>
         <div class="bkt-acts">
@@ -2300,10 +2482,11 @@ const VIEWS = {
     title: (id) => id === 'new' ? 'New item' : 'Edit item',
     render: () => '<form id="inv-form" class="card pro" autocomplete="off"></form>',
     async mount(id) {
-      const it = id === 'new' ? { qty: 0, min_qty: 0 } : await DB.one('SELECT * FROM inventory_items WHERE id = ?', [+id]);
-      if (!it) { location.hash = 'inventory'; return; }
-      const cats = (await DB.all(`SELECT DISTINCT category FROM inventory_items WHERE category IS NOT NULL ORDER BY category`)).map(r => r.category);
-      const sugg = [...new Set([...cats, 'Needles', 'Ink', 'Hygiene', 'Aftercare', 'Stencil', 'Other'])];
+      const it = id === 'new' ? { qty: 0, min_qty: 0 } : await DB.one(`SELECT * FROM ${IVS.t} WHERE id = ?`, [+id]);
+      if (!it) { location.hash = IVS.r.list; return; }
+      const cats = (await DB.all(`SELECT DISTINCT category FROM ${IVS.t} WHERE category IS NOT NULL ORDER BY category`)).map(r => r.category);
+      const sugg = [...new Set([...cats, ...(IVS.pc ? ['Jewellery', 'Sterile supplies', 'Needles and cannulas', 'Gloves and barriers', 'Skin prep and chemicals', 'Aftercare', 'Other'] : ['Needles', 'Ink', 'Hygiene', 'Aftercare', 'Stencil', 'Other'])])];
+      const sel = (n, l, opts) => `<label class="field"><span>${l}</span><input class="in" name="${n}" list="pc-${n}" value="${esc(it[n] ?? '')}" placeholder="choose or type"><datalist id="pc-${n}">${opts.map(o => `<option value="${esc(o)}">`).join('')}</datalist></label>`;
       const cur = Settings.get('currency');
       const f = $('#inv-form');
       const inp = (n, l, t = 'text', x = '') => `<label class="field"><span>${l}</span><input class="in" name="${n}" type="${t}" value="${esc(it[n] ?? '')}" ${x}></label>`;
@@ -2312,7 +2495,7 @@ const VIEWS = {
         <div class="inv-ph-row"><button type="button" class="inv-ph big" id="inv-ph" aria-label="Product photo" data-tip="A photo of the product, to spot it on the shelf">${ivThumb(it.photo_ref, true)}</button>
           <div class="inv-ph-act"><button type="button" class="btn small" id="inv-ph-add">${it.photo_ref ? 'Change photo' : 'Add photo'}</button>${it.photo_ref ? '<button type="button" class="btn small" id="inv-ph-del">Remove</button>' : ''}
           <span class="muted" style="font-size:12px">Shown in the list and when counting</span></div></div>
-        ${inp('name', 'Name', 'text', 'required placeholder="Black ink 8oz"')}
+        ${inp('name', 'Name', 'text', `required placeholder="${IVS.pc ? 'Titanium labret 16g 8mm' : 'Black ink 8oz'}"`)}
         <div class="two">
           <label class="field"><span>Category</span><input class="in" name="category" list="inv-cats" value="${esc(it.category ?? '')}">
             <datalist id="inv-cats">${sugg.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
@@ -2330,6 +2513,12 @@ const VIEWS = {
         </div>
         <label class="toggle" style="display:inline-flex;margin-bottom:6px" data-tip="Switch off to keep the item without counting it in stock takes, low-stock alerts or printouts">
           <input type="checkbox" name="active" ${it.active === 0 ? '' : 'checked'}><span>Active</span></label></section>
+        ${IVS.pc ? fsec('Jewellery', `<p class="muted" style="margin:0 0 8px;font-size:13px">For jewellery; leave empty for supplies like steri-peel, swabs or chemicals.</p>
+          <div class="two">${sel('jtype', 'Type', PC_TYPES)}${sel('material', 'Material', PC_MATS)}</div>
+          <div class="two">${sel('gauge', 'Gauge', PC_GAUGES)}${inp('jsize', 'Length or diameter', 'text', 'placeholder="8 mm"')}</div>
+          <div class="two">${sel('thread', 'Thread', PC_THREADS)}${inp('gem', 'Gem or top', 'text', 'placeholder="3 mm clear CZ"')}</div>
+          <div class="two">${inp('price', 'Sells for' + (cur ? ` (${esc(cur)})` : ''), 'number', 'inputmode="decimal" min="0" step="any"')}${inp('batch', 'Batch or lot number', 'text', 'placeholder="for tracing a recall"')}</div>`,
+          { fold: true, open: !it.id || !!(it.jtype || it.material || it.gauge), hint: 'type, material, gauge, size' }) : ''}
         ${fsec('Supplier and cost', `
           <div class="two">${inp('supplier', 'Supplier')}${inp('cost', 'Cost per unit' + (cur ? ` (${esc(cur)})` : ''), 'number', 'inputmode="decimal" min="0" step="any"')}</div>
           <label class="field"><span>Buy online ${help('A link straight to the product in the supplier\u2019s shop. A shop button on the inventory list and the table opens it.')}</span>
@@ -2359,7 +2548,7 @@ const VIEWS = {
       const del = $('#inv-del');
       if (del) del.onclick = async () => {
         if (!await invDelete(it)) return;
-        Dirty.set(false); toast('Item deleted.'); location.replace('#inventory');
+        Dirty.set(false); toast('Item deleted.'); location.replace('#' + IVS.r.list);
       };
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -2367,10 +2556,11 @@ const VIEWS = {
         const d = Object.fromEntries(new FormData(f));
         const n = (v) => v === '' ? null : +v, s = (v) => v.trim() || null;
         const vals = [d.name.trim(), s(d.category), s(d.unit), Math.max(0, invNum(d.qty) ?? 0), Math.max(0, +d.min_qty || 0), s(d.supplier), n(d.cost), s(d.notes), d.active ? 1 : 0, +d.step || 1, +d.pack > 1 ? Math.round(+d.pack) : null, photo, invUrl(d.buy_url)];
-        const cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack, photo_ref, buy_url';
-        if (it.id) await DB.run(`UPDATE inventory_items SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, it.id]);
-        else await DB.run(`INSERT INTO inventory_items (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals);
-        Dirty.set(false); toast('Saved.'); location.replace('#inventory');
+        let cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack, photo_ref, buy_url';
+        if (IVS.pc) { cols += ', ' + PC_FIELDS.join(', '); vals.push(...PC_FIELDS.map(k => k === 'price' ? n(d[k] ?? '') : s(d[k] ?? ''))); }
+        if (it.id) await DB.run(`UPDATE ${IVS.t} SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, it.id]);
+        else await DB.run(`INSERT INTO ${IVS.t} (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals);
+        Dirty.set(false); toast('Saved.'); location.replace('#' + IVS.r.list);
       });
     }
   },
@@ -2378,7 +2568,7 @@ const VIEWS = {
     title: () => 'Stock take',
     render: () => '<form id="stk" class="card pro" autocomplete="off"></form>',
     async mount() {
-      let items = await DB.all('SELECT * FROM inventory_items WHERE active = 1');
+      let items = await DB.all(`SELECT * FROM ${IVS.t} WHERE active = 1`);
       const el = $('#stk');
       if (!items.length) { el.innerHTML = '<p class="muted" style="padding:16px 20px;margin:0">Add some inventory items first.</p>'; return; }
       /* In the count order: by category, a section each; any other order, one list top to bottom. Counts typed so far
@@ -2405,8 +2595,8 @@ const VIEWS = {
       $('#stk-cancel').onclick = () => history.back(); $('#stk-save').onclick = save; ivThumbs(el);
       $('#stk-one').onclick = () => stkOne(el, items, () => { draw(); $('#stk-save')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }); };
       el.addEventListener('submit', (e) => e.preventDefault());
-      el.addEventListener('change', (e) => { if (e.target.id === 'stk-ord') { Settings.set('inv_order', e.target.value); draw(); } });
-      el.addEventListener('click', (e) => { if (e.target.closest('[data-invarr]')) { e.preventDefault(); invArrange(async () => { const fresh = new Map((await DB.all('SELECT id, sort FROM inventory_items')).map(r => [r.id, r.sort])); items.forEach(i => i.sort = fresh.get(i.id)); draw(); }); } });
+      el.addEventListener('change', (e) => { if (e.target.id === 'stk-ord') { Settings.set(IVS.ord, e.target.value); draw(); } });
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-invarr]')) { e.preventDefault(); invArrange(async () => { const fresh = new Map((await DB.all(`SELECT id, sort FROM ${IVS.t}`)).map(r => [r.id, r.sort])); items.forEach(i => i.sort = fresh.get(i.id)); draw(); }); } });
       el.addEventListener('input', (e) => { if (e.target.matches('.ivc-in[data-id]')) { Dirty.set(true); e.target.classList.toggle('diff', (invNum(e.target.value) ?? NaN) !== items.find(i => i.id === +e.target.dataset.id).qty); } });
       const save = async () => {
         const counts = [...el.querySelectorAll('.ivc-in[data-id]')].map(x => ({ item: items.find(i => i.id === +x.dataset.id), counted: x.value.trim() === '' ? null : invNum(x.value) }));
@@ -2416,12 +2606,12 @@ const VIEWS = {
         if ($('#stk-save').disabled) return;
         if (!await ask(`Save stock take?\n\n${diffs} item${diffs === 1 ? '' : 's'} will be updated to the counted amount.`)) return;
         $('#stk-save').disabled = true;   // one stock take per tap
-        await DB.run('INSERT INTO stock_takes (notes) VALUES (?)', [$('#stk-notes').value.trim() || null]);
+        await DB.run(`INSERT INTO ${IVS.k} (notes) VALUES (?)`, [$('#stk-notes').value.trim() || null]);
         const tid = (await DB.one('SELECT last_insert_rowid() AS id')).id;
         await DB.tx(counts.flatMap(c => [
-          { sql: 'INSERT INTO stock_take_lines (take_id, item_id, item_name, expected, counted) VALUES (?, ?, ?, ?, ?)', params: [tid, c.item.id, c.item.name, c.item.qty, c.counted] },
-          ...(c.counted !== c.item.qty ? [{ sql: `UPDATE inventory_items SET qty = ?, updated_at = datetime('now') WHERE id = ?`, params: [c.counted, c.item.id] }] : [])]));
-        Dirty.set(false); toast(`Stock take saved. ${diffs} adjusted.`); location.replace('#inventory');
+          { sql: `INSERT INTO ${IVS.kl} (take_id, item_id, item_name, expected, counted) VALUES (?, ?, ?, ?, ?)`, params: [tid, c.item.id, c.item.name, c.item.qty, c.counted] },
+          ...(c.counted !== c.item.qty ? [{ sql: `UPDATE ${IVS.t} SET qty = ?, updated_at = datetime('now') WHERE id = ?`, params: [c.counted, c.item.id] }] : [])]));
+        Dirty.set(false); toast(`Stock take saved. ${diffs} adjusted.`); location.replace('#' + IVS.r.list);
       };
       draw(); Dirty.set(false);
     }
@@ -3201,18 +3391,20 @@ const VIEWS = {
     render() {
       return `
       ${Settings.get('tt_devseen') === '1' ? `<div class="card su-again"><div><b>Dev controls</b><span class="muted">A panel in the simulator with every number behind the skin and the needles, to test changes while tattooing. Changes show on report cards and stats.</span></div><label class="toggle" style="flex:none"><input type="checkbox" data-devmode ${Settings.get('tt_devmode') === '1' ? 'checked' : ''}><span></span></label></div>` : ''}
-      <div class="card su-again"><div><b>Workspace type</b><span class="muted">${wsDesign() ? 'Design only: the design tools, forms, notes and portfolio, without clients, bookings, quotes, stats and stock.' : 'Full studio: everything, from clients and bookings to design.'}</span></div>
-        <span class="seg" style="flex:none">${[['full', 'Full studio'], ['design', 'Design only']].map(([v, n]) => `<button data-wsmode="${v}" class="${(wsDesign() ? 'design' : 'full') === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+      <div class="card su-again su-wtype"><div><b>Workspace type</b><span class="muted">${wsDesign() ? 'Design only: the design tools, forms, notes and portfolio, without clients, bookings, quotes, stats and stock.' : wsPierce() ? 'Piercing only: clients, bookings and everything piercing, with the design studio, sketchpad, reel maker, rule book, forms and portfolio. The tattoo side is hidden.' : 'Full studio: everything, from clients and bookings to design.'}</span></div>
+        <span class="seg" style="flex:none">${[['full', 'Full studio'], ['piercing', 'Piercing only'], ['design', 'Design only']].map(([v, n]) => `<button data-wsmode="${v}" class="${wsMode() === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+      ${wsMode() === 'full' ? `<div class="card su-again"><div><b>Piercing</b><span class="muted">${pcOn() ? 'On: the Piercing button in the main strip holds its stock, pay, stats, consent and aftercare, apart from tattoos. Clients and bookings are shared.' : 'Off. Add body piercing beside tattooing: its own button with jewellery stock, pay, stats, consent and aftercare. Clients and bookings are shared.'}</span></div>
+        <label class="toggle" style="flex:none"><input type="checkbox" id="s-pcon" ${pcOn() ? 'checked' : ''}><span></span></label></div>` : ''}
       <div class="card su-again"><div><b>This device</b><span class="muted">Fits the app to the device: on an iPad, the Apple Pencil can\u2019t select the screen or swipe out of full screen while you draw. Kept on this device only.</span></div>
         <span class="seg" style="flex:none">${OS_LIST.map(([v, n]) => `<button data-osset="${v}" class="${DevOS.get() === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
       <div class="card su-again"><div><b>Pull down to refresh</b><span class="muted">Pulling the page down reloads InkForge and drops whatever is open. Off: a Refresh button sits beside full screen instead. Kept on this device only.</span></div>
         <label class="toggle" style="flex:none"><input type="checkbox" id="s-ptr" ${Ptr.off() ? '' : 'checked'}><span></span></label></div>
       ${AppInstall.card('su-again')}
-      <div class="card su-again" data-biz><div><b>Your pay</b><span class="muted">${payOn() ? (() => { const c = payCfg(); return c.mode === 'comm' ? `Commission: you keep ${+c.pct}%, ${PAY_EVERY.find(x => x[0] === c.every)?.[1].toLowerCase()}.` : `Chair rent: ${money(+c.rent)} per ${c.every === 'month' ? 'month' : c.every === '2week' ? '2 weeks' : 'week'}.`; })() : 'Off. Commission or chair rent, so Stats shows your take-home and pay days.'}</span></div>
+      <div class="card su-again" data-biz data-tat><div><b>Your pay</b><span class="muted">${payOn() ? (() => { const c = payCfg(); return c.mode === 'comm' ? `Commission: you keep ${+c.pct}%, ${PAY_EVERY.find(x => x[0] === c.every)?.[1].toLowerCase()}.` : `Chair rent: ${money(+c.rent)} per ${c.every === 'month' ? 'month' : c.every === '2week' ? '2 weeks' : 'week'}.`; })() : 'Off. Commission or chair rent, so Stats shows your take-home and pay days.'}</span></div>
         <div class="row" style="flex:none;gap:8px">${payOn() ? '<a class="btn small" href="#pay">Set up</a>' : ''}<label class="toggle" style="flex:none"><input type="checkbox" data-payon ${payOn() ? 'checked' : ''}><span></span></label></div></div>
-      <div class="card su-again" data-biz><div><b>Vouchers</b><span class="muted">${Vou.on() ? `On: worth money towards a tattoo, valid ${+Vou.cfg().months || 'any'} months.` : 'Off. Sell gift vouchers for tattoos, paid for before they\u2019re sent; they get their own section in More.'}</span></div>
+      <div class="card su-again" data-biz data-tat><div><b>Vouchers</b><span class="muted">${Vou.on() ? `On: worth money towards a tattoo, valid ${+Vou.cfg().months || 'any'} months.` : 'Off. Sell gift vouchers for tattoos, paid for before they\u2019re sent; they get their own section in More.'}</span></div>
         <div class="row" style="flex:none;gap:8px">${Vou.on() ? '<a class="btn small" href="#vouchers">Set up</a>' : ''}<label class="toggle" style="flex:none"><input type="checkbox" data-vouon ${Vou.on() ? 'checked' : ''}><span></span></label></div></div>
-      <div class="card su-again" data-biz><div><b>Loyalty program</b><span class="muted">${Loy.on() ? esc(Loy.sum(Loy.cfg())) : 'Off. Reward clients for sending people your way or for what they spend; it gets its own section in More.'}</span></div>
+      <div class="card su-again" data-biz data-tat><div><b>Loyalty program</b><span class="muted">${Loy.on() ? esc(Loy.sum(Loy.cfg())) : 'Off. Reward clients for sending people your way or for what they spend; it gets its own section in More.'}</span></div>
         <div class="row" style="flex:none;gap:8px">${Loy.on() ? '<a class="btn small" href="#loyalty">Set up</a>' : ''}<label class="toggle" style="flex:none"><input type="checkbox" data-loyon ${Loy.on() ? 'checked' : ''}><span></span></label></div></div>
       <div class="card su-again" data-biz><div><b>First-time setup</b><span class="muted">Name, hours, days off and prices in four quick steps.</span></div>
         <button class="btn small" id="s-setup">Run setup</button></div>
@@ -3221,7 +3413,7 @@ const VIEWS = {
           ${Practice.get() ? '<button class="btn small" id="s-pfresh" data-tip="Replace it with a new one, full of fresh made-up data">Start fresh</button><button class="btn small danger" id="s-pdel">Delete</button>' : ''}</span></div>
       <div class="card su-again"><div><b>Workspace password</b><span class="muted">${WsPass.on() ? 'On: asked each time this workspace opens.' : 'Off. Add one so others can\'t open this workspace.'}</span></div>
         <button class="btn small" id="s-pass">${WsPass.on() ? 'Change' : 'Set'}</button></div>
-      <div class="card su-again" data-biz><div><b>Quote calibration</b><span class="muted">Your rates, speeds, pain, styles and more, used by every quote. Export it or load one here too.</span></div>
+      <div class="card su-again" data-biz data-tat><div><b>Quote calibration</b><span class="muted">Your rates, speeds, pain, styles and more, used by every quote. Export it or load one here too.</span></div>
         <a class="btn small" href="#quote-cal">Open</a></div>
       <div class="card su-again"><div><b>Take a tour</b><span class="muted">A guided look around with examples; all removed afterwards.</span></div>
         <button class="btn small" id="s-tour">Start</button></div>
@@ -3318,9 +3510,11 @@ const VIEWS = {
           o.onclick = (e) => { if (e.target.closest('[data-pwh]')) { o.querySelector('#dev-pwh').hidden = false; return; } const b = e.target.closest('[data-pw]'); if (!b) return; const v = o.querySelector('#dev-pw').value; o.remove(); res(b.dataset.pw ? v : null); }; o.querySelector('#dev-pw').onkeydown = (e) => { if (e.key === 'Enter') o.querySelector('[data-pw="ok"]').click(); }; document.body.appendChild(o); o.querySelector('#dev-pw').focus(); });
         if (pw == null) return; if (pw !== 'SpectraCut') return toast('No.', 1200); await Settings.set('tt_devseen', '1'); render(); };
       document.querySelector('[data-devmode]')?.addEventListener('change', async (e) => { await Settings.set('tt_devmode', e.target.checked ? '1' : ''); if (typeof ttDevLoad === 'function') ttDevLoad(); toast(e.target.checked ? 'Dev controls on: the bolt in the simulator opens them.' : 'Dev controls off: everything back to the defaults.', 2600); });
-      document.querySelectorAll('[data-wsmode]').forEach(b => b.onclick = async () => { const m = b.dataset.wsmode; if ((wsDesign() ? 'design' : 'full') === m) return;
+      document.querySelectorAll('[data-wsmode]').forEach(b => b.onclick = async () => { const m = b.dataset.wsmode; if (wsMode() === m) return;
         if (m === 'design' && !await ask('Make this a design-only workspace?\n\nClients, bookings, quotes, stats, stock and rules are hidden (nothing is deleted), and the design tools come to the front. You can switch back any time.')) return;
-        await Settings.set('ws_mode', m); if (WS.cur) { WS.cur.mode = m; await WS.save(); } render(); toast(m === 'design' ? 'Design workspace.' : 'Full studio workspace.', 1800); });
+        if (m === 'piercing' && !await ask('Make this a piercing-only workspace?\n\nThe tattoo side (quotes, tattoo stock and stats, pay, loyalty, vouchers, the simulator, stencils and the other tattoo tools) is hidden; nothing is deleted. The design studio, sketchpad, reel maker, rule book, forms and portfolio stay. You can switch back any time.')) return;
+        await Settings.set('ws_mode', m); if (WS.cur) { WS.cur.mode = m; await WS.save(); } render(); toast(m === 'design' ? 'Design workspace.' : m === 'piercing' ? 'Piercing workspace.' : 'Full studio workspace.', 1800); });
+      $('#s-pcon')?.addEventListener('change', async (e) => { await Settings.set('pc_on', e.target.checked ? '1' : ''); render(); toast(e.target.checked ? 'Piercing on: find it in the main strip.' : 'Piercing off: nothing is deleted.', 2200); });
       settingsTabs();
       const save = (k) => (e) => Settings.set(k, e.target.value.trim());
       $('#s-setup').onclick = runSetup;
@@ -3450,7 +3644,7 @@ const VIEWS = {
    stylus calibration (pressure, tilt, tune-in), lesson progress, Google sync, the password, backup dates, the quick
    strips, sizes of panels and tables, and anything pointing at one client or design (those ids differ elsewhere). */
 const SETX_GROUPS = [
-  ['start', 'Workspace type', 'Full studio or design only.', ['ws_mode']],
+  ['start', 'Workspace type', 'Full studio, piercing only or design only, and whether piercing is on.', ['ws_mode', 'pc_on']],
   ['profile', 'Profile', 'Artist and studio name, logo, currency, country code, contact number and socials.', ['artist_name', 'studio_name', 'studio_logo_ref', 'currency', 'country_code', 'artist_phone', 'artist_instagram', 'artist_facebook', 'artist_tiktok']],
   ['week', 'Your week', 'Hours, most tattoos a day, time between bookings, days off, reminders and follow-ups, and how day ends are kept.', ['day_start', 'day_end', 'max_per_day', 'booking_gap', 'days_off', 'notify_lead', 'notify_day', 'followup_weeks', 'de_days', 'de_parts', 'de_note']],
   ['home', 'Home screen', 'Its app shortcuts (not ones to a client or design), icon size, what it shows, and the reminders.', ['home_apps', 'home_show', 'home_ico', 'news_off', 'bd_days', 'de_remind', 'bk_remind']],
@@ -4011,6 +4205,7 @@ const MERGE_SECTIONS = [
   ['stencils', 'Stencils', 'Saved stencils with the pictures they were made from'],
   ['tattoo', 'Tattoo simulator', 'Pieces drawn in the tattoo simulator'],
   ['inventory', 'Inventory', 'Stock items and stock takes'],
+  ['pcstock', 'Piercing stock', 'Jewellery, supplies and their stock takes'],
   ['rules', 'Rule book', 'Your studio rules'],
   ['quotes', 'Saved quotes', 'Quotes saved to finish or book later'],
   ['loyalty', 'Loyalty rewards', 'Rewards clients have earned, used and passed on'],
@@ -4035,6 +4230,8 @@ const MERGE_TABLES = {
   inventory_items: { section: 'inventory' },
   stock_takes: { section: 'inventory' },
   stock_take_lines: { section: 'inventory', fk: { take_id: 'stock_takes', item_id: 'inventory_items' } },
+  pc_items: { section: 'pcstock' }, pc_takes: { section: 'pcstock' },
+  pc_take_lines: { section: 'pcstock', fk: { take_id: 'pc_takes', item_id: 'pc_items' } },
   rules: { section: 'rules' },
   quotes: { section: 'quotes', fk: { booking_id: 'bookings' }, refs: ['design_ref'] },
   designs: { section: 'designs', refs: ['thumb_ref'] },
@@ -4051,7 +4248,7 @@ const MERGE_TABLES = {
   app_meta: { section: null }, gcal_deletes: { section: null }, gcal_busy: { section: null }
 };
 const MERGE_ORDER = ['clients', 'bookings', 'booking_photos', 'form_templates', 'signed_forms', 'signed_form_pages', 'portfolio_items',
-  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers'];
+  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'pc_items', 'pc_takes', 'pc_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers'];
 // Settings never copied: this device's own sync state, accounts and bookkeeping.
 const MERGE_SETTING_SKIP = /^(gcal_|last_backup$|home_apps$|bk_since$|bk_snooze$|tt_dev|reel_templates$|reel_style$|forms_|lib_|ws_pass$|ws_mode$|dz_refs_)/;   /* lib_: folders and favourites are kept by id, which a merge changes */
 const MERGE_META_COLS = new Set(['id', 'created_at', 'updated_at', 'sort']);
@@ -4083,7 +4280,7 @@ const clientKeys = (c) => [c.phone && 'p:' + String(c.phone).replace(/\D/g, '').
 
 /* Tables the section imports bring in (with their previews); the plain merge below only looks them up, to link what
    it adds (a signed form to its client, a stock take line to its item). */
-const MERGE_PREVIEWED = new Set(['clients', 'bookings', 'booking_photos', 'portfolio_items', 'portfolio_photos', 'inventory_items', 'rules', 'quotes', 'designs', 'design_assets', 'tattoo_pieces', 'reels']);
+const MERGE_PREVIEWED = new Set(['clients', 'bookings', 'booking_photos', 'portfolio_items', 'portfolio_photos', 'inventory_items', 'pc_items', 'rules', 'quotes', 'designs', 'design_assets', 'tattoo_pieces', 'reels']);
 async function mergeBackup(src, media, picked, previewed = new Set()) {
   const stats = {}; MERGE_SECTIONS.forEach(([k]) => stats[k] = { added: 0, skipped: 0 });
   const idMap = {}, local = {}, needRefs = new Set();
@@ -4098,7 +4295,7 @@ async function mergeBackup(src, media, picked, previewed = new Set()) {
     if (t === 'clients') for (const r of rows) for (const k of clientKeys(r)) local[t].set(k, r.id);
   }
   const byId = {}; for (const t of MERGE_ORDER) byId[t] = new Map((src[t] || []).map(r => [r.id, r]));
-  const bkAt = new Map((await DB.all('SELECT id, start_at FROM bookings')).map(r => [r.start_at, r.id])), ivAt = new Map((await DB.all('SELECT id, name FROM inventory_items')).map(r => [ivName(r.name), r.id]));
+  const bkAt = new Map((await DB.all('SELECT id, start_at FROM bookings')).map(r => [r.start_at, r.id])), ivAt = new Map((await DB.all('SELECT id, name FROM inventory_items')).map(r => [ivName(r.name), r.id])), pcAt = new Map((await DB.all('SELECT id, name FROM pc_items')).map(r => [ivName(r.name), r.id]));
 
   // Returns this device's id for a backup row, adding the row if it isn't here yet.
   async function bring(t, row) {
@@ -4107,6 +4304,7 @@ async function mergeBackup(src, media, picked, previewed = new Set()) {
       if (t === 'clients') { for (const k of clientKeys(row)) if (local[t].has(k)) { hit = local[t].get(k); break; } }
       else if (t === 'bookings') hit = bkAt.get(row.start_at) ?? null;
       else if (t === 'inventory_items') hit = ivAt.get(ivName(row.name)) ?? null;
+      else if (t === 'pc_items') hit = pcAt.get(ivName(row.name)) ?? null;
       else hit = local[t].get(mergeFp(t, row, fpCols[t])) ?? null;
       if (row.id != null) idMap[t].set(row.id, hit); return hit; }
     const cfg = MERGE_TABLES[t], out = { ...row };
@@ -4177,7 +4375,7 @@ const mergeUnknown = (src) => Object.keys(src).filter(t => !(t in MERGE_TABLES))
 
 function mergeCounts(src) {
   const n = {}; MERGE_SECTIONS.forEach(([k]) => n[k] = 0);
-  for (const [t, cfg] of Object.entries(MERGE_TABLES)) if (cfg.section && t !== 'settings' && t !== 'booking_photos' && t !== 'portfolio_photos' && t !== 'stock_take_lines') n[cfg.section] += (src[t] || []).length;
+  for (const [t, cfg] of Object.entries(MERGE_TABLES)) if (cfg.section && t !== 'settings' && t !== 'booking_photos' && t !== 'portfolio_photos' && t !== 'stock_take_lines' && t !== 'pc_take_lines') n[cfg.section] += (src[t] || []).length;
   const set = Object.fromEntries((src.settings || []).map(r => [r.key, r.value]));
   try { n.reel += JSON.parse(set.reel_templates || '[]').length; } catch {}
   n.settings = Object.keys(set).filter(k => !MERGE_SETTING_SKIP.test(k) && set[k]).length;
@@ -4224,6 +4422,8 @@ const MERGE_STEPS = [
   ['bookings', async (S) => { const all = await bkAll(S); return bkImport(await bkPack(S, all, await bkOwn(S))); }],
   ['inventory', async (S) => { const all = (await S.rows('inventory_items')).sort((a, b) => (a.sort ?? 1e9) - (b.sort ?? 1e9) || a.id - b.id);   /* every item, those it once took from another workspace too */
     return ivImport(await ivPack(S, all, all, { qty: true, cost: true, order: true })); }],
+  ['pcstock', async (S) => ivWith(IVS_PC, async () => { const all = (await S.rows('pc_items').catch(() => [])).sort((a, b) => (a.sort ?? 1e9) - (b.sort ?? 1e9) || a.id - b.id);
+    return all.length ? ivImport(await ivPack(S, all, all, { qty: true, cost: true, order: true })) : 0; })],
   ['rules', async (S) => rxImport(await rxPack(S, await rxOwn(S)))],
   ['portfolio', async (S) => pxImport(await pxPack(S, await pxOwn(S)))],
   ['quotes', async (S) => qxImport(await qxPack(S, await qxOwn(S)))],
@@ -4431,6 +4631,93 @@ const Loy = {
   }
 };
 
+/* ---------- Piercing pay and stats ----------
+   Apart from tattoos: piercings done (kind 'piercing'), check-ups and the piercing stock. Piercing pay is its own
+   (setting pc_pay): commission (your share of every piercing), chair rent (a set fee per period, you keep the rest),
+   or your own studio (you keep it all). The period is kept in PCS. */
+const PC_PAY_DEF = { mode: 'own', pct: 50, rent: 0, every: 'week' };
+const pcPay = () => { let c = {}; try { c = JSON.parse(Settings.get('pc_pay') || '{}') || {}; } catch {} return { ...PC_PAY_DEF, ...c }; };
+const PCS = { period: 'month', from: '', to: '' };
+const pcRange = () => { const t = new Date(), y = t.getFullYear(), m = t.getMonth();
+  return PCS.period === 'month' ? [ymd(new Date(y, m, 1)), ymd(new Date(y, m + 1, 0))] : PCS.period === '3m' ? [ymd(new Date(y, m - 2, 1)), ymd(new Date(y, m + 1, 0))]
+    : PCS.period === 'year' ? [`${y}-01-01`, `${y}-12-31`] : PCS.period === 'custom' ? [PCS.from || '0000-01-01', PCS.to || '9999-12-31'] : ['0000-01-01', '9999-12-31']; };
+/* what you take home from takings over a range: your share, takings less rent for the periods in it, or all of it */
+const pcTake = (takings, a, z) => { const c = pcPay(); if (c.mode === 'comm') return takings * (+c.pct || 0) / 100;
+  if (c.mode !== 'rent') return takings;
+  const d0 = new Date(a === '0000-01-01' ? Date.now() : a + 'T00:00'), d1 = new Date(Math.min(Date.now(), new Date((z === '9999-12-31' ? ymd(new Date()) : z) + 'T23:59').getTime()));
+  const days = Math.max(1, Math.round((d1 - d0) / 864e5) + 1), per = c.every === 'month' ? 30.44 : c.every === '2week' ? 14 : 7;
+  return takings - (+c.rent || 0) * Math.max(1, Math.ceil(days / per)); };
+/* Aftercare by piercing: [healing time, the group it belongs to]. A group adds its own tips to the steps every
+   piercing gets. General guidance to tell the client; healing varies from person to person. */
+const PC_HEAL = { Earlobe: ['6 to 8 weeks', 'lobe'], 'Upper lobe': ['2 to 3 months', 'lobe'], Helix: ['6 to 12 months', 'ear'], 'Forward helix': ['6 to 12 months', 'ear'], Flat: ['6 to 12 months', 'ear'],
+  Conch: ['6 to 12 months', 'ear'], Tragus: ['4 to 6 months', 'ear'], 'Anti-tragus': ['6 to 12 months', 'ear'], Rook: ['6 to 12 months', 'ear'], Daith: ['6 to 12 months', 'ear'], Industrial: ['6 to 12 months', 'ear'],
+  Snug: ['6 to 12 months', 'ear'], Nostril: ['4 to 6 months', 'nose'], Septum: ['2 to 3 months', 'nose'], 'High nostril': ['6 to 12 months', 'nose'], Bridge: ['2 to 3 months', 'surface'], Eyebrow: ['6 to 8 weeks', 'surface'],
+  Labret: ['6 to 8 weeks', 'oral'], Monroe: ['6 to 8 weeks', 'oral'], Medusa: ['6 to 8 weeks', 'oral'], 'Vertical labret': ['6 to 8 weeks', 'lip'], Tongue: ['4 to 6 weeks', 'oral'], Smiley: ['4 to 8 weeks', 'oral'],
+  Navel: ['6 to 12 months', 'navel'], Nipple: ['6 to 12 months', 'nipple'], 'Dermal anchor': ['1 to 3 months', 'surface'] };
+const PC_GROUP_TIPS = {
+  lobe: ['Sleep on the other side while it\u2019s tender.'],
+  ear: ['Don\u2019t sleep on it: a travel pillow with your ear in the hole helps.', 'Keep headphones, phones, hats and helmets off it while it heals.', 'Bumps are common on cartilage: don\u2019t pick them; come back if one appears.'],
+  nose: ['Be careful drying your face and pulling clothes over your head.', 'Don\u2019t blow your nose hard; clean any crust away gently with saline.'],
+  oral: ['Rinse with an alcohol-free mouthwash or saline after eating, drinking anything but water, and smoking.', 'Suck ice or drink cold water for the swelling. Eat slowly, in small bites; avoid hot, spicy and sour food at first.', 'No kissing, oral contact or sharing drinks while it heals.', 'The bar will be downsized once the swelling has gone down, so it doesn\u2019t rub your teeth and gums.'],
+  lip: ['Rinse with an alcohol-free mouthwash or saline after eating and drinking.', 'No kissing or oral contact while it heals.'],
+  surface: ['Avoid catching it on clothes, towels and hair.', 'Surface piercings can move or reject: come back if it looks to be moving towards the surface.'],
+  navel: ['Wear loose, high-waisted clothes that don\u2019t press or rub on it.', 'Avoid exercises that bend or pressure your stomach at first.'],
+  nipple: ['Wear a clean, close-fitting cotton top or sports bra to protect it, especially at night.', 'Avoid rough contact while it heals.'] };
+const pcCareText = (site, first) => { const [heal, g] = PC_HEAL[site] || ['several months', ''], artist = Settings.get('artist_name') || '', studio = Settings.get('studio_name') || '';
+  return [`Aftercare for your ${site ? site.toLowerCase() + ' ' : ''}piercing`, '', `Hi${first ? ' ' + first : ''}, thanks for coming in! It usually takes ${heal} to heal fully, sometimes longer. Keep looking after it until then, even once it feels fine.`, '',
+    'Every day', '\u2022 Wash your hands before touching it, and only touch it to clean it.', '\u2022 Clean it twice a day with a sterile saline wound wash spray. Pat dry with clean paper towel.',
+    '\u2022 Don\u2019t twist or move the jewellery, and don\u2019t change it until it has healed.', '\u2022 No swimming pools, baths, hot tubs, the sea or saunas until it has healed.', '\u2022 Keep make-up, creams, sprays and hair products away from it.',
+    ...(PC_GROUP_TIPS[g] ? ['', 'For this piercing', ...PC_GROUP_TIPS[g].map(t => '\u2022 ' + t)] : []), '',
+    'Come back for your check-up: the jewellery may need to be downsized once the swelling has gone down.', '',
+    'Normal: some swelling, tenderness and clear or whitish fluid that dries to a crust. Not normal: heat, spreading redness, green or yellow pus, fever, or pain that gets worse. If you notice these, contact me or see a doctor, and leave the jewellery in.', '',
+    [artist, studio].filter(Boolean).join(' \u00b7 ')].join('\n').trim(); };
+const PCC = { site: 'Earlobe', first: '' };
+function pcCare() { const el = $('#pcc-sheet'); if (!el) return; const t = pcCareText(PCC.site, PCC.first);
+  el.innerHTML = t.split('\n').map((l, i) => i === 0 ? `<h2>${esc(l)}</h2>` : !l ? '' : /^(Every day|For this piercing)$/.test(l) ? `<div class="lbl" style="margin-top:12px">${esc(l)}</div>` : `<p style="margin:4px 0">${esc(l)}</p>`).join('');
+  $('#pcc-heal').textContent = `Heals in about ${(PC_HEAL[PCC.site] || ['several months'])[0]}`; }
+async function pcStats() { const el = $('#pcs-body'); if (!el) return;
+  const [a, z] = pcRange(), today = ymd(new Date());
+  if ($('#pcs-range')) $('#pcs-range').textContent = a === '0000-01-01' ? 'Everything so far' : `${fmtDay(a)} \u2013 ${fmtDay(z)}`;
+  const B = await DB.all(`SELECT b.*, i.cost AS j_cost FROM bookings b LEFT JOIN pc_items i ON i.id = b.pc_item WHERE b.kind IN ('piercing', 'pccheck') AND coalesce(b.ghost, 0) = 0 AND substr(b.start_at, 1, 10) BETWEEN ? AND ?`, [a, z]);
+  const done = B.filter(b => b.kind === 'piercing' && b.completed), checks = B.filter(b => b.kind === 'pccheck' && !b.cancelled), cx = B.filter(b => b.kind === 'piercing' && b.cancelled);
+  const r2 = (v) => Math.round(v * 100) / 100, takings = r2(done.reduce((t, b) => t + (+b.paid || 0), 0)), jew = done.filter(b => b.pc_used), jcost = r2(jew.reduce((t, b) => t + (+b.j_cost || 0), 0));
+  const before = new Set((await DB.all(`SELECT DISTINCT client_id FROM bookings WHERE kind = 'piercing' AND completed = 1 AND substr(start_at, 1, 10) < ? AND client_id IS NOT NULL`, [a])).map(r => r.client_id));
+  const who = new Set(done.map(b => b.client_id).filter(Boolean)), back = [...who].filter(id => before.has(id)).length;
+  const tally = (L, f) => { const m = new Map(); for (const b of L) { const k = f(b) || 'Not recorded'; const e = m.get(k) || { k, n: 0, a: 0 }; e.n++; e.a = r2(e.a + (+b.paid || 0)); m.set(k, e); } return [...m.values()].sort((x, y) => y.n - x.n || y.a - x.a); };
+  const sites = tally(done, b => b.pc_site), pays = tally(done, b => b.pay_method), jewels = tally(jew, b => b.pc_jewel);
+  const T = (await DB.all(`SELECT * FROM bookings WHERE kind = 'piercing' AND completed = 1 AND coalesce(ghost, 0) = 0 AND substr(coalesce(completed_at, start_at), 1, 10) = ?`, [today]));
+  const tPay = tally(T, b => b.pay_method), tTot = r2(T.reduce((t, b) => t + (+b.paid || 0), 0));
+  const st = await DB.one(`SELECT count(*) AS n, coalesce(sum(qty * coalesce(cost, 0)), 0) AS v, coalesce(sum(qty * coalesce(price, 0)), 0) AS sv, sum(CASE WHEN min_qty > 0 AND qty <= min_qty THEN 1 ELSE 0 END) AS low FROM pc_items WHERE active = 1`);
+  const c = pcPay(), mine = r2(pcTake(takings, a, z)), stat = (k, v, href) => href ? `<a class="stat" href="${href}"><span>${k}</span><span>${v} \u203a</span></a>` : `<div class="stat"><span>${k}</span><span>${v}</span></div>`;
+  const list = (L, f) => L.slice(0, 8).map(e => stat(esc(e.k), f(e))).join('') || '<p class="muted" style="margin:4px 0">None yet.</p>';
+  const kpi = (v, l, tip) => `<div class="kpi" ${tip ? `data-tip="${esc(tip)}"` : ''}><b>${v}</b><span>${l}</span></div>`;
+  el.innerHTML = `<div class="card"><div class="kpis">${kpi(done.length, 'piercings done')}${kpi(money(takings), 'taken', 'Everything clients paid for piercings marked done in this period')}
+    ${kpi(done.length ? money(Math.round(takings / done.length)) : '\u2014', 'average piercing')}${kpi(money(Math.round(mine)), c.mode === 'own' ? 'you keep' : 'your take-home', 'Set how you\u2019re paid for piercing under Your pay')}</div></div>
+    <div class="card"><h2>Most pierced ${help('The piercings done in this period, by site, with what they brought in.')}</h2>${list(sites, e => `${e.n} \u00b7 ${money(e.a)}`)}</div>
+    <div class="card"><h2>Jewellery used ${help('Jewellery taken off your piercing stock by piercings marked done, with what it cost you (the cost on each item).')}</h2>${list(jewels, e => String(e.n))}
+      ${jew.length ? stat('Cost of jewellery used', money(jcost)) + stat('Takings less jewellery', money(r2(takings - jcost))) : ''}</div>
+    <div class="card"><h2>Clients</h2>${stat('Clients pierced', who.size)}${stat('New', who.size - back)}${stat('Coming back', back)}${stat('Check-ups', checks.length)}${cx.length ? stat('Cancelled or no-show', cx.length) : ''}</div>`;
+  $('#pcs-side').innerHTML = `<div class="card"><h2>Today ${help('Piercings marked done today, by how they were paid: for cashing up.')}</h2>${stat('Piercings', T.length)}${list(tPay, e => money(e.a))}${T.length ? stat('<b>Total</b>', `<b>${money(tTot)}</b>`) : ''}</div>
+    <div class="card"><h2>Paid by</h2>${list(pays, e => `${e.n} \u00b7 ${money(e.a)}`)}</div>
+    <div class="card"><h2>Your pay ${help('How you are paid for piercing, apart from tattoos.')}<button class="btn small" id="pcs-pay" style="margin-left:auto">Change</button></h2>
+      ${stat('How', c.mode === 'comm' ? `Commission: ${+c.pct}% to you` : c.mode === 'rent' ? `Chair rent: ${money(+c.rent)} ${({ week: 'a week', '2week': 'every 2 weeks', month: 'a month' })[c.every] || ''}` : 'Your own studio: you keep it all')}
+      ${stat(c.mode === 'own' ? 'You keep' : 'Your take-home', money(Math.round(mine)))}</div>
+    <div class="card"><h2>Piercing stock</h2>${stat('Items', st.n, '#pc-stock')}${stat('Stock value (cost)', money(Math.round(st.v)))}${+st.sv ? stat('Sells for', money(Math.round(st.sv))) : ''}${+st.low ? stat('Running low', st.low, '#pc-stock') : ''}</div>`;
+  $('#pcs-pay').onclick = pcPayEdit; }
+async function pcPayEdit() { const c = pcPay(), cur = esc(Settings.get('currency') || ''), o = document.createElement('div'); o.id = 'merge-dlg';
+  const draw = () => { o.innerHTML = `<div class="card" style="max-width:420px"><h2>Piercing pay</h2><p class="muted" style="margin-top:0;font-size:13px">Kept apart from your tattoo pay.</p>
+    <div class="seg" id="pcp-mode" style="margin-bottom:12px">${[['own', 'Own studio'], ['comm', 'Commission'], ['rent', 'Chair rent']].map(([k, l]) => `<button data-pm="${k}" class="${c.mode === k ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>
+    ${c.mode === 'comm' ? `<label class="field"><span>Your share of each piercing</span><div class="unit-in"><input class="in" id="pcp-pct" type="number" inputmode="decimal" min="0" max="100" value="${+c.pct}"><em>%</em></div></label>` : ''}
+    ${c.mode === 'rent' ? `<div class="two"><label class="field"><span>Rent</span><div class="unit-in"><input class="in" id="pcp-rent" type="number" inputmode="decimal" min="0" value="${+c.rent}"><em>${cur}</em></div></label>
+      <label class="field"><span>Every</span><select class="in" id="pcp-every">${[['week', 'Week'], ['2week', '2 weeks'], ['month', 'Month']].map(([k, l]) => `<option value="${k}" ${c.every === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>` : ''}
+    ${c.mode === 'own' ? '<p class="muted" style="font-size:13px">You keep all the takings; jewellery costs show in Stats.</p>' : ''}
+    <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end"><button class="btn" data-pp="">Cancel</button><button class="btn primary" data-pp="ok">Save</button></div></div>`; };
+  o.addEventListener('click', async (e) => { const m = e.target.closest('[data-pm]'); if (m) { c.mode = m.dataset.pm; return draw(); }
+    const a = e.target.closest('[data-pp]'); if (!a && e.target !== o) return;
+    if (a?.dataset.pp === 'ok') { if (c.mode === 'comm') c.pct = Math.min(100, Math.max(0, +$('#pcp-pct').value || 0)); if (c.mode === 'rent') { c.rent = Math.max(0, +$('#pcp-rent').value || 0); c.every = $('#pcp-every').value; }
+      await Settings.set('pc_pay', JSON.stringify(c)); toast('Piercing pay saved.', 1400); pcStats(); }
+    o.remove(); });
+  draw(); document.body.appendChild(o); }
 /* ---------- Your pay ----------
    How the artist is paid at the studio, for Stats: commission (a share of every tattoo, the studio usually supplying
    needles, ink and disposables) or chair rent (a set fee; the artist keeps the rest and buys their own supplies).
@@ -4574,7 +4861,7 @@ async function renderCal() {
     label.textContent = d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     const first = new Date(d.getFullYear(), d.getMonth(), 1);
     const start = Cal.weekStart(first), end = addDays(start, 42);
-    const rows = await bookingsBetween(start, end);
+    const rows = (await bookingsBetween(start, end)).filter(calKeep);
     const byDay = {};
     rows.forEach(b => (byDay[b.start_at.slice(0, 10)] ||= []).push(b));
     const today = ymd(new Date()), sel = ymd(d), off = daysOff();
@@ -4618,7 +4905,7 @@ async function renderCal() {
   label.textContent = mode === 'week'
     ? `${days[0].toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} – ${days[6].toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
     : d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  const rows = await bookingsBetween(days[0], addDays(days[days.length - 1], 1));
+  const rows = (await bookingsBetween(days[0], addDays(days[days.length - 1], 1))).filter(calKeep);
   const busy = Settings.get('gcal_busy', '1') === '1'
     ? await DB.all('SELECT start_at, end_at FROM gcal_busy WHERE start_at < ? AND end_at > ?', [ymd(addDays(days[days.length - 1], 1)), ymd(days[0])]) : [];
   const today = ymd(new Date()), off = daysOff();
@@ -4657,10 +4944,10 @@ async function renderCal() {
       // Too short for stacked lines (e.g. a 30-minute follow-up): put everything on one line instead.
       const short = h < 48;
       html += `<a class="ev k-${kindOf(b)} ${b.deposit_paid ? 'paid' : ''} ${short ? 'short' : ''} ${b.ghost ? 'ghost' : ''} ${b.cancelled ? 'cancelled' : ''}" href="#booking-edit/${b.id}" style="top:${top}px;height:${h}px;left:${b._lane * w}%;width:calc(${w}% - 3px)${b.tag_color ? ';--tc:' + esc(b.tag_color) : ''}"
-        title="${esc([bName(b), kindLabel(b), fmtTime(b.start_at) + ' · ' + fmtDur(b.duration_min), b.placement, b.description].filter(Boolean).join(' · '))}">
+        title="${esc([bName(b), kindLabel(b), fmtTime(b.start_at) + ' · ' + fmtDur(b.duration_min), b.pc_site, b.pc_jewel, b.placement, b.description].filter(Boolean).join(' · '))}">
         <b>${b.completed ? '<i class="ev-tick" data-tip="Completed">✓</i>' : ''}${esc(mode === 'week' ? (b.first_name || b.guest_name || (kindOf(b) !== 'tattoo' ? kindLabel(b) : '—')) : bName(b))}${bTag(b)}</b>
         ${mode === 'week' && !short ? `<span class="muted">${fmtTime(b.start_at)}</span>` : ''}
-        ${mode === 'day' ? `<span>${kindOf(b) !== 'tattoo' && b.first_name != null ? kindLabel(b) + ' · ' : ''}${fmtTime(b.start_at)} · ${fmtDur(b.duration_min)}${b.placement ? ' · ' + esc(b.placement) : ''}</span>
+        ${mode === 'day' ? `<span>${kindOf(b) !== 'tattoo' && b.first_name != null ? (b.pc_site ? esc(b.pc_site) : kindLabel(b)) + ' · ' : ''}${fmtTime(b.start_at)} · ${fmtDur(b.duration_min)}${b.placement ? ' · ' + esc(b.placement) : ''}</span>
         ${b.description ? `<span class="muted">${esc(b.description)}</span>` : ''}` : ''}</a>`;
     });
     html += '</div>';
@@ -4688,7 +4975,7 @@ function agendaRow(b) {
   return `<a class="c-row" href="#booking-edit/${b.id}">
     <span class="time-col"><b>${fmtTime(b.start_at)}</b><small class="muted">${fmtTime(end)}</small></span>
     <span class="c-main"><span class="c-n">${b.completed ? '<span class="done-tick" data-tip="Completed">✓</span>' : ''}${b.cancelled ? `<span class="chip can-chip" data-tip="${esc(BK_CANCEL.find(x => x[0] === b.cancel_by)?.[1] || 'Cancelled')}${b.cancel_reason ? ': ' + esc(b.cancel_reason) : ''}">${b.cancel_by === 'noshow' ? 'No-show' : 'Cancelled'}</span> ` : ''}${esc(bName(b))}${b.first_name != null || b.guest_name ? kindChip(b) : ''}${guestChip(b)}${b.medical ? ' <span class="dot" data-tip="Has medical notes"></span>' : ''}</span>
-      <span class="muted c-sub">${esc([b.placement, b.description].filter(Boolean).join(' · ') || fmtDur(b.duration_min))}</span></span>
+      <span class="muted c-sub">${esc([b.pc_site, b.pc_jewel, b.placement, b.description].filter(Boolean).join(' · ') || fmtDur(b.duration_min))}</span></span>
     ${b.quote != null ? `<span class="price ${b.deposit_paid ? 'paid' : ''}" data-tip="${b.deposit_paid ? 'Deposit paid' : 'Deposit not paid'}">${money(b.quote)}</span>` : ''}
     <svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></a>`;
 }
@@ -5371,7 +5658,9 @@ async function renderPfGrid() {
   if (PF.filter === 'stencils') return renderStencils(el);
   const q = PF.q.trim(), like = '%' + q + '%';
   // Simulator: pieces saved from the tattoo simulator (art tagged "simulator")
-  const where = PF.filter === 'fav' ? 'p.favourite = 1' : PF.filter === 'all' ? '1' : PF.filter === 'sim' ? "p.tags LIKE '%simulator%'" : 'p.kind = ?';
+  if ((PF.filter === 'pc' && !pcOn()) || (wsPierce() && ['tattoo', 'sim', 'stencils'].includes(PF.filter))) PF.filter = 'all';   /* a tab this workspace doesn't show */
+  const where = PF.filter === 'fav' ? 'p.favourite = 1' : PF.filter === 'all' ? (pcOn() ? '1' : 'coalesce(p.pc, 0) = 0') : PF.filter === 'sim' ? "p.tags LIKE '%simulator%'" : PF.filter === 'pc' ? 'p.pc = 1'
+    : PF.filter === 'tattoo' ? "p.kind = ? AND coalesce(p.pc, 0) = 0" : 'p.kind = ?';
   const rows = await DB.all(`SELECT p.id, p.kind, p.title, p.price, p.claimed, p.favourite, p.bg, coalesce(p.made_on, p.created_at) AS t,
       (SELECT thumb_ref FROM portfolio_photos x WHERE x.item_id = p.id ORDER BY sort, id LIMIT 1) AS thumb,
       (SELECT count(*) FROM portfolio_photos x WHERE x.item_id = p.id) AS n
@@ -7132,7 +7421,8 @@ async function homeVou() { const el = $('#home-vou'); if (!el) return; if (!Vou.
   el.onclick = async (e) => { const p = e.target.closest('[data-hvpay]'); if (p) { if (await vouPaid(+p.dataset.hvpay)) { homeVou(); vouMessage(+p.dataset.hvpay); } return; }
     const m = e.target.closest('[data-hvmsg]'); if (m) vouMessage(+m.dataset.hvmsg); }; }
 /* A booking about to be deleted: the loyalty rewards and vouchers it used are open again (an unused split is removed). */
-async function bookingGiveBack(bid) { try { await Loy.use(bid, [], 0); await Vou.use(bid, [], 0, null); } catch {} }
+async function bookingGiveBack(bid) { try { await Loy.use(bid, [], 0); await Vou.use(bid, [], 0, null); } catch {}
+  try { const b = await DB.one('SELECT pc_used, pc_item FROM bookings WHERE id = ?', [bid]); if (b?.pc_used && b.pc_item) await DB.tx([{ sql: `UPDATE pc_items SET qty = qty + 1, updated_at = datetime('now') WHERE id = ?`, params: [b.pc_item] }, { sql: 'UPDATE bookings SET pc_used = 0 WHERE id = ?', params: [bid] }]); } catch {} }   /* jewellery back on the piercing stock */
 /* A lot left over on a voucher: keep it on a new voucher (to use later or pass on), or let it go as a tip or to charity. */
 function vouSplitPick(left, P) { return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
   o.innerHTML = `<div class="card rc-card"><h2>${money(left)} left on the voucher</h2><p class="muted" style="margin:-4px 0 12px">The tattoo cost less than the voucher. Keep what\u2019s left on a new voucher with its own code, to use later or pass on to someone else?</p>
@@ -7617,7 +7907,7 @@ async function deData(P) {
   let prev = {}; try { prev = JSON.parse(P.last?.data || '{}').ids || {}; } catch {}
   const not = (k) => (prev[k] || []).length ? ` AND l.id NOT IN (${prev[k].map(Number).join(', ')})` : '';
   const nm = 'c.first_name, c.last_name', J = 'LEFT JOIN clients c ON c.id = b.client_id';
-  const done = await DB.all(`SELECT b.*, ${nm} FROM bookings b ${J} WHERE b.completed = 1 AND coalesce(b.ghost, 0) = 0 AND b.completed_at IS NOT NULL AND datetime(b.completed_at) > ? AND datetime(b.completed_at) <= ? ORDER BY b.completed_at`, [a, z]);
+  const done = await DB.all(`SELECT b.*, ${nm} FROM bookings b ${J} WHERE b.completed = 1 AND ${TAT_SQL('b.')} AND coalesce(b.ghost, 0) = 0 AND b.completed_at IS NOT NULL AND datetime(b.completed_at) > ? AND datetime(b.completed_at) <= ? ORDER BY b.completed_at`, [a, z]);
   const made = await DB.all(`SELECT b.*, ${nm} FROM bookings b ${J} WHERE coalesce(b.ghost, 0) = 0 AND b.kind != 'block' AND datetime(b.created_at) > ? AND datetime(b.created_at) <= ? ORDER BY b.created_at`, [a, z]);
   const cancelled = await DB.all(`SELECT b.*, ${nm} FROM bookings b ${J} WHERE b.cancelled = 1 AND coalesce(b.ghost, 0) = 0 AND b.cancelled_at IS NOT NULL AND datetime(b.cancelled_at) > ? AND datetime(b.cancelled_at) <= ? ORDER BY b.cancelled_at`, [a, z]);
   const clients = await DB.all(`SELECT * FROM clients WHERE datetime(created_at) > ? AND datetime(created_at) <= ? ORDER BY created_at`, [a, z]);
@@ -8477,7 +8767,7 @@ async function statsRows() {
   const [a, z] = statsRange();
   const w = STATS.who || 'all', extra = w === 'mine' ? ' AND b.src_uid IS NULL' : w !== 'all' ? ' AND b.tag = ?' : '';
   return DB.all(`SELECT b.*, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id
-    WHERE b.completed = 1 AND b.ghost = 0 AND substr(b.start_at, 1, 10) BETWEEN ? AND ?${extra} ORDER BY b.start_at`, [a, z, ...(w !== 'all' && w !== 'mine' ? [w] : [])]);
+    WHERE b.completed = 1 AND ${TAT_SQL('b.')} AND b.ghost = 0 AND substr(b.start_at, 1, 10) BETWEEN ? AND ?${extra} ORDER BY b.start_at`, [a, z, ...(w !== 'all' && w !== 'mine' ? [w] : [])]);
 }
 /* ---------- Referrals ----------
    Each contact can say who sent them (another contact: referred_by) or how else they found you (ref_src: online,
@@ -8517,7 +8807,7 @@ async function renderStats() {
   const n = rows.length, mins = rows.reduce((s, r) => s + (r.time_min || 0), 0), paid = rows.reduce((s, r) => s + earned(r), 0);
   const hours = mins / 60, clients = new Set(rows.map(r => r.client_id).filter(Boolean));
   // Returning = had a completed tattoo before this period started.
-  const before = new Set((await DB.all(`SELECT DISTINCT client_id FROM bookings WHERE completed = 1 AND substr(start_at, 1, 10) < ? AND client_id IS NOT NULL`, [a])).map(r => r.client_id));
+  const before = new Set((await DB.all(`SELECT DISTINCT client_id FROM bookings WHERE completed = 1 AND ${TAT_SQL()} AND substr(start_at, 1, 10) < ? AND client_id IS NOT NULL`, [a])).map(r => r.client_id));
   const returning = [...clients].filter(c => before.has(c)).length;
   const today = ymd(new Date());
   const fus = await DB.all(`SELECT b.id, b.start_at, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id
@@ -8564,7 +8854,7 @@ async function renderStats() {
       <div class="st-table"><table><thead><tr><th>Period</th><th>${c.mode === 'comm' ? 'Paid' : 'Rent due'}</th><th>Tattoos</th><th>Taken</th><th>${c.mode === 'comm' ? 'Studio' : 'Rent'}</th>${R.sup ? '<th>Supplies</th>' : ''}<th>Yours</th><th></th></tr></thead>
         <tbody>${R.periods.slice(0, 26).map(p => `<tr class="${p.state === 'now' ? 'pay-now' : ''}"><td>${esc(lbl(p))}</td><td>${esc(fmtDay(p.pay))}</td><td>${p.n}</td><td>${money(Math.round(p.gross))}</td><td>${money(Math.round(c.mode === 'comm' ? p.studio : p.rent))}</td>${R.sup ? `<td>${money(Math.round(p.sup))}</td>` : ''}<td><b class="${p.take < 0 ? 'pay-neg' : ''}">${money(Math.round(p.take))}</b></td><td class="muted">${p.state === 'past' ? 'Done' : p.state === 'now' ? 'This period' : 'Coming'}</td></tr>`).join('') || `<tr><td colspan="8" class="muted">No pay periods in this range.</td></tr>`}</tbody></table></div></div>`;
     const now = payPeriod(c, ymd(new Date())), cur0 = R.periods.find(p => p.k === now.k);
-    const curRows = (await DB.all(`SELECT paid, time_min, start_at, loy_off FROM bookings WHERE completed = 1 AND ghost = 0 AND substr(start_at, 1, 10) BETWEEN ? AND ?`, [now.start, now.end]));
+    const curRows = (await DB.all(`SELECT paid, time_min, start_at, loy_off FROM bookings WHERE completed = 1 AND ${TAT_SQL()} AND ghost = 0 AND substr(start_at, 1, 10) BETWEEN ? AND ?`, [now.start, now.end]));
     const cg = curRows.reduce((t, r) => t + earned(r), 0), cm = curRows.reduce((t, r) => t + paySplit(c, earned(r), +r.loy_off || 0).mine, 0) - (c.mode === 'rent' ? +c.rent : 0);
     paySide = `<div class="card pay-next"><h2>Next pay day</h2><div class="stat"><span>${esc(fmtDay(now.pay))}</span><span>${c.every === 'day' ? 'today' : esc(`${fmtDay(now.start)} \u2013 ${fmtDay(now.end)}`)}</span></div>
       <div class="stat"><span>Tattoos so far</span><span>${curRows.length}</span></div><div class="stat"><span>Taken so far</span><span>${money(Math.round(cg))}</span></div>
@@ -8817,7 +9107,7 @@ function stkOne(form, items, done) {
 /* The count order (stock take, the printed sheet, the stock list): by category, name, supplier, lowest first, or your
    own order (dragged into place, kept as each item's sort). */
 const INV_ORDERS = [['cat', 'Category'], ['name', 'Name'], ['supplier', 'Supplier'], ['low', 'Lowest first'], ['custom', 'My order']];
-const invOrderMode = () => { const m = Settings.get('inv_order', 'cat'); return INV_ORDERS.some(x => x[0] === m) ? m : 'cat'; };
+const invOrderMode = () => { const m = Settings.get(IVS.ord, 'cat'); return INV_ORDERS.some(x => x[0] === m) ? m : 'cat'; };
 function invOrder(rows, mode = invOrderMode()) { const nm = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' }), ct = (r) => r.category || 'Uncategorised';
   const by = { cat: (a, b) => ct(a).localeCompare(ct(b), undefined, { sensitivity: 'base' }) || nm(a, b), name: nm,
     supplier: (a, b) => (!a.supplier - !b.supplier) || String(a.supplier || '').localeCompare(String(b.supplier || ''), undefined, { sensitivity: 'base' }) || nm(a, b),
@@ -8828,7 +9118,7 @@ const invOrderSel = (id) => `<label class="inv-ord" data-tip="The order you coun
   <button type="button" class="btn small" data-invarr data-tip="Drag the items into the order you walk the shop">Arrange…</button>`;
 /* Arrange: drag the active items into the order you count them (it becomes My order). */
 async function invArrange(after) {
-  let list = invOrder(await DB.all('SELECT id, name, category, supplier, qty, min_qty, sort FROM inventory_items WHERE active = 1'), 'custom');
+  let list = invOrder(await DB.all(`SELECT id, name, category, supplier, qty, min_qty, sort FROM ${IVS.t} WHERE active = 1`), 'custom');
   if (!list.length) return toast('No active stock items yet.');
   const o = document.createElement('div'); o.id = 'merge-dlg'; let hl = null, hlT = 0;
   /* The window is built once; only the rows redraw, so the list keeps its scroll while you drag and move things. */
@@ -8858,41 +9148,41 @@ async function invArrange(after) {
     const mv = t.closest('[data-iomv]'); if (mv) { const [i0, dd] = mv.dataset.iomv.split(':'), i = +i0; return place(i, dd === 'top' ? 0 : dd === 'end' ? list.length - 1 : i + +dd); }
     const ps = t.closest('[data-iopos]'); if (ps) { const i = +ps.dataset.iopos, v = await askText(`Send "${list[i].name}" to place (1 to ${list.length}):`, String(i + 1)); const n = parseInt(v, 10); if (!(n >= 1)) return; return place(i, n - 1); }
     if (!t.closest('[data-iaok]')) return;
-    await DB.tx(list.map((r, i) => ({ sql: 'UPDATE inventory_items SET sort = ? WHERE id = ?', params: [i, r.id] }))); await Settings.set('inv_order', 'custom');
+    await DB.tx(list.map((r, i) => ({ sql: `UPDATE ${IVS.t} SET sort = ? WHERE id = ?`, params: [i, r.id] }))); await Settings.set(IVS.ord, 'custom');
     o.remove(); toast('Count order saved.', 1600); after?.(); });
 }
 async function renderInventory() {
   const el = $('#inv-list'); if (!el) return;
   const like = '%' + INV.q.trim() + '%';
-  const all = await DB.all(`SELECT * FROM inventory_items WHERE name LIKE ?1 OR category LIKE ?1 OR supplier LIKE ?1 OR tag LIKE ?1
+  const all = await DB.all(`SELECT * FROM ${IVS.t} WHERE name LIKE ?1 OR category LIKE ?1 OR supplier LIKE ?1 OR tag LIKE ?1
     ORDER BY (qty <= min_qty) DESC, category COLLATE NOCASE, name COLLATE NOCASE`, [like]);
   if ($('#inv-list') !== el) return;
   /* Folders as stock sections: one item can be in several (a needles sheet, a cartridges sheet...). */
   const act = all.filter(r => r.active), off = all.filter(r => !r.active);
-  Lib.st('inventory').sort = ''; const tagged = act.map(r => ({ ...r, sub: '' })), rows = Lib.apply('inventory', tagged);
-  Lib.wire(el, 'inventory', renderInventory); el.onclick = (e) => { if (e.target.closest('.lib-tools')) e.preventDefault(); Lib.click(e, 'inventory', renderInventory); };
-  const bar = act.length ? Lib.bar('inventory', tagged, { search: false, sort: false }) : '';
+  Lib.st(IVS.lib).sort = ''; const tagged = act.map(r => ({ ...r, sub: '' })), rows = Lib.apply(IVS.lib, tagged);
+  Lib.wire(el, IVS.lib, renderInventory); el.onclick = (e) => { if (e.target.closest('.lib-tools')) e.preventDefault(); Lib.click(e, IVS.lib, renderInventory); };
+  const bar = act.length ? Lib.bar(IVS.lib, tagged, { search: false, sort: false }) : '';
   const low = rows.filter(r => r.qty <= r.min_qty);
   if (act.length && !rows.length) el.innerHTML = bar + Lib.empty;
   else if (!rows.length && !off.length) {
     el.innerHTML = INV.q ? '<div class="empty muted">No matches.</div>'
       : `<div class="empty"><div class="empty-ico">${ICON.stock}</div><div style="font:24px var(--display)">Nothing stocked yet</div><div class="muted">Tap + to add needles, ink, gloves…</div></div>`;
   } else {
-    const row = (i) => `<a class="c-row inv-row ${i.qty <= i.min_qty ? 'low' : ''}" href="#inv-edit/${i.id}">${ivThumb(i.photo_ref)}
+    const row = (i) => `<a class="c-row inv-row ${i.qty <= i.min_qty ? 'low' : ''}" href="#${IVS.r.edit}/${i.id}">${ivThumb(i.photo_ref)}
       <span class="c-main"><span class="c-n">${esc(i.name)}${cTag(i)}</span>
-        <span class="muted c-sub">${esc([i.category, i.supplier].filter(Boolean).join(' · ') || ' ')}</span></span>
-      ${i.buy_url ? invBuyBtn(i.buy_url) : ''}${Lib.tools('inventory', i.id).replace('class="lib-tools"', 'class="lib-tools rule-lib"')}<span class="inv-cnt">${invCount(`data-iid="${i.id}"`, i.qty, i.step, i.pack, i.unit)}</span></a>`;
+        <span class="muted c-sub">${esc((IVS.pc && i.jtype ? [i.jtype, i.material, i.gauge, i.jsize] : [i.category, i.supplier]).filter(Boolean).join(' · ') || ' ')}</span></span>
+      ${i.buy_url ? invBuyBtn(i.buy_url) : ''}${Lib.tools(IVS.lib, i.id).replace('class="lib-tools"', 'class="lib-tools rule-lib"')}<span class="inv-cnt">${invCount(`data-iid="${i.id}"`, i.qty, i.step, i.pack, i.unit)}</span></a>`;
     el.innerHTML = bar + `<div class="row inv-ordrow">${invOrderSel('inv-ord')}</div>` + (low.length ? `<div class="letter" style="color:var(--red)">Running low (${low.length})</div><div class="card list">${invOrder(low).map(row).join('')}</div>` : '')
       + (rows.length > low.length ? `<div class="letter">In stock</div><div class="card list">${invOrder(rows.filter(r => r.qty > r.min_qty)).map(row).join('')}</div>` : '')
-      + (off.length && INV.showOff ? `<div class="letter">Inactive (${off.length})</div><div class="card list inv-off">${off.map(i => `<a class="c-row" href="#inv-edit/${i.id}">
+      + (off.length && INV.showOff ? `<div class="letter">Inactive (${off.length})</div><div class="card list inv-off">${off.map(i => `<a class="c-row" href="#${IVS.r.edit}/${i.id}">
           <span class="c-main"><span class="c-n">${esc(i.name)}</span><span class="muted c-sub">${esc([i.category, 'not counted'].filter(Boolean).join(' · '))}</span></span>
           <svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></a>`).join('')}</div>` : '');
   }
   ivThumbs(el);
   const h = await DB.all(`SELECT t.id, t.taken_at, t.notes, count(l.take_id) AS n, sum(l.counted <> l.expected) AS diff
-    FROM stock_takes t LEFT JOIN stock_take_lines l ON l.take_id = t.id GROUP BY t.id ORDER BY t.taken_at DESC LIMIT 5`);
+    FROM ${IVS.k} t LEFT JOIN ${IVS.kl} l ON l.take_id = t.id GROUP BY t.id ORDER BY t.taken_at DESC LIMIT 5`);
   const he = $('#inv-hist');
-  const offN = (await DB.one('SELECT COUNT(*) AS n FROM inventory_items WHERE active = 0')).n;
+  const offN = (await DB.one(`SELECT COUNT(*) AS n FROM ${IVS.t} WHERE active = 0`)).n;
   if (he) he.innerHTML = (offN ? `<button class="link" id="inv-showoff" style="margin:4px 0 8px">${INV.showOff ? 'Hide' : 'Show'} ${offN} inactive item${offN === 1 ? '' : 's'}</button>` : '')
     + (h.length ? `<div class="letter">Past stock takes</div><div class="card list">${h.map(t => `<div class="c-row"><span class="c-main">
       <span class="c-n">${new Date(t.taken_at + 'Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
@@ -8904,29 +9194,31 @@ async function renderInventory() {
    optionally just what's running low. Rows are kept tight so as many fit on a page as possible. */
 /* The inventory table. Columns: [key, heading, on by default]; name is always shown. Quantities step with - and + as
    on the list. Choices are kept in the setting it_table. */
+const itCols = () => IVS.pc ? [IT_COLS[0], ['jtype', 'Type', true], ['material', 'Material', true], ['gauge', 'Gauge', true], ['jsize', 'Size', false], ...IT_COLS.slice(1), ['price', 'Price', false], ['batch', 'Batch', false]] : IT_COLS;
 const IT_COLS = [['category', 'Category', true], ['qty', 'In stock', true], ['unit', 'Unit', true], ['min', 'Minimum', true], ['status', 'Status', true],
   ['supplier', 'Supplier', true], ['link', 'Buy link', true], ['cost', 'Cost each', false], ['value', 'Stock value', false], ['notes', 'Notes', false], ['updated', 'Updated', false], ['tag', 'Artist tag', true]];
 const IT = { q: '', st: 'active', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } };   /* ord: one of the count orders (My order too) instead of a column */
 /* Where the loyalty program uses a product: as the reward, the product swap, or a product for several rewards. */
-function invLoyUse(id) { const c = Loy.cfg(), out = []; id = +id;
+function invLoyUse(id) { if (IVS.pc) return [];   /* loyalty uses tattoo stock only; a piercing item's id is from another table */
+  const c = Loy.cfg(), out = []; id = +id;
   if (c.kind === 'item' && +c.item === id) out.push('the reward itself'); if (c.alt && +c.altItem === id) out.push('the product swap');
   for (const t of c.tiers || []) if (+t.id === id) out.push(`the product for ${t.n} rewards`); return out; }
 /* Delete a product after asking; the loyalty program stops offering it (rewards already given keep its name). */
 async function invDelete(it) { const use = invLoyUse(it.id);
   if (!await ask(`Delete "${it.name}" from inventory?${use.length ? `\n\nYour loyalty program offers it as ${use.join(' and ')}. It\u2019s taken out of the program too; rewards already given keep its name.` : ''}`)) return false;
   if (use.length) { const c = Loy.cfg(), id = +it.id; if (+c.item === id) { c.item = null; c.itemName = ''; } if (+c.altItem === id) { c.altItem = null; c.altName = ''; } c.tiers = (c.tiers || []).filter(t => +t.id !== id); await Loy.save(c); }
-  await DB.run('DELETE FROM inventory_items WHERE id = ?', [it.id]); return true; }
+  await DB.run(`DELETE FROM ${IVS.t} WHERE id = ?`, [it.id]); return true; }
 const itStatus = (r) => !r.active ? 'Not stocked' : r.qty <= 0 ? 'Out' : r.qty <= r.min_qty ? 'Low' : 'OK';
 const itCell = (r, k) => k === 'name' ? r.name : k === 'category' ? r.category || '' : k === 'qty' ? String(fmtQty(r.qty)) : k === 'unit' ? r.unit || '' : k === 'min' ? String(fmtQty(r.min_qty)) : k === 'status' ? itStatus(r)
-  : k === 'supplier' ? r.supplier || '' : k === 'link' ? r.buy_url || '' : k === 'tag' ? r.tag || '' : k === 'cost' ? (r.cost != null ? money(r.cost) : '') : k === 'value' ? (r.cost != null ? money(r.cost * r.qty) : '') : k === 'notes' ? r.notes || '' : k === 'updated' ? fmtDay(r.updated_at.slice(0, 10)) : '';
+  : k === 'supplier' ? r.supplier || '' : k === 'link' ? r.buy_url || '' : ['jtype', 'material', 'gauge', 'jsize', 'batch'].includes(k) ? r[k] || '' : k === 'price' ? (r.price != null ? money(r.price) : '') : k === 'tag' ? r.tag || '' : k === 'cost' ? (r.cost != null ? money(r.cost) : '') : k === 'value' ? (r.cost != null ? money(r.cost * r.qty) : '') : k === 'notes' ? r.notes || '' : k === 'updated' ? fmtDay(r.updated_at.slice(0, 10)) : '';
 async function itTable() {
-  let saved = {}; try { saved = JSON.parse(Settings.get('it_table', '{}')); } catch {}
+  let saved = {}; try { saved = JSON.parse(Settings.get(IVS.tbl, '{}')); } catch {}
   /* tag2: the artist tag column came later, so it shows once even for saved choices */
   /* link2: the buy link column came later still, so it too shows once */
-  const cols = new Set(saved.cols ? [...saved.cols, ...(saved.tag2 ? [] : ['tag']), ...(saved.link2 ? [] : ['link'])] : IT_COLS.filter(c => c[2]).map(c => c[0])), remember = () => Settings.set('it_table', JSON.stringify({ cols: [...cols], tag2: 1, link2: 1 }));
+  const cols = new Set(saved.cols ? [...saved.cols, ...(saved.tag2 ? [] : ['tag']), ...(saved.link2 ? [] : ['link'])] : itCols().filter(c => c[2]).map(c => c[0])), remember = () => Settings.set(IVS.tbl, JSON.stringify({ cols: [...cols], tag2: 1, link2: 1 }));
   let all = [], rows = [], open = null; const NUM = ['qty', 'min', 'cost', 'value'];
   const opts = (f) => [...new Set(all.map(f).map(v => v || ''))].sort((a, b) => a.localeCompare(b));
-  const filters = () => { const hid = IT_COLS.filter(c => !cols.has(c[0])).length, cats = opts(r => r.category), sups = opts(r => r.supplier), nm = (v) => v || 'None';
+  const filters = () => { const hid = itCols().filter(c => !cols.has(c[0])).length, cats = opts(r => r.category), sups = opts(r => r.supplier), nm = (v) => v || 'None';
     const menu = (id, label, items) => `<div class="bkt-dd ${open === id ? 'open' : ''}"><button class="bkt-sel" data-dd="${id}">${label}<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>${open === id ? `<div class="bkt-menu">${items}</div>` : ''}</div>`;
     const pick = (set, list, attr) => list.map(v => `<label><input type="checkbox" data-${attr}="${esc(v)}" ${!set || set.has(v) ? 'checked' : ''}>${esc(nm(v))}</label>`).join('');
     $('#it-f').innerHTML = `<div class="bkt-filters">
@@ -8937,8 +9229,8 @@ async function itTable() {
         + '<p>My order is the order you set with Arrange in the stock take, the one you walk the shop in.</p>')}
       <div class="bkt-seg">${[['active', 'Stocked'], ['low', 'Running low'], ['off', 'Not stocked'], ['all', 'All']].map(([k, l]) => `<button data-is="${k}" class="${IT.st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span style="flex:1"></span>
-      ${menu('cols', `Columns${hid ? ` <b>${IT_COLS.length - hid}/${IT_COLS.length}</b>` : ''}`, IT_COLS.map(([k, l]) => `<label><input type="checkbox" data-icol="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Name is always shown.</p>')}</div>`; };
-  const table = async () => { all = await DB.all('SELECT * FROM inventory_items'); const q = IT.q.trim().toLowerCase(), C = IT_COLS.filter(c => cols.has(c[0])), S = IT.sort;
+      ${menu('cols', `Columns${hid ? ` <b>${itCols().length - hid}/${itCols().length}</b>` : ''}`, itCols().map(([k, l]) => `<label><input type="checkbox" data-icol="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Name is always shown.</p>')}</div>`; };
+  const table = async () => { all = await DB.all(`SELECT * FROM ${IVS.t}`); const q = IT.q.trim().toLowerCase(), C = itCols().filter(c => cols.has(c[0])), S = IT.sort;
     rows = all.filter(r => (!IT.cats || IT.cats.has(r.category || '')) && (!IT.sups || IT.sups.has(r.supplier || '')) && (IT.st === 'all' || (IT.st === 'active' ? r.active : IT.st === 'off' ? !r.active : r.active && r.qty <= r.min_qty))
       && (!q || [r.name, r.category, r.supplier, r.notes, r.unit, r.tag].some(v => v && String(v).toLowerCase().includes(q))));
     const key = (r) => S.k === 'qty' ? r.qty : S.k === 'min' ? r.min_qty : S.k === 'cost' ? r.cost ?? -1 : S.k === 'value' ? (r.cost ?? 0) * r.qty : S.k === 'updated' ? r.updated_at : S.k === 'status' ? ['Out', 'Low', 'OK', 'Not stocked'].indexOf(itStatus(r)) : String(itCell(r, S.k)).toLowerCase() || '￿';
@@ -8957,7 +9249,7 @@ async function itTable() {
   const both = async () => { await table(); filters(); };
   await both();
   let qq; $('#it-q').oninput = (e) => { IT.q = e.target.value; clearTimeout(qq); qq = setTimeout(table, 200); };
-  $('#it-add').onclick = () => { location.hash = 'inv-edit/new'; };
+  $('#it-add').onclick = () => { location.hash = IVS.r.edit + '/new'; };
   $('#it-exp').onclick = () => ivExport(itTable.shown?.rows);
   $('#it-imp').onclick = () => ivImport().then(n => { if (n) both(); });
   $('#it-csv').onclick = () => { const { rows: R, cols: C } = itTable.shown;
@@ -8985,16 +9277,16 @@ async function itTable() {
   let stepQ = Promise.resolve(), redo = 0;   /* counts save one after another, so quick taps all count; the table redraws once you stop */
   const later = () => { clearTimeout(redo); redo = setTimeout(() => { if (document.activeElement?.matches?.('.ivc-in')) return later(); table(); }, 1200); };
   $('#it').onchange = (e) => { if (!e.target.matches('.ivc-in[data-iid]')) return; const id = +e.target.dataset.iid, v = invNum(e.target.value); if (v == null) return;
-    stepQ = stepQ.then(() => DB.run(`UPDATE inventory_items SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [Math.max(0, +v.toFixed(4)), id])).then(later).catch(() => {}); };
+    stepQ = stepQ.then(() => DB.run(`UPDATE ${IVS.t} SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [Math.max(0, +v.toFixed(4)), id])).then(later).catch(() => {}); };
   $('#it').onclick = async (e) => { const t = e.target;
     const sk = t.closest('[data-sk]')?.dataset.sk; if (sk) { IT.sort = !IT.ord && IT.sort.k === sk ? { k: sk, dir: -IT.sort.dir } : { k: sk, dir: 1 }; IT.ord = null; filters(); return table(); }   /* a heading takes over from the count order */
     const sb = t.closest('[data-istep]'); if (sb) { const id = +sb.dataset.iid, up = +sb.dataset.istep > 0;
-      stepQ = stepQ.then(async () => { const it = await DB.one('SELECT qty, step FROM inventory_items WHERE id = ?', [id]); if (!it) return; const st = +it.step || 1, n = it.qty / st;
+      stepQ = stepQ.then(async () => { const it = await DB.one(`SELECT qty, step FROM ${IVS.t} WHERE id = ?`, [id]); if (!it) return; const st = +it.step || 1, n = it.qty / st;
         const q = Math.max(0, +((up ? Math.floor(n + 1e-6) + 1 : Math.ceil(n - 1e-6) - 1) * st).toFixed(4));
-        await DB.run(`UPDATE inventory_items SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [q, id]); await table(); }).catch(() => {}); return; }
+        await DB.run(`UPDATE ${IVS.t} SET qty = ?, updated_at = datetime('now') WHERE id = ?`, [q, id]); await table(); }).catch(() => {}); return; }
     const del = t.closest('[data-idel]'); if (del) { const it = rows.find(x => x.id === +del.dataset.idel); if (!it || !await invDelete(it)) return;
       toast('Item deleted.'); return both(); }
-    const tr = t.closest('[data-iedit]') || t.closest('tr[data-iid]'); if (tr) location.hash = 'inv-edit/' + (tr.dataset.iedit || tr.dataset.iid); };
+    const tr = t.closest('[data-iedit]') || t.closest('tr[data-iid]'); if (tr) location.hash = IVS.r.edit + '/' + (tr.dataset.iedit || tr.dataset.iid); };
 }
 /* The rule book table. Columns: [key, heading, on by default]; title is always shown. Order is the rule book's own
    order (category, then the order set with the arrows). Choices are kept in the setting rt_table. */
@@ -9059,12 +9351,12 @@ async function rtTable() {
     const tr = t.closest('[data-redit]') || t.closest('tr[data-rid]'); if (tr) location.hash = 'rule-edit/' + (tr.dataset.redit || tr.dataset.rid); };
 }
 async function openStockPrint() {
-  const cats = await DB.all(`SELECT coalesce(category, 'Uncategorised') AS c, COUNT(*) AS n FROM inventory_items WHERE active = 1 GROUP BY 1 ORDER BY 1 COLLATE NOCASE`);
+  const cats = await DB.all(`SELECT coalesce(category, 'Uncategorised') AS c, COUNT(*) AS n FROM ${IVS.t} WHERE active = 1 GROUP BY 1 ORDER BY 1 COLLATE NOCASE`);
   if (!cats.length) return toast('No active stock items yet.');
   const st = { mode: 'stock', cats: new Set(cats.map(x => x.c)), low: false, cost: true, supplier: true, expected: true, fold: null };
   /* Folders: print one stock section (or several). An item in more than one picked folder is still printed once. */
-  const lo = Lib.org('inventory'), inF = (r) => !st.fold || Lib.fl(lo.in[r.id]).some(f => st.fold.has(f));
-  const act = await DB.all(`SELECT id, coalesce(category, 'Uncategorised') AS c FROM inventory_items WHERE active = 1`);
+  const lo = Lib.org(IVS.lib), inF = (r) => !st.fold || Lib.fl(lo.in[r.id]).some(f => st.fold.has(f));
+  const act = await DB.all(`SELECT id, coalesce(category, 'Uncategorised') AS c FROM ${IVS.t} WHERE active = 1`);
   const o = document.createElement('div'); o.id = 'merge-dlg';
   const draw = () => {
     const n = act.filter(r => st.cats.has(r.c) && inF(r)).length;
@@ -9086,9 +9378,9 @@ async function openStockPrint() {
         <button class="btn primary" id="sp-go" style="flex:1" ${n ? '' : 'disabled'}>Print</button></div></div>`;
   };
   document.body.appendChild(o); draw();
-  const rows = async () => invOrder(await DB.all(`SELECT *, coalesce(category, 'Uncategorised') AS cat FROM inventory_items WHERE active = 1`))
+  const rows = async () => invOrder(await DB.all(`SELECT *, coalesce(category, 'Uncategorised') AS cat FROM ${IVS.t} WHERE active = 1`))
     .filter(r => st.cats.has(r.cat) && inF(r) && (!st.low || st.mode === 'blank' || r.qty <= r.min_qty));
-  o.addEventListener('change', (e) => { if (e.target.id === 'sp-ord') Settings.set('inv_order', e.target.value); });
+  o.addEventListener('change', (e) => { if (e.target.id === 'sp-ord') Settings.set(IVS.ord, e.target.value); });
   o.addEventListener('click', (e) => { if (e.target.closest('[data-invarr]')) invArrange(); });
   o.addEventListener('change', (e) => { const k = { 'sp-low': 'low', 'sp-cost': 'cost', 'sp-sup': 'supplier', 'sp-exp': 'expected' }[e.target.id]; if (k) st[k] = e.target.checked; });
   o.addEventListener('click', async (e) => {
@@ -9126,7 +9418,7 @@ async function printStock(st, rs) {
   let dash = '';
   if (!blank) {
     const low = rs.filter(r => r.qty <= r.min_qty).length, value = rs.reduce((t, r) => t + (r.cost != null ? r.cost * r.qty : 0), 0);
-    const last = await DB.one('SELECT taken_at FROM stock_takes ORDER BY taken_at DESC LIMIT 1');
+    const last = await DB.one(`SELECT taken_at FROM ${IVS.k} ORDER BY taken_at DESC LIMIT 1`);
     const box = (v, l, red) => `<div class="sd-box ${red ? 'red' : ''}"><b>${v}</b><span>${l}</span></div>`;
     dash = `<div class="sd">${box(rs.length, 'items')}${box(new Set(rs.map(r => r.cat)).size, 'categories')}${box(low, 'running low', low > 0)}
       ${st.cost ? box(esc(money(Math.round(value))), 'stock value') : ''}${box(last ? esc(new Date(last.taken_at + 'Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })) : '—', 'last stock take')}</div>`;
@@ -11940,7 +12232,7 @@ async function bkRows() {
 /* Unreliable clients: who cancels or doesn't turn up, all time (the artist's own cancellations aren't counted). */
 async function bkUnreliable() { const el = $('#bkt'); if (!el) return;
   const R = await DB.all(`SELECT c.id, c.first_name, c.last_name, c.phone, SUM(b.cancel_by = 'noshow') AS ns, SUM(b.cancel_by = 'client') AS cc, MAX(b.start_at) AS last,
-      (SELECT COUNT(*) FROM bookings x WHERE x.client_id = c.id AND x.completed = 1) AS done
+      (SELECT COUNT(*) FROM bookings x WHERE x.client_id = c.id AND x.completed = 1 AND ${TAT_SQL('x.')}) AS done
     FROM bookings b JOIN clients c ON c.id = b.client_id WHERE b.cancelled = 1 AND coalesce(b.cancel_by, 'client') != 'me' GROUP BY c.id ORDER BY ns * 2 + cc DESC, last DESC LIMIT 30`);
   if (!R.length) return;
   el.insertAdjacentHTML('beforeend', `<div class="card bk-unrel"><h2>Unreliable clients ${help('Clients who cancelled or didn\u2019t turn up, all time. Your own cancellations aren\u2019t counted. No-shows weigh double.')}</h2>
@@ -11952,7 +12244,7 @@ const bkRangeLabel = () => { const [a, z] = bkRange(); return BK.range === 'all'
 let bkSort = { k: 'date', dir: 1 };
 async function bkTable() {
   let saved = {}; try { saved = JSON.parse(Settings.get('bk_print', '{}')); } catch {}
-  BK.kinds ||= new Set(saved.kinds || Object.keys(BOOKING_KINDS).filter(k => k !== 'hold'));
+  BK.kinds ||= new Set([...(saved.kinds || Object.keys(BOOKING_KINDS).filter(k => k !== 'hold')), ...(saved.kinds && !saved.pc2 && pcOn() ? ['piercing', 'pccheck'] : [])]);
   const cols = new Set(saved.cols || BK_COLS.filter(c => c[2]).map(c => c[0])), remember = () => Settings.set('bk_print', JSON.stringify({ kinds: [...BK.kinds], cols: [...cols] }));
   let rows = [], open = null;   /* open: the Type or Columns menu showing */
   const RANGES = [['week', 'This week'], ['month', 'This month'], ['next30', 'Next 30 days'], ['year', 'This year'], ['all', 'All dates'], ['custom', 'Custom dates']];
@@ -11961,7 +12253,7 @@ async function bkTable() {
     $('#bkt-f').innerHTML = `<div class="bkt-filters">
       <label class="bkt-sel"><select id="bkt-range" aria-label="Dates">${RANGES.map(([k, l]) => `<option value="${k}" ${BK.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></label>
       ${BK.range === 'custom' ? `<input class="bkt-date" type="date" id="bk-from" value="${a}" aria-label="From"><span class="muted">to</span><input class="bkt-date" type="date" id="bk-to" value="${z}" aria-label="To">` : ''}
-      ${menu('kinds', `Types <b>${BK.kinds.size === nK ? 'All' : BK.kinds.size}</b>`, Object.entries(BOOKING_KINDS).map(([k, v]) => `<label><input type="checkbox" data-bkk="${k}" ${BK.kinds.has(k) ? 'checked' : ''}>${v.label}</label>`).join(''))}
+      ${menu('kinds', `Types <b>${BK.kinds.size === nK ? 'All' : BK.kinds.size}</b>`, bkKindsHere().map(([k, v]) => `<label><input type="checkbox" data-bkk="${k}" ${BK.kinds.has(k) ? 'checked' : ''}>${v.label}</label>`).join(''))}
       <div class="bkt-seg">${[['all', 'All'], ['upcoming', 'Upcoming'], ['done', 'Completed'], ['past', 'Not completed'], ['cancelled', 'Cancelled']].map(([k, l]) => `<button data-bs="${k}" class="${BK.status === k ? 'on' : ''}" ${k === 'past' ? 'data-tip="Past bookings not marked completed"' : ''}>${l}</button>`).join('')}</div>
       ${BK.tags?.length || BK.anyImp ? `<label class="bkt-sel" data-tip="Your own bookings, or ones imported from another workspace"><select id="bkt-src"><option value="all">All sources</option><option value="mine" ${BK.src === 'mine' ? 'selected' : ''}>Mine</option><option value="imported" ${BK.src === 'imported' ? 'selected' : ''}>Imported</option><option value="ghost" ${BK.src === 'ghost' ? 'selected' : ''}>Ghosts</option>${(BK.tags || []).map(t => `<option value="${esc(t)}" ${BK.src === t ? 'selected' : ''}>Tag: ${esc(t)}</option>`).join('')}</select><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></label>` : ''}
       ${BK.src && !['all', 'mine'].includes(BK.src) ? '<button class="bkt-btn" id="bkt-unimp" data-tip="Delete every booking shown here (only imported ones)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>Remove these</span></button>' : ''}
@@ -12027,8 +12319,10 @@ async function bkTable() {
    instead of doubling up. A preview lists what is new, changed, gone and the same; you pick, tag, and add them for real
    or as ghosts. */
 const wsUid = async () => { let u = Settings.get('ws_uid'); if (!u) { u = (crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2)); await Settings.set('ws_uid', u); } return u; };
-const BKX_FIELDS = ['start_at', 'duration_min', 'kind', 'description', 'placement', 'size', 'quote', 'deposit', 'deposit_paid', 'notes', 'completed', 'paid', 'time_min', 'pay_method', 'job'];
-const BKX_LABEL = { start_at: 'Date and time', duration_min: 'Length', kind: 'Type', description: 'Description', placement: 'Placement', size: 'Size', quote: 'Quote', deposit: 'Deposit', deposit_paid: 'Deposit paid',
+const BKX_FIELDS = ['start_at', 'duration_min', 'kind', 'description', 'placement', 'size', 'quote', 'deposit', 'deposit_paid', 'notes', 'completed', 'paid', 'time_min', 'pay_method', 'job', 'pc_site', 'pc_jewel', 'pc_batch'];
+/* pc_site, pc_jewel, pc_batch: a piercing's site and the jewellery used, carried as words. The link to this
+   workspace's piercing stock (pc_item, pc_used) stays here: stock taken here isn't taken again there. */
+const BKX_LABEL = { pc_site: 'Piercing', pc_jewel: 'Jewellery', pc_batch: 'Batch', start_at: 'Date and time', duration_min: 'Length', kind: 'Type', description: 'Description', placement: 'Placement', size: 'Size', quote: 'Quote', deposit: 'Deposit', deposit_paid: 'Deposit paid',
   notes: 'Notes', completed: 'Completed', paid: 'Paid', time_min: 'Time tattooed', pay_method: 'Paid by', job: 'Type of work', name: 'Name', phone: 'Phone' };
 /* ---------- Export one item ----------
    Any card or row with data-xone="kind:id" saves just that item, in the same file as its section's Export (so the
@@ -12042,7 +12336,7 @@ async function xExportOne(kind, id) {
   if (kind === 'booking') { const own = await bkOwn(S), cl = new Map((await S.rows('clients')).map(c => [c.id, c])), b = one(await S.rows('bookings')); if (!b) return;
     const c = cl.get(b.client_id) || {}, r = { ...b, first_name: c.first_name, last_name: c.last_name, phone: c.phone };
     return save(await bkPack(S, [r], own), bName(r) + ' ' + String(b.start_at).slice(0, 10), 'inkbookings'); }
-  if (kind === 'stock') { const own = await ivOwn(S), r = one(await S.rows('inventory_items')); if (!r) return; return save(await ivPack(S, [r], own), r.name, 'inkstock'); }
+  if (kind === 'stock') { const own = await ivOwn(S), r = one(await S.rows(IVS.t)); if (!r) return; return save(await ivPack(S, [r], own), r.name, 'inkstock'); }
   if (kind === 'rule') { const r = one(await S.rows('rules')); if (!r) return; return save(await rxPack(S, [r]), r.title, 'inkrules'); }
   if (kind === 'portfolio') { const r = one(await S.rows('portfolio_items')); if (!r) return; toast('Packing photos…', 20000); return save(await pxPack(S, [r]), r.title || 'piece', 'inkportfolio'); }
   if (kind === 'quote') { const r = one(await S.rows('quotes')); if (!r) return; return save(await qxPack(S, [r]), r.client_name || 'quote', 'inkquotes'); }
@@ -12284,6 +12578,14 @@ async function cxImport(P0) {
    that same origin, so merging the same rows in again, or from several workspaces, never doubles them. */
 const xVia = (r) => r.src_uid ? { via: { src_uid: r.src_uid, src_ws: r.src_ws ?? null, tag: r.tag ?? null, tag_color: r.tag_color ?? null, ...(r.ghost != null ? { ghost: r.ghost ? 1 : 0 } : {}) } } : {};
 const xSrc = (x, self, P, tag, col) => x.via ? [x.via.src_uid, x.via.src_ws, x.via.tag, x.via.tag_color] : [self ? null : x.uid, self ? null : P.ws.uid, tag, col];
+/* Piercing stock's own fields: jewellery type, material, gauge, size (length or diameter), thread, gem, the price it
+   sells for, and the batch or lot number (for tracing a recall) */
+const PC_FIELDS = ['jtype', 'material', 'gauge', 'jsize', 'thread', 'gem', 'price', 'batch'];
+const PC_TYPES = ['Labret', 'Straight barbell', 'Curved barbell', 'Circular barbell (horseshoe)', 'Captive bead ring', 'Seamless ring', 'Hinged ring (clicker)', 'Nostril screw', 'Nose bone', 'Flat back', 'Threadless end', 'Threaded end', 'Plug or tunnel', 'Other'];
+const PC_MATS = ['Implant-grade titanium (ASTM F136)', 'Niobium', '14k gold', '18k gold', 'Implant-grade steel (ASTM F138)', 'Glass', 'PTFE or Bioplast', 'Other'];
+const PC_GAUGES = ['20g (0.8 mm)', '18g (1.0 mm)', '16g (1.2 mm)', '14g (1.6 mm)', '12g (2.0 mm)', '10g (2.5 mm)', '8g (3.2 mm)', '6g (4.0 mm)'];
+const PC_THREADS = ['Threadless (push-pin)', 'Internally threaded', 'Externally threaded', 'None'];
+const ivFields = () => IVS.pc ? [...IV_FIELDS, ...PC_FIELDS] : IV_FIELDS;
 const IV_FIELDS = ['name', 'category', 'unit', 'qty', 'min_qty', 'step', 'supplier', 'cost', 'notes', 'active', 'pack', 'photo_ref', 'buy_url'];
 /* Buy online: a link kept as https (one typed without it gets it added); the shop button opens it in a new tab and
    never opens the item behind it. */
@@ -12295,15 +12597,15 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-bu
    The picture loads after the HTML is in: call ivThumbs(root). */
 const ivThumb = (ref, big) => `<span class="inv-ph-i${big ? ' big' : ''}${ref ? '' : ' none'}"${ref ? ` data-ivp="${esc(ref)}"` : ''} aria-hidden="true">${ref ? '' : '<svg viewBox="0 0 24 24"><path d="M9 3h6v4l2 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V10l2-3z"/><path d="M7 13h10"/></svg>'}</span>`;
 async function ivThumbs(root = document) { for (const e of root.querySelectorAll('[data-ivp]:not([data-ivl])')) { e.dataset.ivl = '1'; const u = await Media.url(e.dataset.ivp).catch(() => null); if (u) e.style.backgroundImage = `url("${u}")`; else e.classList.add('none'); } }
-const IV_LABEL = { photo_ref: 'Photo', buy_url: 'Buy link', name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
+const IV_LABEL = { jtype: 'Type', material: 'Material', gauge: 'Gauge', jsize: 'Size', thread: 'Thread', gem: 'Gem', price: 'Price', batch: 'Batch', photo_ref: 'Photo', buy_url: 'Buy link', name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
 const ivNorm = (k, v) => ['qty', 'min_qty', 'cost', 'step'].includes(k) ? (v == null || v === '' ? '' : String(+v)) : k === 'active' ? String(+(v ?? 1)) : v == null ? '' : String(v).trim();
 const ivName = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const IVX_V = 1;
-const ivOwn = async (S) => (await S.rows('inventory_items')).filter(r => !r.src_uid).sort((a, b) => String(a.category || '').localeCompare(String(b.category || '')) || String(a.name).localeCompare(String(b.name)));
-async function ivPack(S, list, own, o = { qty: true, cost: true }) { const uid = await S.uid(), F = IV_FIELDS.filter(k => (k !== 'qty' || o.qty) && (k !== 'cost' || o.cost));
-  return { inkforge: 'stock', v: IVX_V, qty: o.qty, cost: o.cost, ws: { uid, name: xWsName(S) }, at: new Date().toISOString(),
+const ivOwn = async (S) => (await S.rows(`${IVS.t}`)).filter(r => !r.src_uid).sort((a, b) => String(a.category || '').localeCompare(String(b.category || '')) || String(a.name).localeCompare(String(b.name)));
+async function ivPack(S, list, own, o = { qty: true, cost: true }) { const uid = await S.uid(), F = ivFields().filter(k => (k !== 'qty' || o.qty) && (k !== 'cost' || o.cost));
+  return { inkforge: IVS.file, v: IVX_V, qty: o.qty, cost: o.cost, ws: { uid, name: xWsName(S) }, at: new Date().toISOString(),
     all: own.map(r => uid + ':' + r.id), items: list.map(r => ({ uid: uid + ':' + r.id, ...Object.fromEntries(F.map(k => [k, r[k] ?? null])), ...(r.sort != null ? { sort: r.sort } : {}), ...xVia(r) })),
-    order: o.order === false ? undefined : (S === XS_LOCAL ? Settings.get('inv_order') : (await S.set?.('inv_order'))) || undefined,
+    order: o.order === false ? undefined : (S === XS_LOCAL ? Settings.get(IVS.ord) : (await S.set?.(IVS.ord))) || undefined,
     media: await xPackMedia(list.map(r => r.photo_ref || '').join(' '), S) }; }
 async function ivExport(shown) {
   const own = await ivOwn(XS_LOCAL), vis = (shown || []).filter(r => !r.src_uid), st = { qty: true, cost: true };
@@ -12314,14 +12616,14 @@ async function ivExport(shown) {
     (e) => { const k = e.target.dataset.ivx; if (k) st[k] = e.target.checked; });
   if (!pick) return;
   const list = pick === 'all' ? own : own.filter(r => vis.some(v => v.id === r.id)), out = await ivPack(XS_LOCAL, list, own, st);
-  await xSave(new File([JSON.stringify(out)], `stock-${(out.ws.name).replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inkstock`, { type: 'application/json' }), 'Stock', `Saved ${list.length} item${list.length === 1 ? '' : 's'}.`);
+  await xSave(new File([JSON.stringify(out)], `${IVS.pc ? 'piercing-stock' : 'stock'}-${(out.ws.name).replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inkstock`, { type: 'application/json' }), 'Stock', `Saved ${list.length} item${list.length === 1 ? '' : 's'}.`);
 }
 async function ivImport(P0) {
-  const L = await xLoad(P0, '.inkstock,application/json', 'stock', 'items', IVX_V, 'stock'); if (!L) return 0; const { P, self } = L;
-  const F = IV_FIELDS.filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)) && (k !== 'photo_ref' || P.items.some(x => x && 'photo_ref' in x)) && (k !== 'buy_url' || P.items.some(x => x && 'buy_url' in x)));
+  const L = await xLoad(P0, '.inkstock,application/json', IVS.file, 'items', IVX_V, IVS.pc ? 'piercing stock' : 'stock'); if (!L) return 0; const { P, self } = L;
+  const F = ivFields().filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)) && (k !== 'photo_ref' || P.items.some(x => x && 'photo_ref' in x)) && (k !== 'buy_url' || P.items.some(x => x && 'buy_url' in x)) && (!PC_FIELDS.includes(k) || P.items.some(x => x && k in x)));
   /* photos come in the file: saved here first, so an item's photo_ref is the name it has here */
   if (P.media) { const nm = {}; for (const [ref, d] of Object.entries(P.media)) { try { nm[ref] = await xUnpackMedia({ [ref]: d }, ref); } catch {} } for (const x of P.items) if (x?.photo_ref && nm[x.photo_ref]) x.photo_ref = nm[x.photo_ref]; }
-  const all = await DB.all('SELECT * FROM inventory_items'), mine = self ? all.filter(r => !r.src_uid).map(r => ({ ...r, src_uid: P.ws.uid + ':' + r.id })) : all.filter(r => r.src_ws === P.ws.uid), byUid = new Map(mine.map(r => [r.src_uid, r]));
+  const all = await DB.all(`SELECT * FROM ${IVS.t}`), mine = self ? all.filter(r => !r.src_uid).map(r => ({ ...r, src_uid: P.ws.uid + ':' + r.id })) : all.filter(r => r.src_ws === P.ws.uid), byUid = new Map(mine.map(r => [r.src_uid, r]));
   const byName = new Map(); for (const r of all) if (r.src_ws !== P.ws.uid && !byName.has(ivName(r.name))) byName.set(ivName(r.name), r);
   const byVia = new Map(all.filter(r => r.src_uid).map(r => [r.src_uid, r]));
   const lastTag = mine.find(r => r.tag);
@@ -12374,18 +12676,18 @@ async function ivImport(P0) {
   for (const it of items) {
     if (st.skip.has(it.x.uid)) continue;
     const x = it.x;
-    if (it.st === 'new') ops.push({ sql: `INSERT INTO inventory_items (${F.join(', ')}, src_uid, src_ws, tag, tag_color) VALUES (${F.map(() => '?').join(', ')}, ?, ?, ?, ?)`, params: [...F.map(k => val(x, k)), ...xSrc(x, self, P, tag, col)] });
-    else if (it.st === 'changed') ops.push({ sql: `UPDATE inventory_items SET ${F.map(k => k + ' = ?').join(', ')}, tag = ?, tag_color = ?, updated_at = datetime('now') WHERE id = ?`, params: [...F.map(k => val(x, k)), ...xSrc(x, self, P, tag, col).slice(2), it.h.id] });
-    else if (it.st === 'match') ops.push({ sql: `UPDATE inventory_items SET ${it.diff.map(k => k + ' = ?, ').join('')}tag = COALESCE(tag, ?), tag_color = COALESCE(tag_color, ?), updated_at = datetime('now') WHERE id = ?`,
+    if (it.st === 'new') ops.push({ sql: `INSERT INTO ${IVS.t} (${F.join(', ')}, src_uid, src_ws, tag, tag_color) VALUES (${F.map(() => '?').join(', ')}, ?, ?, ?, ?)`, params: [...F.map(k => val(x, k)), ...xSrc(x, self, P, tag, col)] });
+    else if (it.st === 'changed') ops.push({ sql: `UPDATE ${IVS.t} SET ${F.map(k => k + ' = ?').join(', ')}, tag = ?, tag_color = ?, updated_at = datetime('now') WHERE id = ?`, params: [...F.map(k => val(x, k)), ...xSrc(x, self, P, tag, col).slice(2), it.h.id] });
+    else if (it.st === 'match') ops.push({ sql: `UPDATE ${IVS.t} SET ${it.diff.map(k => k + ' = ?, ').join('')}tag = COALESCE(tag, ?), tag_color = COALESCE(tag_color, ?), updated_at = datetime('now') WHERE id = ?`,
       params: [...it.diff.map(k => val(x, k)), tag, col, it.h.id] });
   }
-  for (const r of g) ops.push({ sql: 'DELETE FROM inventory_items WHERE id = ?', params: [r.h.id] });
+  for (const r of g) ops.push({ sql: `DELETE FROM ${IVS.t} WHERE id = ?`, params: [r.h.id] });
   if (ops.length) await DB.tx(ops);
   /* the list's order: each item takes its place from the file (found by where it came from, or by name), and a list
      kept in your own order stays that way */
-  if (P.items.some(x => x.sort != null)) { const rows = await DB.all('SELECT id, name, src_uid FROM inventory_items'), bySrc = new Map(rows.filter(r => r.src_uid).map(r => [r.src_uid, r.id])), byNm = new Map(rows.map(r => [ivName(r.name), r.id])), up = [];
-    for (const x of P.items) { if (x.sort == null) continue; const id = (self ? null : bySrc.get(x.uid)) ?? byNm.get(ivName(x.name)); if (id) up.push({ sql: 'UPDATE inventory_items SET sort = ? WHERE id = ?', params: [x.sort, id] }); }
-    if (up.length) await DB.tx(up); if (P.order) await Settings.set('inv_order', P.order); }
+  if (P.items.some(x => x.sort != null)) { const rows = await DB.all(`SELECT id, name, src_uid FROM ${IVS.t}`), bySrc = new Map(rows.filter(r => r.src_uid).map(r => [r.src_uid, r.id])), byNm = new Map(rows.map(r => [ivName(r.name), r.id])), up = [];
+    for (const x of P.items) { if (x.sort == null) continue; const id = (self ? null : bySrc.get(x.uid)) ?? byNm.get(ivName(x.name)); if (id) up.push({ sql: `UPDATE ${IVS.t} SET sort = ? WHERE id = ?`, params: [x.sort, id] }); }
+    if (up.length) await DB.tx(up); if (P.order) await Settings.set(IVS.ord, P.order); }
   toast(`Imported: ${ops.length - g.length} change${ops.length - g.length === 1 ? '' : 's'} made.`, 3000);
   return ops.length;
 }
@@ -12455,9 +12757,9 @@ async function rxImport(P0) {
    The file holds each piece's words and its photos (and their small previews) inside it. No tags: a piece whose first
    photo is already here (photos are stored by their content) is the same piece, changed if its words differ.
    Client links are left out: clients are their own export. */
-const PX_FIELDS = ['kind', 'title', 'description', 'placement', 'tags', 'made_on', 'price', 'claimed', 'favourite', 'bg', 'job'];
-const PX_LABEL = { kind: 'Type', title: 'Title', description: 'Description', placement: 'Placement', tags: 'Tags', made_on: 'Date', price: 'Price', claimed: 'Claimed', favourite: 'Favourite', bg: 'Background', job: 'Kind of work' };
-const pxNorm = (k, v) => ['price'].includes(k) ? (v == null || v === '' ? '' : String(+v)) : ['claimed', 'favourite'].includes(k) ? String(+!!v) : v == null ? '' : String(v).trim();
+const PX_FIELDS = ['kind', 'title', 'description', 'placement', 'tags', 'made_on', 'price', 'claimed', 'favourite', 'bg', 'job', 'pc'];   /* pc: a piercing (an older file has none: not a piercing) */
+const PX_LABEL = { pc: 'Piercing', kind: 'Type', title: 'Title', description: 'Description', placement: 'Placement', tags: 'Tags', made_on: 'Date', price: 'Price', claimed: 'Claimed', favourite: 'Favourite', bg: 'Background', job: 'Kind of work' };
+const pxNorm = (k, v) => ['price'].includes(k) ? (v == null || v === '' ? '' : String(+v)) : ['claimed', 'favourite', 'pc'].includes(k) ? String(+!!v) : v == null ? '' : String(v).trim();
 const pxB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
 const PX_V = 1;
 const pxOwn = async (S) => (await S.rows('portfolio_items')).sort((a, b) => String(b.made_on || b.created_at).localeCompare(String(a.made_on || a.created_at)) || b.id - a.id);
@@ -12513,7 +12815,7 @@ async function pxImport(P0) {
     const ref = await Media.saveBig(new Blob([Uint8Array.from(atob(x.reel.data), c => c.charCodeAt(0))], { type: 'video/' + (ext === 'mov' ? 'quicktime' : ext) }), ext);
     await DB.run('UPDATE portfolio_items SET reel_ref = ? WHERE id = ?', [ref, id]); };
   for (const i of items) { if (i.st === 'same' || skip.has(i.k)) continue;
-    const vals = PX_FIELDS.map(k => k === 'price' ? (i.x[k] == null || i.x[k] === '' ? null : +i.x[k]) : ['claimed', 'favourite'].includes(k) ? +!!i.x[k] : i.x[k] ?? null);
+    const vals = PX_FIELDS.map(k => k === 'price' ? (i.x[k] == null || i.x[k] === '' ? null : +i.x[k]) : ['claimed', 'favourite', 'pc'].includes(k) ? +!!i.x[k] : i.x[k] ?? null);
     if (i.st === 'changed') { await DB.run(`UPDATE portfolio_items SET ${PX_FIELDS.map(k => k + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, i.h.id]); await reelIn(i.x, i.h.id, i.h.reel_ref); n++; continue; }
     const ph = [];
     for (const p of i.x.photos || []) { const a = await Media.save(b64(p.data, p.ext), p.ext), t = p.thumb ? await Media.save(b64(p.thumb, p.text), p.text) : a; ph.push([a, t, p.label || null]); }
@@ -12727,7 +13029,7 @@ function bkGhostView(b) {
 }
 async function openBookingsPrint() {
   let saved = {}; try { saved = JSON.parse(Settings.get('bk_print', '{}')); } catch {}
-  BK.kinds ||= new Set(saved.kinds || Object.keys(BOOKING_KINDS).filter(k => k !== 'hold'));
+  BK.kinds ||= new Set([...(saved.kinds || Object.keys(BOOKING_KINDS).filter(k => k !== 'hold')), ...(saved.kinds && !saved.pc2 && pcOn() ? ['piercing', 'pccheck'] : [])]);
   const cols = new Set(saved.cols || BK_COLS.filter(c => c[2]).map(c => c[0]));
   const o = document.createElement('div'); o.id = 'merge-dlg';
   const draw = async () => {
@@ -12739,7 +13041,7 @@ async function openBookingsPrint() {
       ${BK.range === 'custom' ? `<div class="two"><label class="field"><span>From</span><input class="in" type="date" id="bk-from" value="${a}"></label>
         <label class="field"><span>To</span><input class="in" type="date" id="bk-to" value="${z}"></label></div>` : `<p class="muted" style="font-size:12px;margin:-4px 0 8px">${esc(fmtDay(a))} to ${esc(fmtDay(z))}</p>`}
       <div class="lbl">Types</div>
-      <div class="qz-chips">${Object.entries(BOOKING_KINDS).map(([k, v]) => `<button class="chip qz-chip ${BK.kinds.has(k) ? 'on' : ''}" data-bkk="${k}">${BK.kinds.has(k) ? '✓ ' : ''}${v.label}</button>`).join('')}</div>
+      <div class="qz-chips">${bkKindsHere().map(([k, v]) => `<button class="chip qz-chip ${BK.kinds.has(k) ? 'on' : ''}" data-bkk="${k}">${BK.kinds.has(k) ? '✓ ' : ''}${v.label}</button>`).join('')}</div>
       <div class="lbl">Status</div>
       <div class="seg" style="margin-bottom:10px">${[['all', 'All'], ['upcoming', 'Upcoming'], ['done', 'Completed'], ['past', 'Past, not completed'], ['cancelled', 'Cancelled']].map(([k, l]) =>
         `<button data-bs="${k}" class="${BK.status === k ? 'on' : ''}" style="flex:1;font-size:13px">${l}</button>`).join('')}</div>
@@ -12817,6 +13119,13 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 599, when: '2026-12-01T12:00', added: [
+    'Piercing: switch it on in More › Settings (or make a Piercing only workspace) for body piercing as its own side of the studio, with its own button in the main strip. Clients and bookings are shared; everything else is kept apart from tattoos.',
+    'Piercing stock: jewellery with type, material, gauge, size, thread, gem, sell price and batch, plus supplies like steri-peel, swabs and chemicals. Its own list, table, stock take, Count one at a time, shopping list, photos and buy links.',
+    'Piercing bookings: Piercing and Piercing check-up booking types with the site, jewellery and price. Marking one done takes the jewellery off stock and keeps its batch; Book has an All, Tattoo or Piercing switch, and the client page lists their piercings.',
+    'Piercing stats and pay: piercings done, takings, most pierced, jewellery used and its cost, today’s takings for cashing up, and your own piercing pay. Tattoo stats, day end and pay never count piercings.',
+    'Piercing consent and aftercare: a piercing consent form (with a guardian section for under-18s) and aftercare form in Forms, and aftercare sheets for 26 piercings with healing times, to share, copy or print. Portfolio gets a Piercing section.'
+  ], test: ['Switch Piercing on, add a piece of jewellery, book a piercing with it and mark it done. Did the stock go down, and does it show in Piercing stats but not tattoo Stats?'] },
   { build: 598, when: '2026-12-01T10:00', added: [
     'Buy online links for stock: add the product’s shop link under Supplier and cost. A shop button on the item in Inventory, and a Buy link column in the table, open it in a new tab for quick reordering.'
   ], test: ['Add a shop link to a stock item (with or without https://), then tap its shop button and the link in the table. Does the right page open?'] },
@@ -13695,21 +14004,47 @@ addEventListener('beforeunload', e => { if (Dirty.on) e.preventDefault(); });
    stats, stock, rules). Kept in the workspace (setting ws_mode, so backups carry it) and on its list entry; the
    body gets the class ws-design, which hides what is marked data-biz, and those pages lead home. */
 const WS_BIZ = new Set(['vouchers', 'vou-new', 'vou-guide', 'day-end', 'rules-table', 'inventory-table', 'quotes-table', 'clients', 'clients-table', 'client', 'client-edit', 'book', 'bookings', 'booking-edit', 'quote', 'quote-cal', 'quotes', 'stats', 'inventory', 'inv-edit', 'stocktake', 'rules', 'rule-edit']);
-const wsDesign = () => { try { return (Settings.get('ws_mode') || WS.cur?.mode) === 'design'; } catch { return WS.cur?.mode === 'design'; } };
+const wsMode = () => { let m; try { m = Settings.get('ws_mode') || WS.cur?.mode; } catch { m = WS.cur?.mode; } return m === 'design' || m === 'piercing' ? m : 'full'; };
+const wsDesign = () => wsMode() === 'design';
+/* ---------- Piercing ----------
+   Body piercing as its own side of the studio: its own stock, stock take, pay and stats, consent and aftercare,
+   kept apart from the tattoo side. Only clients and bookings are shared. A full studio switches it on in Settings
+   (setting pc_on); a piercing-only workspace (ws_mode 'piercing') has it always, with the tattoo-only pages hidden
+   (marked data-tat, and listed in WS_TAT), while the sketchpad, design studio, reel maker, rule book, forms and
+   portfolio stay. The Piercing button in the main strip holds everything piercing. */
+const wsPierce = () => wsMode() === 'piercing';
+const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
+const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
+  'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'split', 'sizes']);
+const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care']);
+/* Stock is kept in two stores that never mix: tattoo (inventory_items) and piercing (pc_items, with jewellery fields).
+   The same screens serve both; IVS is the store the open page works on, set by the router from the page (pc-* pages
+   are piercing), and by anything working on a store from elsewhere (merge) through ivWith. */
+const IVS_TAT = { pc: false, t: 'inventory_items', k: 'stock_takes', kl: 'stock_take_lines', ord: 'inv_order', tbl: 'it_table', lib: 'inventory', file: 'stock', r: { list: 'inventory', table: 'inventory-table', edit: 'inv-edit', take: 'stocktake' } };
+const IVS_PC = { pc: true, t: 'pc_items', k: 'pc_takes', kl: 'pc_take_lines', ord: 'pc_inv_order', tbl: 'pc_table', lib: 'pcstock', file: 'pcstock', r: { list: 'pc-stock', table: 'pc-table', edit: 'pc-edit', take: 'pc-take' } };
+let IVS = IVS_TAT;
+const ivWith = async (S, f) => { const o = IVS; IVS = S; try { return await f(); } finally { IVS = o; } };
+/* a page this workspace doesn't have (a shortcut to it is left out; opening it leads home) */
+const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; const m = wsMode(); return (m === 'design' && WS_BIZ.has(k)) || (m === 'piercing' && WS_TAT.has(k)) || (PC_ONLY.has(k) && !pcOn()); };
 /* ---------- Router ---------- */
 const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'clients', 'clients-table': 'clients', 'booking-edit': 'book', bookings: 'book',
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', split: 'studio',
-  'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };
+  'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
+  'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
+Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory-table'], 'pc-edit': VIEWS['inv-edit'], 'pc-take': VIEWS.stocktake });   /* piercing stock: the same screens on its own store (IVS) */
 let currentHash = location.hash;
 function render() {
   if (location.hash !== currentHash && !Dirty.ok()) { history.replaceState(null, '', currentHash || '#'); return; }
   Dirty.set(false);
-  const dsg = wsDesign(); document.body.classList.toggle('ws-design', dsg);
-  if (dsg && WS_BIZ.has((location.hash.slice(1) || 'home').split('/')[0])) { toast('Not in a design workspace. Change the workspace type in More › Settings.', 3500); location.replace('#home'); return; }
+  const dsg = wsDesign(); document.body.classList.toggle('ws-design', dsg); document.body.classList.toggle('ws-piercing', wsPierce()); document.body.classList.toggle('pc-on', pcOn()); if (pcOn()) pcSeedForms();
+  if (wsHidden(location.hash.slice(1))) { const k0 = (location.hash.slice(1) || 'home').split('/')[0];
+    toast(PC_ONLY.has(k0) ? 'Piercing is off. Switch it on in More \u203a Settings.' : dsg ? 'Not in a design workspace. Change the workspace type in More \u203a Settings.' : 'Not in a piercing workspace. Change the workspace type in More \u203a Settings.', 3500); location.replace('#home'); return; }
   currentHash = location.hash;
   const [key, arg] = (location.hash.slice(1) || 'home').split('/');
+  { const st = /^pc-(stock|table|edit|take)$/.test(key) ? IVS_PC : ['inventory', 'inventory-table', 'inv-edit', 'stocktake'].includes(key) ? IVS_TAT : IVS;
+    if (st !== IVS) { IVS = st; Object.assign(IT, { q: '', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } }); INV.q = ''; } }
   if (R.playing && key !== 'reel') reelPause();
   const v = VIEWS[key] || VIEWS.home;
   $('#view-title').textContent = v.title(arg);
@@ -13926,6 +14261,7 @@ function showStart() {
       const mode = await new Promise((res) => { const d = document.createElement('div'); d.id = 'merge-dlg'; d.style.zIndex = 99;
         d.innerHTML = `<div class="card"><h2>What is it for?</h2><div class="dz-ex">
           <button data-wm="full"><b>Full studio</b><small>Clients, bookings, quotes, stats, stock and rules, with all the design tools too</small></button>
+          <button data-wm="piercing"><b>Piercing only</b><small>For a body piercer: clients, bookings, jewellery stock, piercing pay and stats, consent and aftercare, with the design studio, sketchpad, reel maker and portfolio</small></button>
           <button data-wm="design"><b>Design only</b><small>Just the design side: design studio, stencil maker, bend tool, simulator, split, reel maker, forms, notes and portfolio</small></button></div>
           <p class="muted" style="font-size:12px;margin:8px 2px 0">You can change it later in More › Settings.</p><button class="btn" data-wm="" style="width:100%;margin-top:10px">Cancel</button></div>`;
         d.onclick = (e) => { const b = e.target.closest('[data-wm]'); if (!b && e.target !== d) return; d.remove(); res(b?.dataset.wm || null); }; document.body.appendChild(d); });
@@ -13943,7 +14279,7 @@ function showStart() {
           if (k === 'settings' || k === 'work') { const f = await xPickFile(k === 'work' ? '.inkforge,.sqlite,.db' : '.inksettings,.inkforge,.sqlite,.db,application/json'); if (!f) return; d.remove(); return res({ kind: k, file: f }); }
           d.remove(); res(k ? { kind: k } : null); }; document.body.appendChild(d); });
       if (!seed) return;
-      const nw = await WS.create(n.trim()); nw.fresh = true; if (mode === 'design') nw.mode = 'design'; await WS.save(); WS.seed = seed.file ? seed : null; o.remove(); return startWorkspace(nw);
+      const nw = await WS.create(n.trim()); nw.fresh = true; if (mode === 'design' || mode === 'piercing') nw.mode = mode; await WS.save(); WS.seed = seed.file ? seed : null; o.remove(); return startWorkspace(nw);
     }
   });
   o.addEventListener('change', async (e) => {

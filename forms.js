@@ -133,6 +133,9 @@ DZ_TEMPLATES.form = [
   ['Tattoo consent', ffTpl(() => DEFAULT_TEMPLATES.find(t => t.kind === 'consent'), 'consent')],
   ['Apprentice consent', ffTpl(() => APPRENTICE_TEMPLATE, 'consent')],
   ['Aftercare', ffTpl(() => DEFAULT_TEMPLATES.find(t => t.kind === 'aftercare'), 'aftercare')],
+  /* piercing's starters: in the list for anyone, but only added to Forms when piercing is on (pcSeedForms) */
+  ['Piercing consent', Object.assign(ffTpl(() => PC_TEMPLATES[0], 'consent'), { pc: 1 })],
+  ['Piercing aftercare', Object.assign(ffTpl(() => PC_TEMPLATES[1], 'aftercare'), { pc: 1 })],
   /* A booking request: text boxes, a date, a paragraph box and a tick box laid out around a price table. */
   ['Booking request', Object.assign((W, H) => { const m = W * 0.08, cw = W - 2 * m, s = W * 0.018, half = cw * 0.48, x2 = m + cw * 0.52, out = []; let y = H * 0.05;
     out.push(dzLogo(m, y, W * 0.14, W * 0.14), dzT('Booking request', m + W * 0.18, y + W * 0.01, cw - W * 0.18, W * 0.045, { font: '@1' }),
@@ -218,7 +221,7 @@ async function ffSavePdf(d, name, opt) { if (ffHasPrivate(d) && !await ask('This
 const FF = {
   // The starter forms go in once per workspace; after that they're the artist's to change or delete.
   async seed() { if (await DB.one(`SELECT 1 AS x FROM app_meta WHERE key = 'forms_dz'`)) return;
-    for (const t of dzLayouts('form').filter(t => t.make)) { await DZF.load('Inter').catch(() => {}); const doc = dzNew('form', t, 'paper'); await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [t.name, 'form', JSON.stringify(doc)]); }
+    for (const t of dzLayouts('form').filter(t => t.make && !t.make.pc)) { await DZF.load('Inter').catch(() => {}); const doc = dzNew('form', t, 'paper'); await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [t.name, 'form', JSON.stringify(doc)]); }
     await DB.run(`INSERT INTO app_meta VALUES ('forms_dz', '1')`); },
   async all() { await FF.seed(); return (await DB.all(`SELECT id, name, doc FROM designs WHERE kind = 'form' ORDER BY name COLLATE NOCASE`)).map(r => { const doc = JSON.parse(r.doc); return { id: r.id, name: r.name, doc, cat: doc.form?.cat || 'other' }; }); },
   async list() {
