@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 597;
+const APP_BUILD = 598;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -442,7 +442,9 @@ const MIGRATIONS = [
   /* Loyalty rewards, like vouchers: how many days before one runs out to be reminded (null: two weeks, 0: never) */
   `ALTER TABLE loyalty_rewards ADD COLUMN remind_days INTEGER;`,
   /* Inventory: a product photo, a filename in the media folder (shown small in the list and the stock take) */
-  `ALTER TABLE inventory_items ADD COLUMN photo_ref TEXT;`
+  `ALTER TABLE inventory_items ADD COLUMN photo_ref TEXT;`,
+  /* Inventory: a link to buy the product online (opened from the list and the table) */
+  `ALTER TABLE inventory_items ADD COLUMN buy_url TEXT;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -2330,8 +2332,10 @@ const VIEWS = {
           <input type="checkbox" name="active" ${it.active === 0 ? '' : 'checked'}><span>Active</span></label></section>
         ${fsec('Supplier and cost', `
           <div class="two">${inp('supplier', 'Supplier')}${inp('cost', 'Cost per unit' + (cur ? ` (${esc(cur)})` : ''), 'number', 'inputmode="decimal" min="0" step="any"')}</div>
+          <label class="field"><span>Buy online ${help('A link straight to the product in the supplier\u2019s shop. A shop button on the inventory list and the table opens it.')}</span>
+            <input class="in" name="buy_url" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://shop.example.com/product" value="${esc(it.buy_url ?? '')}"></label>
           <label class="field"><span>Notes</span><textarea class="in" name="notes" rows="2">${esc(it.notes ?? '')}</textarea></label>`,
-          { fold: true, open: !!(it.supplier || it.cost != null || it.notes), hint: 'supplier, cost, notes' })}
+          { fold: true, open: !!(it.supplier || it.cost != null || it.notes || it.buy_url), hint: 'supplier, cost, link, notes' })}
         ${it.id && invLoyUse(it.id).length ? `<p class="muted loy-note" style="margin:8px 0 0">Your <a href="#loyalty" style="color:var(--teal)">loyalty program</a> offers this as ${invLoyUse(it.id).join(' and ')}; handing one over takes it off this stock.</p>` : ''}
         <div class="form-foot row">
           ${it.id ? '<button type="button" class="btn danger icon-btn" id="inv-del" aria-label="Delete" data-tip="Delete item"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' : ''}
@@ -2362,8 +2366,8 @@ const VIEWS = {
         if (f.dataset.saving) return; f.dataset.saving = '1';   // a double tap must not add the item twice
         const d = Object.fromEntries(new FormData(f));
         const n = (v) => v === '' ? null : +v, s = (v) => v.trim() || null;
-        const vals = [d.name.trim(), s(d.category), s(d.unit), Math.max(0, invNum(d.qty) ?? 0), Math.max(0, +d.min_qty || 0), s(d.supplier), n(d.cost), s(d.notes), d.active ? 1 : 0, +d.step || 1, +d.pack > 1 ? Math.round(+d.pack) : null, photo];
-        const cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack, photo_ref';
+        const vals = [d.name.trim(), s(d.category), s(d.unit), Math.max(0, invNum(d.qty) ?? 0), Math.max(0, +d.min_qty || 0), s(d.supplier), n(d.cost), s(d.notes), d.active ? 1 : 0, +d.step || 1, +d.pack > 1 ? Math.round(+d.pack) : null, photo, invUrl(d.buy_url)];
+        const cols = 'name, category, unit, qty, min_qty, supplier, cost, notes, active, step, pack, photo_ref, buy_url';
         if (it.id) await DB.run(`UPDATE inventory_items SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, it.id]);
         else await DB.run(`INSERT INTO inventory_items (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals);
         Dirty.set(false); toast('Saved.'); location.replace('#inventory');
@@ -8877,7 +8881,7 @@ async function renderInventory() {
     const row = (i) => `<a class="c-row inv-row ${i.qty <= i.min_qty ? 'low' : ''}" href="#inv-edit/${i.id}">${ivThumb(i.photo_ref)}
       <span class="c-main"><span class="c-n">${esc(i.name)}${cTag(i)}</span>
         <span class="muted c-sub">${esc([i.category, i.supplier].filter(Boolean).join(' · ') || ' ')}</span></span>
-      ${Lib.tools('inventory', i.id).replace('class="lib-tools"', 'class="lib-tools rule-lib"')}<span class="inv-cnt">${invCount(`data-iid="${i.id}"`, i.qty, i.step, i.pack, i.unit)}</span></a>`;
+      ${i.buy_url ? invBuyBtn(i.buy_url) : ''}${Lib.tools('inventory', i.id).replace('class="lib-tools"', 'class="lib-tools rule-lib"')}<span class="inv-cnt">${invCount(`data-iid="${i.id}"`, i.qty, i.step, i.pack, i.unit)}</span></a>`;
     el.innerHTML = bar + `<div class="row inv-ordrow">${invOrderSel('inv-ord')}</div>` + (low.length ? `<div class="letter" style="color:var(--red)">Running low (${low.length})</div><div class="card list">${invOrder(low).map(row).join('')}</div>` : '')
       + (rows.length > low.length ? `<div class="letter">In stock</div><div class="card list">${invOrder(rows.filter(r => r.qty > r.min_qty)).map(row).join('')}</div>` : '')
       + (off.length && INV.showOff ? `<div class="letter">Inactive (${off.length})</div><div class="card list inv-off">${off.map(i => `<a class="c-row" href="#inv-edit/${i.id}">
@@ -8901,7 +8905,7 @@ async function renderInventory() {
 /* The inventory table. Columns: [key, heading, on by default]; name is always shown. Quantities step with - and + as
    on the list. Choices are kept in the setting it_table. */
 const IT_COLS = [['category', 'Category', true], ['qty', 'In stock', true], ['unit', 'Unit', true], ['min', 'Minimum', true], ['status', 'Status', true],
-  ['supplier', 'Supplier', true], ['cost', 'Cost each', false], ['value', 'Stock value', false], ['notes', 'Notes', false], ['updated', 'Updated', false], ['tag', 'Artist tag', true]];
+  ['supplier', 'Supplier', true], ['link', 'Buy link', true], ['cost', 'Cost each', false], ['value', 'Stock value', false], ['notes', 'Notes', false], ['updated', 'Updated', false], ['tag', 'Artist tag', true]];
 const IT = { q: '', st: 'active', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } };   /* ord: one of the count orders (My order too) instead of a column */
 /* Where the loyalty program uses a product: as the reward, the product swap, or a product for several rewards. */
 function invLoyUse(id) { const c = Loy.cfg(), out = []; id = +id;
@@ -8914,11 +8918,12 @@ async function invDelete(it) { const use = invLoyUse(it.id);
   await DB.run('DELETE FROM inventory_items WHERE id = ?', [it.id]); return true; }
 const itStatus = (r) => !r.active ? 'Not stocked' : r.qty <= 0 ? 'Out' : r.qty <= r.min_qty ? 'Low' : 'OK';
 const itCell = (r, k) => k === 'name' ? r.name : k === 'category' ? r.category || '' : k === 'qty' ? String(fmtQty(r.qty)) : k === 'unit' ? r.unit || '' : k === 'min' ? String(fmtQty(r.min_qty)) : k === 'status' ? itStatus(r)
-  : k === 'supplier' ? r.supplier || '' : k === 'tag' ? r.tag || '' : k === 'cost' ? (r.cost != null ? money(r.cost) : '') : k === 'value' ? (r.cost != null ? money(r.cost * r.qty) : '') : k === 'notes' ? r.notes || '' : k === 'updated' ? fmtDay(r.updated_at.slice(0, 10)) : '';
+  : k === 'supplier' ? r.supplier || '' : k === 'link' ? r.buy_url || '' : k === 'tag' ? r.tag || '' : k === 'cost' ? (r.cost != null ? money(r.cost) : '') : k === 'value' ? (r.cost != null ? money(r.cost * r.qty) : '') : k === 'notes' ? r.notes || '' : k === 'updated' ? fmtDay(r.updated_at.slice(0, 10)) : '';
 async function itTable() {
   let saved = {}; try { saved = JSON.parse(Settings.get('it_table', '{}')); } catch {}
   /* tag2: the artist tag column came later, so it shows once even for saved choices */
-  const cols = new Set(saved.cols ? [...saved.cols, ...(saved.tag2 ? [] : ['tag'])] : IT_COLS.filter(c => c[2]).map(c => c[0])), remember = () => Settings.set('it_table', JSON.stringify({ cols: [...cols], tag2: 1 }));
+  /* link2: the buy link column came later still, so it too shows once */
+  const cols = new Set(saved.cols ? [...saved.cols, ...(saved.tag2 ? [] : ['tag']), ...(saved.link2 ? [] : ['link'])] : IT_COLS.filter(c => c[2]).map(c => c[0])), remember = () => Settings.set('it_table', JSON.stringify({ cols: [...cols], tag2: 1, link2: 1 }));
   let all = [], rows = [], open = null; const NUM = ['qty', 'min', 'cost', 'value'];
   const opts = (f) => [...new Set(all.map(f).map(v => v || ''))].sort((a, b) => a.localeCompare(b));
   const filters = () => { const hid = IT_COLS.filter(c => !cols.has(c[0])).length, cats = opts(r => r.category), sups = opts(r => r.supplier), nm = (v) => v || 'None';
@@ -8939,7 +8944,7 @@ async function itTable() {
     const key = (r) => S.k === 'qty' ? r.qty : S.k === 'min' ? r.min_qty : S.k === 'cost' ? r.cost ?? -1 : S.k === 'value' ? (r.cost ?? 0) * r.qty : S.k === 'updated' ? r.updated_at : S.k === 'status' ? ['Out', 'Low', 'OK', 'Not stocked'].indexOf(itStatus(r)) : String(itCell(r, S.k)).toLowerCase() || '￿';
     if (IT.ord) rows = invOrder(rows, IT.ord); else rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${!IT.ord && S.k === k ? 'on' : ''}">${l}<i>${!IT.ord && S.k === k ? (S.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
-    const cell = (r, k) => k === 'tag' ? cTag(r).replace('margin-left:6px;', '') : k === 'status' ? `<span class="qt-st it-${itStatus(r).split(' ')[0].toLowerCase()}">${itStatus(r)}</span>`
+    const cell = (r, k) => k === 'link' ? (r.buy_url ? `<a class="it-buy" href="${esc(r.buy_url)}" data-buy="${esc(r.buy_url)}" target="_blank" rel="noopener">${esc(invHost(r.buy_url))}</a>` : '') : k === 'tag' ? cTag(r).replace('margin-left:6px;', '') : k === 'status' ? `<span class="qt-st it-${itStatus(r).split(' ')[0].toLowerCase()}">${itStatus(r)}</span>`
       : k === 'qty' ? invCount(`data-iid="${r.id}"`, r.qty, r.step, r.pack) : esc(itCell(r, k));
     itTable.shown = { rows, cols: C };
     $('#it').innerHTML = rows.length ? `<div class="bkt-scroll"><table class="bkt"><thead><tr>${th('name', 'Item')}${C.map(c => th(c[0], c[1], NUM.includes(c[0]) ? 'num' : '')).join('')}<th class="c-act"></th></tr></thead><tbody>${rows.map(r =>
@@ -12279,12 +12284,18 @@ async function cxImport(P0) {
    that same origin, so merging the same rows in again, or from several workspaces, never doubles them. */
 const xVia = (r) => r.src_uid ? { via: { src_uid: r.src_uid, src_ws: r.src_ws ?? null, tag: r.tag ?? null, tag_color: r.tag_color ?? null, ...(r.ghost != null ? { ghost: r.ghost ? 1 : 0 } : {}) } } : {};
 const xSrc = (x, self, P, tag, col) => x.via ? [x.via.src_uid, x.via.src_ws, x.via.tag, x.via.tag_color] : [self ? null : x.uid, self ? null : P.ws.uid, tag, col];
-const IV_FIELDS = ['name', 'category', 'unit', 'qty', 'min_qty', 'step', 'supplier', 'cost', 'notes', 'active', 'pack', 'photo_ref'];
+const IV_FIELDS = ['name', 'category', 'unit', 'qty', 'min_qty', 'step', 'supplier', 'cost', 'notes', 'active', 'pack', 'photo_ref', 'buy_url'];
+/* Buy online: a link kept as https (one typed without it gets it added); the shop button opens it in a new tab and
+   never opens the item behind it. */
+const invUrl = (v) => { v = String(v || '').trim(); if (!v) return null; return /^https?:\/\//i.test(v) ? v : 'https://' + v.replace(/^\/+/, ''); };
+const invHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+const invBuyBtn = (u) => `<button type="button" class="inv-buy" data-buy="${esc(u)}" data-tip="Buy online: ${esc(invHost(u))}" aria-label="Buy online at ${esc(invHost(u))}"><svg viewBox="0 0 24 24"><path d="M5 7h14l-1.5 9h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/><circle cx="9" cy="19.5" r="1"/><circle cx="16" cy="19.5" r="1"/></svg></button>`;
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-buy]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const u = invUrl(b.dataset.buy); if (u) window.open(u, '_blank', 'noopener'); }, true);
 /* An item's photo: a small square (big: the form and the count-one-at-a-time card), or a plain box with a bottle when there's none.
    The picture loads after the HTML is in: call ivThumbs(root). */
 const ivThumb = (ref, big) => `<span class="inv-ph-i${big ? ' big' : ''}${ref ? '' : ' none'}"${ref ? ` data-ivp="${esc(ref)}"` : ''} aria-hidden="true">${ref ? '' : '<svg viewBox="0 0 24 24"><path d="M9 3h6v4l2 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V10l2-3z"/><path d="M7 13h10"/></svg>'}</span>`;
 async function ivThumbs(root = document) { for (const e of root.querySelectorAll('[data-ivp]:not([data-ivl])')) { e.dataset.ivl = '1'; const u = await Media.url(e.dataset.ivp).catch(() => null); if (u) e.style.backgroundImage = `url("${u}")`; else e.classList.add('none'); } }
-const IV_LABEL = { photo_ref: 'Photo', name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
+const IV_LABEL = { photo_ref: 'Photo', buy_url: 'Buy link', name: 'Name', category: 'Category', unit: 'Unit', qty: 'In stock', min_qty: 'Minimum', step: 'Step', supplier: 'Supplier', cost: 'Cost each', notes: 'Notes', active: 'Stocked' };
 const ivNorm = (k, v) => ['qty', 'min_qty', 'cost', 'step'].includes(k) ? (v == null || v === '' ? '' : String(+v)) : k === 'active' ? String(+(v ?? 1)) : v == null ? '' : String(v).trim();
 const ivName = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const IVX_V = 1;
@@ -12307,7 +12318,7 @@ async function ivExport(shown) {
 }
 async function ivImport(P0) {
   const L = await xLoad(P0, '.inkstock,application/json', 'stock', 'items', IVX_V, 'stock'); if (!L) return 0; const { P, self } = L;
-  const F = IV_FIELDS.filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)) && (k !== 'photo_ref' || P.items.some(x => x && 'photo_ref' in x)));
+  const F = IV_FIELDS.filter(k => (k !== 'qty' || P.qty) && (k !== 'cost' || P.cost) && (k !== 'pack' || P.items.some(x => x && 'pack' in x)) && (k !== 'photo_ref' || P.items.some(x => x && 'photo_ref' in x)) && (k !== 'buy_url' || P.items.some(x => x && 'buy_url' in x)));
   /* photos come in the file: saved here first, so an item's photo_ref is the name it has here */
   if (P.media) { const nm = {}; for (const [ref, d] of Object.entries(P.media)) { try { nm[ref] = await xUnpackMedia({ [ref]: d }, ref); } catch {} } for (const x of P.items) if (x?.photo_ref && nm[x.photo_ref]) x.photo_ref = nm[x.photo_ref]; }
   const all = await DB.all('SELECT * FROM inventory_items'), mine = self ? all.filter(r => !r.src_uid).map(r => ({ ...r, src_uid: P.ws.uid + ':' + r.id })) : all.filter(r => r.src_ws === P.ws.uid), byUid = new Map(mine.map(r => [r.src_uid, r]));
@@ -12806,6 +12817,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 598, when: '2026-12-01T10:00', added: [
+    'Buy online links for stock: add the product’s shop link under Supplier and cost. A shop button on the item in Inventory, and a Buy link column in the table, open it in a new tab for quick reordering.'
+  ], test: ['Add a shop link to a stock item (with or without https://), then tap its shop button and the link in the table. Does the right page open?'] },
   { build: 597, when: '2026-12-01T09:00', added: [
     'Frame your photos: adding a photo to a client or a stock item opens a square frame first. Drag to move it, pinch, scroll or slide to zoom in on the face or product, or tap Whole photo to fit all of it. Client photos show a round guide.'
   ], test: ['Add a photo to a client and to a stock item on your phone. Can you pinch and drag it to frame them nicely?'] },
