@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 604;
+const APP_BUILD = 605;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -551,7 +551,7 @@ function pcpDraw() { const el = $('#pcp'); if (!el) return; const c = pcpCfg(), 
   const any = G.some(([, L]) => L.some(i => pcpHas(c.p[i.n]) || pcpHas(c.pr[i.n])));
   const top = `<div class="row pcp-acts"><button class="btn ${PCP.edit ? 'primary' : ''}" id="pcp-edit">${PCP.edit ? 'Done' : 'Edit prices'}</button><button class="btn" id="pcp-share" ${any ? '' : 'disabled'} data-tip="Send or copy the list as text">Share</button></div>`;
   if (!PCP.edit) { el.innerHTML = top + (any ? G.map(([g, L]) => { const R = L.filter(i => pcpHas(c.p[i.n]) || pcpHas(c.pr[i.n]));
-      return R.length ? `<div class="card"><h2>${esc(g)}</h2>${R.map(i => `<div class="stat"><span>${esc(i.n)}</span><span>${pcpHas(c.p[i.n]) ? money(+c.p[i.n]) : ''}${pcpHas(c.pr[i.n]) ? `<small class="muted pcp-pair">${pcpHas(c.p[i.n]) ? ' \u00b7 ' : ''}pair ${money(+c.pr[i.n])}</small>` : ''}</span></div>`).join('')}</div>` : ''; }).join('')
+      return R.length ? `<div class="card"><h2>${esc(g)}</h2>${R.map(i => `<div class="stat"><span>${esc(i.n)}</span><span class="pcp-v">${pcpHas(c.p[i.n]) ? money(+c.p[i.n]) : ''}${pcpHas(c.pr[i.n]) ? `<small class="muted pcp-pair">pair ${money(+c.pr[i.n])}</small>` : ''}</span></div>`).join('')}</div>` : ''; }).join('')
       : '<div class="card muted">No prices yet. Tap Edit prices to set them.</div>') + (c.note ? `<p class="muted pcp-note">${esc(c.note)}</p>` : '');
   } else { el.innerHTML = top + `<div class="card"><p class="muted" style="margin-top:0;font-size:13px">Type a price for each piercing you offer; leave it blank if you don\u2019t, and it\u2019s left off the list. Pair is the price for both done together (two lobes, two nipples), if you give one. A booking fills in the price when its piercing is picked.</p>
       <label class="field"><span>Note under the list <span class="muted">(optional)</span></span><textarea class="in" id="pcp-note" rows="2" placeholder="e.g. Prices include basic titanium jewellery. Upgrades charged separately.">${esc(c.note)}</textarea></label></div>`
@@ -13386,6 +13386,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 605, when: '2026-12-03T09:00', added: [
+    'Piercing price list: a pair price now sits on its own line under the price, so it reads cleanly on a phone.'],
+    test: ['On your phone, open Piercing › Price list with a pair price set: the pair shows under the price.'] },
   { build: 604, when: '2026-12-02T22:00', added: [
     'Piercing price list: Piercing › Price list has every piercing from the guide, by area. Set a price for each, and a lower price for a pair if you like. Blank means not offered and is left off the list. Add your own piercings and a note, and Share the list as text.',
     'Piercing bookings fill in the price from the list when you pick the piercing, with priced pairs as their own choice (like Earlobe (pair)). A price you type is kept.'],
