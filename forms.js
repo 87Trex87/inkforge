@@ -234,7 +234,7 @@ async function ffFromPdf(file) {
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return toast('That isn\u2019t a PDF.');
   let lib, pdf; toast('Opening the PDF\u2026', 20000);
   try { lib = await ffPdfLoad(); pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise; }
-  catch (e) { return toast(e?.name === 'PasswordException' ? 'That PDF has a password. Save a copy without one, then open that.' : 'Could not open that PDF: ' + (e?.message || e), 5000); }
+  catch (e) { return toast(e?.name === 'PasswordException' ? 'That PDF has a password. Save a copy without one, then open that.' : e?.name === 'InvalidPDFException' ? 'That file isn’t a PDF that can be read: it may be damaged. Try saving it again from where it came from.' : 'Could not open that PDF: ' + (e?.message || e), 5000); }
   let n = pdf.numPages;
   if (n > FF_PDF_MAX) { if (!await ask(`That PDF has ${n} pages.\n\nForms take up to ${FF_PDF_MAX}: bring in the first ${FF_PDF_MAX}?`)) { pdf.destroy(); return toast('Nothing brought in.'); } n = FF_PDF_MAX; }
   const K = DZ_KINDS.form, layers = [];

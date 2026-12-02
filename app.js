@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 606;
+const APP_BUILD = 607;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13386,6 +13386,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 607, when: '2026-12-03T11:00', added: [
+    'Design on a phone: on a form with more than one page, the zoom box moves to the bottom corner so it no longer covers the page switcher.',
+    'Forms › Open PDF: a damaged PDF now gets a plain message saying it can’t be read.'],
+    test: ['On your phone, open a form with two or more pages in Design: the page buttons and the zoom box don’t overlap.'] },
   { build: 606, when: '2026-12-03T10:00', added: [
     'Forms: Open PDF brings in a form you already have. Each page comes in as the page picture, locked, and the form opens in Design to add text boxes, tick boxes, dates and signatures on top. Up to 20 pages; works offline too.'],
     test: ['In Forms, tap Open PDF and pick a PDF form. Add a text box and a signature on top, then Fill in and save a PDF.'] },

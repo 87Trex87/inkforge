@@ -5416,6 +5416,8 @@ DZ.edit = async (id) => {
         const qs = $('#dz-qstrip'), Q = vis(qs) ? qs.getBoundingClientRect() : null, hit = (A, B) => A && B && A.left < B.right && B.left < A.right;
         let y = Q ? Q.bottom - S0.top + 6 : 10;
         if (vis(zoom)) { const Z = zoom.getBoundingClientRect(); if (hit(Z, Q)) set(zoom, { top: y + 'px', bottom: 'auto' }); }
+        { const F = $('#dz-faces'), Fr = vis(F) ? F.getBoundingClientRect() : null, Z = vis(zoom) ? zoom.getBoundingClientRect() : null;   /* a form's page switcher shares that row: zoom goes to the corner below */
+          if (Fr && Z && hit(Z, Fr) && Z.top < Fr.bottom && Fr.top < Z.bottom) set(zoom, { top: 'auto', bottom: base + 'px' }); }
         const Zb = vis(zoom) ? zoom.getBoundingClientRect() : null;
         for (const el of [mods, xf]) { if (!vis(el)) continue; const E = el.getBoundingClientRect(); if (hit(E, Zb)) y = Math.max(y, Zb.bottom - S0.top + 6);
           set(el, { top: y + 'px', bottom: 'auto' }); y += el.offsetHeight + 6; }
