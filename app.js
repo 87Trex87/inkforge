@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 602;
+const APP_BUILD = 603;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -702,12 +702,114 @@ const PC_TEMPLATES = [
     { t: 'check', text: 'Come back for your check-up: the jewellery may need to be downsized once the swelling has gone down.' },
     { t: 'p', text: 'Some swelling, tenderness and clear or whitish fluid are normal. Heat, spreading redness, green or yellow pus, fever or pain that gets worse are not: contact me or see a doctor, and leave the jewellery in.' },
     { t: 'p', text: '{artist} \u00b7 {studio}' }
+  ] },
+  { kind: 'guide', title: 'Piercing guide', blocks: [
+    {"t": "h", "text": "Piercing guide"},
+    {"t": "p", "text": "Where each piercing goes, how it\u2019s done, how long it takes to heal and what jewellery suits it, head to toe. Healing times are typical: everyone heals differently, and the piercing is checked before the jewellery is changed. {studio}"},
+    {"t": "sub", "text": "Good to know"},
+    {"t": "li", "text": "Gauge to millimetres: 20G 0.8 mm \u00b7 18G 1.0 mm \u00b7 16G 1.2 mm \u00b7 14G 1.6 mm \u00b7 12G 2.0 mm \u00b7 10G 2.5 mm \u00b7 8G 3.2 mm."},
+    {"t": "li", "text": "First jewellery: implant-grade titanium (ASTM F136), niobium, or solid 14\u201318k gold that\u2019s nickel-free. Not plated, sterling silver or mystery metal."},
+    {"t": "li", "text": "Starting posts are longer to leave room for swelling, and are downsized at the check-up, usually after 4\u20138 weeks."},
+    {"t": "li", "text": "Cartilage is pierced with a hollow needle, never a piercing gun."},
+    {"t": "li", "text": "Change jewellery only once it has healed. Rings go in once a stud or bar has healed in a cartilage or lip piercing."},
+    {"t": "sub", "text": "Ear"},
+    {"t": "b", "text": "Standard lobe"},
+    {"t": "p", "text": "Where: Lower fleshy tissue of the ear. How: 18G (1.0 mm) or 16G (1.2 mm) hollow needle straight through soft tissue. Heals: 6\u20138 weeks. Jewellery: Labret studs, straight barbells, captive bead rings, seamless rings, clickers."},
+    {"t": "b", "text": "Upper or stacked lobe"},
+    {"t": "p", "text": "Where: Higher on the lobe, or stacked above a standard lobe. How: 18G or 16G needle, spaced so it stays clear of the cartilage edge. Heals: 6\u201310 weeks. Jewellery: Flat-back labret studs, small hoops, micro barbells."},
+    {"t": "b", "text": "Helix (standard or forward)"},
+    {"t": "p", "text": "Where: Upper outer cartilage rim, or the front-facing rim above the tragus (forward). How: 16G (1.2 mm) hollow needle, square to the cartilage. Heals: 6\u201312 months. Jewellery: Flat-back labret studs to start; rings, clickers and circular barbells once healed."},
+    {"t": "b", "text": "Industrial (scaffold)"},
+    {"t": "p", "text": "Where: Two upper cartilage holes joined by one straight bar. How: Two 14G (1.6 mm) piercings lined up for one bar, done in one session. Heals: 9\u201312+ months. Jewellery: Straight industrial barbell, 14G."},
+    {"t": "b", "text": "Conch (inner or outer)"},
+    {"t": "p", "text": "Where: Cupped centre cartilage (inner), or the flat cartilage inside the outer rim (outer). How: 16G or 14G needle; thick cartilage. Heals: 9\u201312 months. Jewellery: Flat-back labret studs to start; large rings, clickers, circular barbells once healed."},
+    {"t": "b", "text": "Daith"},
+    {"t": "p", "text": "Where: Innermost cartilage fold just above the ear canal. How: 16G curved or straight needle through the crus of the helix. Heals: 9\u201312 months. Jewellery: Captive bead rings, seamless rings, clickers, curved barbells."},
+    {"t": "b", "text": "Rook"},
+    {"t": "p", "text": "Where: Antihelix ridge between the inner and outer conch. How: 16G curved needle, vertically through the ridge. Heals: 9\u201312 months. Jewellery: Curved barbells to start; small rings or clickers once healed."},
+    {"t": "b", "text": "Tragus and anti-tragus"},
+    {"t": "p", "text": "Where: Cartilage flap in front of the ear canal (tragus), or opposite it above the lobe (anti-tragus). How: 16G needle, with a receiving tube to protect the ear canal. Heals: 6\u201312 months. Jewellery: Flat-back labret studs (tragus), curved barbells (anti-tragus), small hoops once healed."},
+    {"t": "b", "text": "Snug"},
+    {"t": "p", "text": "Where: Inner cartilage ridge above the anti-tragus. How: 16G needle through dense cartilage; swells easily. Heals: 9\u201312+ months. Jewellery: Curved barbells; small rings once healed."},
+    {"t": "b", "text": "Flat"},
+    {"t": "p", "text": "Where: Flat cartilage between the helix rim and the rook or conch. How: 16G needle, square to the flat; depends on anatomy. Heals: 6\u201312 months. Jewellery: Flat-back labret studs with decorative tops."},
+    {"t": "b", "text": "Orbital"},
+    {"t": "p", "text": "Where: Two nearby ear piercings joined by one ring. How: Two 16G piercings spaced to match the ring\u2019s diameter. Often each is healed on a stud first. Heals: 6\u201312 months. Jewellery: Captive bead ring, seamless ring, clicker."},
+    {"t": "sub", "text": "Face and eyebrow"},
+    {"t": "b", "text": "Eyebrow"},
+    {"t": "p", "text": "Where: Vertical or slightly angled through the brow ridge, toward the outer end. How: 16G needle; kept to the outer brow, clear of the supraorbital nerve. Heals: 6\u20138 weeks. Jewellery: Curved barbells, captive bead rings, circular barbells."},
+    {"t": "b", "text": "Horizontal eyebrow and anti-eyebrow"},
+    {"t": "p", "text": "Where: Along the brow (horizontal), or high on the cheekbone at the outer eye (anti-eyebrow). How: 16G or 14G surface piercing; needs a flat-bottomed surface bar. Heals: 3\u20136+ months (surface piercings can take 6\u201312). Jewellery: Surface barbells (90-degree staple bars), dermal anchors."},
+    {"t": "b", "text": "Bridge (Erl)"},
+    {"t": "p", "text": "Where: Loose skin across the bridge of the nose between the eyes. How: 14G or 12G surface piercing; does not go through the nasal bone. Heals: 8\u201312 weeks. Jewellery: Straight or slightly curved barbells sized to avoid pressure."},
+    {"t": "b", "text": "Nostril"},
+    {"t": "p", "text": "Where: Crease or curve of the nostril wing. How: 18G (1.0 mm) or 20G (0.8 mm) needle, with a receiving tube inside the nostril. Heals: 4\u20136 months. Jewellery: Flat-back labret studs, nostril screws, L-bars; seamless rings once healed."},
+    {"t": "b", "text": "High nostril"},
+    {"t": "p", "text": "Where: Higher on the nostril, above the standard crease. How: 18G needle; thicker tissue needs a longer post. Heals: 6\u20139 months. Jewellery: Flat-back labret studs."},
+    {"t": "b", "text": "Septum"},
+    {"t": "p", "text": "Where: The thin \u201csweet spot\u201d just below the septal cartilage. How: 16G or 14G needle through the soft membrane, not the cartilage. Heals: 6\u20138 weeks. Jewellery: Circular barbells (horseshoes), captive bead rings, clickers, retainers."},
+    {"t": "b", "text": "Nasallang and rhino"},
+    {"t": "p", "text": "Where: Through both nostrils and the septum (nasallang), or vertical through the nose tip (rhino). How: Advanced: 14G or 12G needle; a lot of swelling. Heals: 9\u201312+ months. Jewellery: Straight barbell (nasallang), curved barbell (rhino)."},
+    {"t": "sub", "text": "Lip and mouth"},
+    {"t": "b", "text": "Labret and Ashley"},
+    {"t": "p", "text": "Where: Centre below the lower lip (labret), or straight through the centre of the lower lip (Ashley). How: 16G or 14G needle; the first post is long for swelling, then downsized. Heals: 6\u20138 weeks (Ashley can take longer). Jewellery: Flat-back labret studs to start; rings or circular barbells (labret only) once healed."},
+    {"t": "b", "text": "Vertical labret"},
+    {"t": "p", "text": "Where: In below the lower lip, out through the top of the lip. How: 16G needle; stays outside the mouth. Heals: 6\u20138 weeks. Jewellery: Curved barbells."},
+    {"t": "b", "text": "Monroe and Madonna"},
+    {"t": "p", "text": "Where: Off-centre above the upper lip (left Monroe, right Madonna). How: 16G needle through the lip into the mouth. Heals: 6\u201312 weeks. Jewellery: Flat-back labret studs."},
+    {"t": "b", "text": "Medusa (philtrum)"},
+    {"t": "p", "text": "Where: The dip in the centre of the upper lip, below the septum. How: 16G needle straight back; a flat disc protects the gums. Heals: 6\u201312 weeks. Jewellery: Flat-back labret studs."},
+    {"t": "b", "text": "Jestrum (vertical medusa)"},
+    {"t": "p", "text": "Where: In at the philtrum, out through the centre of the upper lip. How: 16G needle; stays outside the mouth. Heals: 6\u201310 weeks. Jewellery: Curved barbells."},
+    {"t": "b", "text": "Lip pairs"},
+    {"t": "p", "text": "Where: Snake, spider, angel, dolphin, cyber and canine bites: paired places around the upper and lower lips. How: Two to four 16G piercings in one sitting. Heals: 6\u201312 weeks. Jewellery: Flat-back labret studs; rings, circular barbells, clickers once healed."},
+    {"t": "b", "text": "Dahlia and cheek (dimple)"},
+    {"t": "p", "text": "Where: Corners of the mouth (dahlia), or the dimple area of the cheek. How: 16G or 14G needle. Cheeks risk the parotid salivary duct and scar easily. Heals: 3\u20136+ months. Jewellery: Long flat-back labret studs, downsized more than once."},
+    {"t": "b", "text": "Tongue"},
+    {"t": "p", "text": "Where: Vertical through the midline of the tongue. How: 14G or 12G needle, between the two lingual veins. Heals: 4\u20136 weeks. Jewellery: Straight barbells: about 19\u201322 mm to start, downsized to about 16 mm."},
+    {"t": "b", "text": "Venom and snake eyes"},
+    {"t": "p", "text": "Where: Paired vertical piercings either side of the midline (venom), or horizontal through the tip (snake eyes). How: 14G needles. Snake eyes joins two muscles and is hard on teeth and gums: many piercers won\u2019t do it. Heals: 6\u20138 weeks. Jewellery: Straight barbells (venom), curved barbell (snake eyes)."},
+    {"t": "b", "text": "Smiley, frowny and tongue web"},
+    {"t": "p", "text": "Where: Thin webs (frenula) inside the upper lip, lower lip, or under the tongue. How: 16G needle through thin tissue; often rejects or migrates. Heals: 4\u20136 weeks. Jewellery: Captive bead rings, circular barbells; curved barbells for the tongue web."},
+    {"t": "sub", "text": "Neck, torso and surface"},
+    {"t": "b", "text": "Nape and Madison"},
+    {"t": "p", "text": "Where: Back of the neck (nape), or the hollow at the front above the sternum (Madison). How: 14G surface needle or punch; lots of movement, so rejection is common. Heals: 6\u201312 months. Jewellery: Surface barbells, microdermal anchors."},
+    {"t": "b", "text": "Surface and dermal anchor"},
+    {"t": "p", "text": "Where: Flat skin anywhere: chest, hips, cheekbones, wrists. How: 14G needle (surface) or a 1.5\u20132 mm dermal punch or needle (single-point anchor). Heals: 1\u20133 months (dermals) to 6\u201312 months (surface). Jewellery: Surface barbells (staple bars); dermal anchors with threaded tops."},
+    {"t": "b", "text": "Nipple"},
+    {"t": "p", "text": "Where: Horizontal, vertical or angled through the base of the nipple. How: 14G or 12G needle, where the nipple meets the areola. Heals: 6\u201312+ months. Jewellery: Straight barbells to start; rings and clickers once healed."},
+    {"t": "b", "text": "Navel (standard or floating)"},
+    {"t": "p", "text": "Where: Top rim of the belly button; floating sits flat in a shallow navel. How: 14G needle; needs a clear upper ridge of skin. Heals: 6\u201312 months. Jewellery: Curved barbells; floating navel bars with a flat disc; rings once healed."},
+    {"t": "b", "text": "Christina and corset"},
+    {"t": "p", "text": "Where: Vertical through the upper mons pubis (Christina), or paired rows down the back (corset). How: 14G or 12G needles. Corsets are temporary play piercings. Heals: 6\u20139 months (Christina); can take up to a year. Jewellery: Surface bars or long curved barbells (Christina); rings with ribbon (corset)."},
+    {"t": "sub", "text": "Genital"},
+    {"t": "b", "text": "VCH and HCH (clitoral hood)"},
+    {"t": "p", "text": "Where: Vertical or horizontal through the hood over the clitoris. How: 14G or 12G needle, with a receiving tube. Heals: 4\u20138 weeks. Jewellery: Curved barbells, captive bead rings, circular barbells."},
+    {"t": "b", "text": "Triangle and Isabella"},
+    {"t": "p", "text": "Where: Horizontal behind the clitoral shaft (triangle), or deep vertical beneath it (Isabella). How: Advanced and anatomy-dependent, 12G or 10G. The Isabella is rarely done because of nerve risk. Heals: 2\u20134 months. Jewellery: Rings and circular barbells (triangle); barbells (Isabella)."},
+    {"t": "b", "text": "Inner and outer labia"},
+    {"t": "p", "text": "Where: Through the labia minora (inner) or majora (outer). How: 14G to 10G needles; outer takes longer. Heals: 4\u20136 weeks (inner), 2\u20133 months (outer). Jewellery: Captive bead rings, circular barbells, curved barbells."},
+    {"t": "b", "text": "Princess Albertina and fourchette"},
+    {"t": "p", "text": "Where: Through the urethra out the top of the vaginal opening (Albertina), or the rear rim of the vulva (fourchette). How: 14G or 12G; anatomy-dependent. Heals: 4\u20138 weeks. Jewellery: Captive bead rings, curved barbells."},
+    {"t": "b", "text": "Prince Albert and reverse PA"},
+    {"t": "p", "text": "Where: In at the urethra, out the underside (PA) or the top of the glans (reverse PA). How: 12G to 8G needle with a urethral receiving tube. The reverse PA goes through the glans. Heals: 4\u20138 weeks (PA), 6\u201312 months (reverse PA). Jewellery: Captive bead rings, circular barbells, curved barbells."},
+    {"t": "b", "text": "Ampallang and apadravya"},
+    {"t": "p", "text": "Where: Horizontal (ampallang) or vertical (apadravya) through the glans. How: 12G to 8G needle through dense tissue; bleeds a lot. Heals: 6\u201312 months. Jewellery: Straight barbells."},
+    {"t": "b", "text": "Frenum, lorum, dydoe, hafada and guiche"},
+    {"t": "p", "text": "Where: Under the shaft (frenum), at its base (lorum), the rim of the glans (dydoe), scrotum (hafada), perineum (guiche). How: 14G to 10G needles through loose skin; frenums are often done as ladders. Heals: 6\u201310 weeks (dydoe up to 3 months). Jewellery: Straight, curved and circular barbells, captive bead rings."},
+    {"t": "sub", "text": "Hands and feet"},
+    {"t": "b", "text": "Finger and toe webbing"},
+    {"t": "p", "text": "Where: Thin skin between two fingers or toes. How: 16G or 14G needle; snags, gets infected and rejects easily. Heals: 2\u20133 months (rarely permanent). Jewellery: Curved barbells, small surface bars."},
+    {"t": "b", "text": "Wrist and ankle surface"},
+    {"t": "p", "text": "Where: Top of the wrist or the outer ankle. How: 14G surface needle or dermal punch; lots of rubbing, so they rarely last. Heals: 3\u20136 months. Jewellery: Surface barbells, microdermal anchors."},
+    {"t": "p", "text": "A starting guide: check it against the rules where you work. {artist} \u00b7 {studio}"}
   ] }
 ];
-async function pcSeedForms() { if (Settings.get('pc_forms2') === '1' || typeof dzLayouts !== 'function') return; await Settings.set('pc_forms2', '1');
-  try { if (await DB.one(`SELECT 1 AS x FROM app_meta WHERE key = 'forms_pc2'`)) return; await FF.seed();   /* the usual starters first, so they aren't held back */
-    for (const t of dzLayouts('form').filter(t => t.make?.pc)) { await DZF.load('Inter').catch(() => {}); const doc = dzNew('form', t, 'paper'); await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [t.name, 'form', JSON.stringify(doc)]); }
-    await DB.run(`INSERT INTO app_meta VALUES ('forms_pc2', '1')`); } catch (e) { await Settings.set('pc_forms2', ''); } }
+async function pcSeedForms() { if (typeof dzLayouts !== 'function') return;   /* each batch once: 1 consent and aftercare, 2 the piercing guide */
+  for (const [n, set, meta] of [[1, 'pc_forms2', 'forms_pc2'], [2, 'pc_forms3', 'forms_pc3']]) { if (Settings.get(set) === '1') continue; await Settings.set(set, '1');
+    try { if (await DB.one(`SELECT 1 AS x FROM app_meta WHERE key = ?`, [meta])) continue; await FF.seed();   /* the usual starters first, so they aren't held back */
+      for (const t of dzLayouts('form').filter(t => t.make?.pc === n)) { await DZF.load('Inter').catch(() => {}); const doc = dzNew('form', t, 'paper'); await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [t.name, 'form', JSON.stringify(doc)]); }
+      await DB.run(`INSERT INTO app_meta VALUES (?, '1')`, [meta]); } catch (e) { await Settings.set(set, ''); } } }
 const SCHEMA_VERSION = MIGRATIONS.length;
 
 async function migrate() {
@@ -13220,6 +13322,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 603, when: '2026-12-02T20:00', added: [
+    'Piercing guide: a new starter in Forms › Other forms. Every piercing from head to toe, with where it goes, how it’s done, healing time and the jewellery that suits it, plus a gauge to millimetre chart and safe first jewellery. Print it, share it as a PDF or change it in Design.',
+    'Piercing loyalty wording: “got tattooed” now reads “got pierced”.'],
+    test: ['With piercing on, open Forms and find Piercing guide under Other forms. Print it or save a PDF.'] },
   { build: 602, when: '2026-12-02T18:00', added: [
     'Piercing loyalty: its own program in Piercing › Loyalty, set up like the tattoo one. Piercings earn and use piercing rewards; product rewards come from piercing supplies, never jewellery. Jewellery sold on its own and jewellery changes are left out.',
     'Piercing vouchers: their own program in Piercing › Vouchers, with their own settings, codes, cards and guide. A piercing booking offers only piercing vouchers, and Piercing stats and day end count them.',
@@ -14166,7 +14272,7 @@ const lyOf = (kind) => BOOKING_KINDS[kind]?.pc ? LYS_PC : LYS_TAT;
 /* tattoo wording turned to piercing for the piercing program's terms, summary and guide */
 /* (the never-mixed sentence in the terms names both on purpose, so it's left as written) */
 const pcWords = (t) => String(t).split(/((?:Piercing|Tattoo) (?:rewards|vouchers) are for (?:piercings|tattoos) only:[^.]*\.)/).map((p, i) => i % 2 ? p
-  : p.replace(/\bTattoos\b/g, 'Piercings').replace(/\btattoos\b/g, 'piercings').replace(/\bTattoo\b/g, 'Piercing').replace(/\btattoo\b/g, 'piercing')).join('');
+  : p.replace(/\btattooed\b/g, 'pierced').replace(/\bTattooed\b/g, 'Pierced').replace(/\btattooing\b/g, 'piercing').replace(/\bTattooing\b/g, 'Piercing').replace(/\bTattoos\b/g, 'Piercings').replace(/\btattoos\b/g, 'piercings').replace(/\bTattoo\b/g, 'Piercing').replace(/\btattoo\b/g, 'piercing')).join('');
 const lyw = (t) => LYS.pc ? pcWords(t) : t;
 const vyw = (t) => VYS.pc ? pcWords(t) : t;
 const ivWith = async (S, f) => { const o = IVS; IVS = S; try { return await f(); } finally { IVS = o; } };

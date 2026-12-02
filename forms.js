@@ -104,6 +104,7 @@ const dzFieldNew = (ft, o = {}) => ({ id: dzId(), t: 'field', ft, keep: false, l
 function ffFromBlocks(tpl, W, H) {
   // One page if the text stays readable (about 8.5pt at the least), otherwise two at the largest size that fits.
   const steps = [1, 0.95, 0.9, 0.85, 0.8, 0.77], small = [0.74, 0.7, 0.66, 0.62, 0.58];
+  if (tpl.kind === 'guide') return ffLay(tpl, W, H, 0.8).out;   /* a long reference: as many pages as it takes, kept readable */
   for (const k of steps) { const r = ffLay(tpl, W, H, k); if (r.pages === 1) return r.out; }
   for (const k of steps) { const r = ffLay(tpl, W, H, k); if (r.pages <= 2) return r.out; }
   for (const k of small) { const r = ffLay(tpl, W, H, k); if (r.pages <= 2) return r.out; }
@@ -118,6 +119,7 @@ function ffLay(tpl, W, H, k) {
   for (const b of tpl.blocks) {
     if (b.t === 'h') text(b.text, 100 * k, { font: '@1', al: 'center', c: '@accent' }, 24 * k);
     else if (b.t === 'sub') { y += 18 * k; text(b.text, 56 * k, { b: 1, c: '@accent' }, 12 * k, 120 * k); }
+    else if (b.t === 'b') text(b.text, 48 * k, { b: 1 }, 2 * k, 90 * k);
     else if (b.t === 'p') text(b.text, 46 * k, {}, 12 * k);
     else if (b.t === 'li') text('•  ' + b.text, 46 * k, {}, 8 * k);
     else { const ft = b.t === 'check' ? 'check' : b.t === 'choice' ? 'radio' : 'text';
@@ -136,6 +138,7 @@ DZ_TEMPLATES.form = [
   /* piercing's starters: in the list for anyone, but only added to Forms when piercing is on (pcSeedForms) */
   ['Piercing consent', Object.assign(ffTpl(() => PC_TEMPLATES[0], 'consent'), { pc: 1 })],
   ['Piercing aftercare', Object.assign(ffTpl(() => PC_TEMPLATES[1], 'aftercare'), { pc: 1 })],
+  ['Piercing guide', Object.assign(ffTpl(() => PC_TEMPLATES[2], 'other'), { pc: 2 })],
   /* A booking request: text boxes, a date, a paragraph box and a tick box laid out around a price table. */
   ['Booking request', Object.assign((W, H) => { const m = W * 0.08, cw = W - 2 * m, s = W * 0.018, half = cw * 0.48, x2 = m + cw * 0.52, out = []; let y = H * 0.05;
     out.push(dzLogo(m, y, W * 0.14, W * 0.14), dzT('Booking request', m + W * 0.18, y + W * 0.01, cw - W * 0.18, W * 0.045, { font: '@1' }),
