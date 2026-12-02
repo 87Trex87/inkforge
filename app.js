@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 601;
+const APP_BUILD = 602;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -473,7 +473,34 @@ const MIGRATIONS = [
    ALTER TABLE bookings ADD COLUMN pc_used INTEGER NOT NULL DEFAULT 0;`,
   /* Portfolio: a piercing (pc 1) is client work like a tattoo (kind 'tattoo', so it links to the client), kept in its
      own Piercing section and out of the tattoo lists */
-  `ALTER TABLE portfolio_items ADD COLUMN pc INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE portfolio_items ADD COLUMN pc INTEGER NOT NULL DEFAULT 0;`,
+  /* Piercing loyalty: its own rewards, never mixed with tattoo ones. The same columns in the same order as
+     loyalty_rewards, so the client page can list both. */
+  `CREATE TABLE pc_loyalty_rewards (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+     kind TEXT NOT NULL DEFAULT 'pct', value REAL NOT NULL DEFAULT 0, code TEXT,
+     src TEXT, from_client INTEGER REFERENCES clients(id) ON DELETE SET NULL, from_booking INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+     issued_at TEXT NOT NULL DEFAULT (date('now')), expires_at TEXT,
+     status TEXT NOT NULL DEFAULT 'open', used_booking INTEGER REFERENCES bookings(id) ON DELETE SET NULL, used_at TEXT,
+     passed_from INTEGER REFERENCES clients(id) ON DELETE SET NULL, note TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     item_id INTEGER, item_name TEXT, alt_id INTEGER, alt_name TEXT, tier TEXT, prog TEXT, sent_at TEXT,
+     deleted_at TEXT, del_reason TEXT, del_prev TEXT, remind_days INTEGER);
+   CREATE INDEX idx_pcloy_client ON pc_loyalty_rewards (client_id);
+   CREATE INDEX idx_pcloy_from ON pc_loyalty_rewards (from_booking);`,
+  /* Piercing vouchers: their own, never mixed with tattoo ones. The same columns in the same order as vouchers. */
+  `CREATE TABLE pc_vouchers (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     code TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'gift', amount REAL NOT NULL DEFAULT 0, balance REAL,
+     client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, from_name TEXT, from_client INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+     anon INTEGER NOT NULL DEFAULT 0, message TEXT, pass INTEGER NOT NULL DEFAULT 0, quote_id INTEGER, about TEXT,
+     status TEXT NOT NULL DEFAULT 'unpaid', paid_at TEXT, paid_amount REAL, pay_method TEXT,
+     issued_at TEXT NOT NULL DEFAULT (datetime('now')), months INTEGER, expires_at TEXT, sent_at TEXT,
+     parent_id INTEGER REFERENCES pc_vouchers(id) ON DELETE SET NULL, passed_from INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+     used_booking INTEGER REFERENCES bookings(id) ON DELETE SET NULL, used_at TEXT, used_amount REAL, left_to TEXT, left_amount REAL,
+     prog TEXT, deleted_at TEXT, del_reason TEXT, del_prev TEXT, left_studio REAL, remind_days INTEGER);
+   CREATE INDEX idx_pcvou_client ON pc_vouchers (client_id);`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -481,12 +508,12 @@ const CLIENT_CATS = ['Client', 'Supporter', 'Supplier', 'Service'];   /* Support
 /* Booking types. ink: shows the tattoo fields (placement, size, quote, deposit, references). */
 const BOOKING_KINDS = {
   tattoo: { label: 'Tattoo', ink: true }, consult: { label: 'Consultation', ink: true }, touchup: { label: 'Touch-up', ink: true },
-  piercing: { label: 'Piercing', pc: true }, pccheck: { label: 'Piercing check-up', pc: true },
+  piercing: { label: 'Piercing', pc: true }, pccheck: { label: 'Piercing check-up', pc: true }, jewel: { label: 'Jewellery change', pc: true },
   followup: { label: 'Follow-up' }, hold: { label: 'Hold' }, meeting: { label: 'Meeting' }, leave: { label: 'Leave' }, other: { label: 'Other' }
 };
 // Kinds that can be marked completed (and so count in Stats, get a receipt and a follow-up).
 const DONE_KINDS = ['tattoo', 'touchup'];   /* tattoo Stats and Day end count these only, so piercings stay out */
-const FIN_KINDS = [...DONE_KINDS, 'piercing'];
+const FIN_KINDS = [...DONE_KINDS, 'piercing', 'jewel'];   /* jewel: a jewellery change or jewellery bought on its own: no rewards or vouchers */
 const TAT_SQL = (t = '') => `${t}kind IN (${DONE_KINDS.map(k => `'${k}'`).join(', ')})`;   /* tattoo work only, in SQL (t: a table alias with its dot) */   /* can be marked done and paid */
 /* The booking types this workspace offers: piercing ones where piercing is on, tattoo ones except in a piercing-only
    workspace (cur: a booking's own type always shows) */
@@ -1183,6 +1210,7 @@ const pcHome = () => deskGroup('Clients and bookings', [deskApp('book', 'Book', 
   + deskGroup('Jewellery and supplies', [deskApp('stock', 'Piercing stock', 'pc-stock'), deskApp('stock', 'Stock take', 'pc-take')])
   + deskGroup('Consent and aftercare', [deskApp('forms', 'Forms', 'forms'), deskApp('forms', 'Aftercare sheets', 'pc-care')])
   + deskGroup('Earnings', [deskApp('stats', 'Piercing stats', 'pc-stats'), deskApp('stats', 'Day end', 'pc-dayend')])
+  + deskGroup('Rewards and vouchers', [deskApp('loyalty', 'Loyalty', 'pc-loyalty'), deskApp('voucher', 'Vouchers', 'pc-vouchers')])
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio')]);
 const deskGroup = (label, apps) => `<div class="mgrp">${label}</div><div class="home-apps">${apps.join('')}</div>`;
 const studioGroups = (draw = true) => (draw ? deskGroup('Draw', DRAW_APPS.filter(a => !wsHidden(a[3])).map(([i, t, , g]) => deskApp(i, t, g))) : '')
@@ -1358,26 +1386,28 @@ const VIEWS = {
       $('#c-avsend')?.addEventListener('click', () => openAvailability(c.id));
       /* Referrals: how they found you, whom they brought in, and what that's earned */
       /* what they hold: open loyalty rewards and vouchers (and vouchers they bought for others), with links to each section */
-      { const lr = await DB.all(`SELECT * FROM loyalty_rewards WHERE client_id = ? AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now')) ORDER BY expires_at`, [c.id]);
-        const vh = await DB.all(`SELECT * FROM vouchers WHERE client_id = ? AND status IN ('open', 'unpaid') AND (expires_at IS NULL OR expires_at >= date('now')) ORDER BY expires_at`, [c.id]);
-        const vb = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.from_client = ? AND v.status != 'deleted' ORDER BY v.issued_at DESC LIMIT 5`, [c.id]);
+      { const LQ = (t, pc, w) => `SELECT *, ${pc} AS pcp FROM ${t} WHERE client_id = ? AND ${w}`, both = (w, o = '') => `${LQ('loyalty_rewards', 0, w)} UNION ALL ${LQ('pc_loyalty_rewards', 1, w)}${o}`;   /* both programs, each reward marked with its own */
+        const lr = await DB.all(both(`status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, ' ORDER BY expires_at'), [c.id, c.id]);
+        const VQ = (w, o = '') => `SELECT *, 0 AS pcp FROM vouchers WHERE ${w} UNION ALL SELECT *, 1 AS pcp FROM pc_vouchers WHERE ${w}${o}`;   /* both programs */
+        const vh = await DB.all(VQ(`client_id = ? AND status IN ('open', 'unpaid') AND (expires_at IS NULL OR expires_at >= date('now'))`, ' ORDER BY expires_at'), [c.id, c.id]);
+        const vb = await DB.all(`SELECT x.*, h.first_name, h.last_name FROM (${VQ(`from_client = ? AND status != 'deleted'`)}) x LEFT JOIN clients h ON h.id = x.client_id ORDER BY x.issued_at DESC LIMIT 5`, [c.id, c.id]);
         const pe = $('#c-perks'), till = (d) => d ? ' \u00b7 until ' + fmtDay(d) : '';
         /* their history with rewards and vouchers: each one's steps (earned or bought, sent, used, ran out, cancelled),
            newest first */
         const ev = [], d10 = (t) => String(t || '').slice(0, 10), today = ymd(new Date());
-        for (const r of await DB.all(`SELECT * FROM loyalty_rewards WHERE client_id = ? AND status != 'deleted'`, [c.id])) { const w = `${Loy.rLabel(r)} reward${r.code ? ' ' + r.code : ''}`;
+        for (const r of await DB.all(both(`status != 'deleted'`), [c.id, c.id])) { const w = `${Loy.rLabel(r)} ${r.pcp ? 'piercing ' : ''}reward${r.code ? ' ' + r.code : ''}`;
           ev.push([d10(r.issued_at), `${w} earned`]); if (r.sent_at) ev.push([d10(r.sent_at), `${w} sent`]); if (r.used_at) ev.push([d10(r.used_at), `${w} used`]);
           if (r.status === 'void') ev.push([d10(r.used_at || r.sent_at || r.issued_at), `${w} cancelled${r.del_reason ? ': ' + r.del_reason : ''}`]); else if (!r.used_at && r.expires_at && r.expires_at < today) ev.push([r.expires_at, `${w} ran out unused`]); }
-        for (const v of await DB.all(`SELECT * FROM vouchers WHERE client_id = ? AND status != 'deleted'`, [c.id])) { const w = `${money(+v.amount)} voucher ${v.code}`;
+        for (const v of await DB.all(VQ(`client_id = ? AND status != 'deleted'`), [c.id, c.id])) { const w = `${money(+v.amount)} ${v.pcp ? 'piercing ' : ''}voucher ${v.code}`;
           ev.push([d10(v.issued_at), `${w} made${v.from_name ? ' (from ' + v.from_name + ')' : ''}`]); if (v.paid_at) ev.push([d10(v.paid_at), `${w} paid${v.pay_method ? ' by ' + v.pay_method : ''}`]); if (v.sent_at) ev.push([d10(v.sent_at), `${w} sent`]);
           if (v.used_at) ev.push([d10(v.used_at), `${w} used${+v.used_amount ? ': ' + money(+v.used_amount) : ''}`]);
           if (v.status === 'void') ev.push([d10(v.used_at || v.sent_at || v.paid_at || v.issued_at), `${w} cancelled${v.del_reason ? ': ' + v.del_reason : ''}`]); else if (!v.used_at && v.expires_at && v.expires_at < today) ev.push([v.expires_at, `${w} ran out unused`]); }
         ev.sort((a, b) => b[0].localeCompare(a[0]));
         const histHtml = ev.length ? `<div class="lbl" style="margin-top:8px">History</div>${ev.slice(0, 12).map(([d, t]) => `<div class="stat"><span>${esc(t)}</span><span class="muted">${esc(fmtDay(d))}</span></div>`).join('')}${ev.length > 12 ? `<p class="muted" style="font-size:12px;margin:4px 0 0">${ev.length - 12} older in Loyalty and Vouchers.</p>` : ''}` : '';
         if (pe && (lr.length || vh.length || vb.length || ev.length)) pe.innerHTML = `<div class="card"><h2>Rewards and vouchers</h2>
-          ${lr.map(r => `<a class="stat" href="#loyalty"><span>${esc(Loy.rLabel(r))} <span class="muted">${esc(r.code || '')}${till(r.expires_at)}</span></span><span class="chip">Reward</span></a>`).join('')}
-          ${vh.map(v => `<a class="stat" href="#vouchers"><span>${money(Vou.bal(v))} voucher <span class="muted">${esc(v.code)}${v.status === 'unpaid' ? ' \u00b7 awaiting payment' : till(v.expires_at)}</span></span><span class="chip">Voucher</span></a>`).join('')}
-          ${vb.length ? `<div class="lbl" style="margin-top:8px">Vouchers they bought</div>${vb.map(v => `<a class="stat" href="#vouchers"><span>${money(v.amount)} for ${esc(nameOr(v) || 'anyone with the card')}</span><span class="muted">${esc(Vou.state(v) === 'used' ? 'Used' : Vou.state(v) === 'unpaid' ? 'Awaiting payment' : 'Open')}</span></a>`).join('')}` : ''}${histHtml}</div>`; }
+          ${lr.map(r => `<a class="stat" href="#${r.pcp ? 'pc-loyalty' : 'loyalty'}"><span>${esc(Loy.rLabel(r))} <span class="muted">${esc(r.code || '')}${till(r.expires_at)}</span></span><span class="chip">${r.pcp ? 'Piercing reward' : 'Reward'}</span></a>`).join('')}
+          ${vh.map(v => `<a class="stat" href="#${v.pcp ? 'pc-vouchers' : 'vouchers'}"><span>${money(Vou.bal(v))} ${v.pcp ? 'piercing ' : ''}voucher <span class="muted">${esc(v.code)}${v.status === 'unpaid' ? ' \u00b7 awaiting payment' : till(v.expires_at)}</span></span><span class="chip">${v.pcp ? 'Piercing voucher' : 'Voucher'}</span></a>`).join('')}
+          ${vb.length ? `<div class="lbl" style="margin-top:8px">Vouchers they bought</div>${vb.map(v => `<a class="stat" href="#${v.pcp ? 'pc-vouchers' : 'vouchers'}"><span>${money(v.amount)}${v.pcp ? ' piercing' : ''} for ${esc(nameOr(v) || 'anyone with the card')}</span><span class="muted">${esc(Vou.state(v) === 'used' ? 'Used' : Vou.state(v) === 'unpaid' ? 'Awaiting payment' : 'Open')}</span></a>`).join('')}` : ''}${histHtml}</div>`; }
       { const G = await refGraph(), up = G.byId.get(c.referred_by), down = refDesc(G, c.id), direct = down.filter(x => x.d === 1), re = $('#c-refs');
         const sum = (L) => L.reduce((t, x) => { const e = G.earn.get(x.c.id); return { s: t.s + (e?.s || 0), n: t.n + (e?.n || 0) }; }, { s: 0, n: 0 }), all = sum(down), dir = sum(direct);
         const src = up ? `<a href="#client/${up.id}" style="color:var(--teal)">${esc(fullName(up))}</a>${c.ref_note ? ` <span class="muted">(${esc(c.ref_note)})</span>` : ''}` : refSrcText(c) ? esc(refSrcText(c)) : '';
@@ -1838,28 +1868,29 @@ const VIEWS = {
       /* Loyalty rewards the client can use on this tattoo: one at a time, or several percentage ones together when
          the program allows; the price paid drops by what they take off. */
       const loySel = new Set(); let loyRows = [], loyFirst = true;
-      const loyPrice = () => +(f.elements.quote?.value || b.quote || 0);
+      const loyPrice = () => +(f.elements[BOOKING_KINDS[kind]?.pc ? 'pc_price' : 'quote']?.value || b.quote || 0);
       const loyOff = () => Loy.off(loyRows.filter(r => loySel.has(r.id)), loyPrice());
       const loyDraw = async () => { const el = $('#b-loy'); if (!el) return;
-        loyRows = clientId && kind === 'tattoo' ? await Loy.usable(clientId, b.id) : [];
+        LYS = lyOf(kind); loyRows = clientId && (kind === 'tattoo' || kind === 'piercing') && Loy.on() ? await Loy.usable(clientId, b.id) : [];
         if (loyFirst) { loyRows.filter(r => b.id && r.used_booking === b.id).forEach(r => loySel.add(r.id)); loyFirst = false; }
         for (const id of [...loySel]) if (!loyRows.some(r => r.id === id)) loySel.delete(id);
-        const claim = clientId && kind === 'tattoo' && (Loy.on() || Vou.on()) ? `<div class="row b-loy-code" style="gap:6px;margin-top:6px"><input class="in" id="b-loy-code" placeholder="Reward or voucher code" autocomplete="off" style="max-width:200px;text-transform:uppercase"><button type="button" class="btn small" id="b-loy-claim" data-tip="A reward card made for anyone: its code puts it on this client">Use a card</button></div>` : '';
+        VYS = vyOf(kind); const claim = clientId && (kind === 'tattoo' || kind === 'piercing') && (Loy.on() || Vou.on()) ? `<div class="row b-loy-code" style="gap:6px;margin-top:6px"><input class="in" id="b-loy-code" placeholder="Reward or voucher code" autocomplete="off" style="max-width:200px;text-transform:uppercase"><button type="button" class="btn small" id="b-loy-claim" data-tip="A reward card made for anyone: its code puts it on this client">Use a card</button></div>` : '';
         if (!loyRows.length) { el.innerHTML = claim ? `<div class="field b-loy"><span class="lbl">Loyalty rewards ${help('Got a reward card made for anyone? Enter its code to use it on this tattoo.')}</span>${claim}</div>` : ''; return; }
         const off = loyOff();
         el.innerHTML = `<div class="field b-loy"><span class="lbl">Loyalty rewards ${help('Rewards this client holds. Tick the ones used on this tattoo; the price paid goes down by what they take off.')}</span>
           ${loyRows.map(r => `<label class="toggle"><input type="checkbox" data-bloy="${r.id}" ${loySel.has(r.id) ? 'checked' : ''}><span><b>${esc(Loy.rLabel(r))}</b>${Loy.old(r) ? ' <span class="loy-old" data-tip="Earned under an older version of your loyalty program: it keeps the rules it was earned under">older program</span>' : ''} <span class="muted">${esc(r.code || '')}${r.expires_at ? ' · until ' + esc(fmtDay(r.expires_at)) : ''}</span></span></label>`).join('')}
           ${loySel.size ? `<div class="muted" style="font-size:13px">Takes off ${money(off)}: ${money(Math.max(0, loyPrice() - off))} instead of ${money(loyPrice())}.</div>` : ''}${claim}</div>`; };
       $('#b-loy')?.addEventListener('click', async (e) => { if (!e.target.closest('#b-loy-claim')) return; const code = ($('#b-loy-code')?.value || '').trim().toUpperCase(); if (!code) return toast('Type the code on their card.');
-        const lx = await DB.one(`SELECT * FROM loyalty_rewards WHERE upper(code) = ? AND status = 'void' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);   /* a cancelled reward: why, and the choice */
+        LYS = lyOf(kind); const lx = await DB.one(`SELECT * FROM ${LYS.t} WHERE upper(code) = ? AND status = 'void' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);   /* a cancelled reward: why, and the choice */
         if (lx) { if (!await loyReinstate(lx)) return; if (lx.client_id && lx.client_id !== clientId) return toast('Reinstated. It belongs to another client: use it on their booking.', 3200); if (lx.client_id === clientId) { loyDraw(); return toast('Reinstated: tick it to use it.', 2200); } }
-        const r = await DB.one(`SELECT id FROM loyalty_rewards WHERE upper(code) = ? AND client_id IS NULL AND prog LIKE '%"anyone":true%' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);
-        if (!r) { const cx = await DB.one(`SELECT * FROM vouchers WHERE upper(code) = ? AND status = 'void'`, [code]);   /* a cancelled voucher: why, and the choice */
+        const r = await DB.one(`SELECT id FROM ${LYS.t} WHERE upper(code) = ? AND client_id IS NULL AND prog LIKE '%"anyone":true%' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [code]);
+        VYS = vyOf(kind);   /* a piercing takes piercing vouchers only, a tattoo tattoo ones */
+        if (!r) { const cx = await DB.one(`SELECT * FROM ${VYS.t} WHERE upper(code) = ? AND status = 'void'`, [code]);   /* a cancelled voucher: why, and the choice */
           if (cx) { if (!await vouReinstate(cx)) return; if (cx.client_id && cx.client_id !== clientId) return toast('Reinstated. It belongs to another client: use it on their booking.', 3200); }
-          const v = await DB.one(`SELECT id FROM vouchers WHERE upper(code) = ? AND (client_id IS NULL OR client_id = ?) AND status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code, clientId]);
-          if (!v) return toast('No open reward card or voucher for anyone has that code.', 2600);
-          await DB.run('UPDATE vouchers SET client_id = ? WHERE id = ?', [clientId, v.id]); toast('The voucher is now theirs: tick it to use it.', 2400); Dirty.set(true); return vouDraw(); }
-        await DB.run('UPDATE loyalty_rewards SET client_id = ? WHERE id = ?', [clientId, r.id]); toast('The card is now theirs: tick it to use it.', 2400); Dirty.set(true); loyDraw(); });
+          const v = await DB.one(`SELECT id FROM ${VYS.t} WHERE upper(code) = ? AND (client_id IS NULL OR client_id = ?) AND status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`, [code, clientId]);
+          if (!v) return toast(kind === 'piercing' ? 'No open piercing reward or voucher has that code. Tattoo rewards and vouchers can\u2019t be used on piercings.' : 'No open reward card or voucher for anyone has that code.', 3200);
+          await DB.run(`UPDATE ${VYS.t} SET client_id = ? WHERE id = ?`, [clientId, v.id]); toast('The voucher is now theirs: tick it to use it.', 2400); Dirty.set(true); return vouDraw(); }
+        await DB.run(`UPDATE ${LYS.t} SET client_id = ? WHERE id = ?`, [clientId, r.id]); toast('The card is now theirs: tick it to use it.', 2400); Dirty.set(true); loyDraw(); });
       $('#b-loy')?.addEventListener('change', (e) => { const id = +e.target.dataset.bloy; if (!id) return; const r = loyRows.find(x => x.id === id), c = Loy.cfg();
         const before = loyOff();
         if (e.target.checked) { const sel0 = [...loySel].map(i => loyRows.find(x => x.id === i)).filter(Boolean), canStack = (x) => x.kind === 'pct' && Loy.snap(x).stack;
@@ -1876,7 +1907,7 @@ const VIEWS = {
       const vouHave = () => vouRows.filter(v => vouSel.has(v.id)).reduce((t, v) => t + Vou.had(v), 0);
       const vouOff = () => Math.min(vouHave(), vouDue());
       const vouDraw = async () => { const el = $('#b-vou'); if (!el) return;
-        vouRows = clientId && kind === 'tattoo' ? await DB.all(`SELECT * FROM vouchers WHERE client_id = ? AND ((status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))) OR used_booking = ?)`, [clientId, b.id || -1]) : [];
+        VYS = vyOf(kind); vouRows = clientId && (kind === 'tattoo' || kind === 'piercing') && Vou.on() ? await DB.all(`SELECT * FROM ${VYS.t} WHERE client_id = ? AND ((status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))) OR used_booking = ?)`, [clientId, b.id || -1]) : [];
         if (vouFirst) { vouRows.filter(v => b.id && v.used_booking === b.id).forEach(v => vouSel.add(v.id)); vouFirst = false; vouKey0 = vouKey(); }
         for (const id of [...vouSel]) if (!vouRows.some(v => v.id === id)) vouSel.delete(id);
         if (!vouRows.length) { el.innerHTML = ''; return; }
@@ -1938,7 +1969,7 @@ const VIEWS = {
         if (bid) await DB.run(`UPDATE bookings SET ${cols.split(', ').map(c => c + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...vals, bid]);
         else { await DB.run(`INSERT INTO bookings (${cols}) VALUES (${vals.map(() => '?').join(', ')})`, vals); bid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
         /* jewellery: off the piercing stock once when the piercing is done, back on if it's undone, swapped or the type changes */
-        { const now = done && kind === 'piercing' && pcItem ? pcItem : null, was = b.pc_used ? b.pc_item : null;
+        { const now = done && (kind === 'piercing' || kind === 'jewel') && pcItem ? pcItem : null, was = b.pc_used ? b.pc_item : null;
           if (now !== was) { const ops = [];
             if (was) ops.push({ sql: `UPDATE pc_items SET qty = qty + 1, updated_at = datetime('now') WHERE id = ?`, params: [was] });
             if (now) { const it = await DB.one('SELECT name, batch FROM pc_items WHERE id = ?', [now]);
@@ -1953,11 +1984,12 @@ const VIEWS = {
         if (!b.id && fromQuote?.quoteId) await DB.run('UPDATE quotes SET booking_id = ? WHERE id = ?', [bid, fromQuote.quoteId]);
         if (done) await DB.run(`UPDATE quotes SET completed = 1, updated_at = datetime('now') WHERE booking_id = ? AND completed = 0`, [bid]);
         if (d.notify) { await Settings.set('notify_lead', String(+d.notify_min || 60)); Notif.ask(); } Notif.plan();
+        LYS = lyOf(kind); VYS = vyOf(kind);   /* the rewards and vouchers this booking's type uses and earns */
         if (loySel.size || b.loy_off != null) await Loy.use(bid, done ? [...loySel] : [], loyOff());
         if ((vouSel.size || b.vou_off != null) && !(done && b.completed && vouKey() === vouKey0)) { const lo = Math.round((vouHave() - vouDue()) * 100) / 100, P = Vou.cfg();
           const choice = done && vouSel.size && lo > (+P.split || 0) ? await vouSplitPick(lo, P) : null;
           b.vou_off = await Vou.use(bid, done ? [...vouSel] : [], vouDue(), choice) || null; }
-        await Loy.done(bid, done);
+        await Loy.done(bid, done); if (b.kind && lyOf(b.kind) !== LYS) await lyWith(lyOf(b.kind), () => Loy.done(bid, false));   /* the type changed: what the old type earned goes */
         if (!b.id) { b.id = bid; }
         Object.assign(b, { completed: done ? 1 : 0, paid: done ? num(d.paid) : null, time_min: vals[14], pay_method: done ? payMethod : null, client_id: clientId,
           description: vals[3], placement: vals[4], size: vals[5], start_at: vals[1] });
@@ -2630,9 +2662,9 @@ const VIEWS = {
     title: () => 'New reward',
     render: () => '<form id="ln-form" class="card pro" autocomplete="off"></form>',
     async mount() {
-      if (!Loy.on()) { location.hash = 'loyalty'; return; }
+      if (!Loy.on()) { location.hash = LYS.r.list; return; }
       const f = $('#ln-form'), c = Loy.cfg(), cur = esc(Settings.get('currency') || '');
-      const inv = await DB.all('SELECT id, name, qty FROM inventory_items WHERE active = 1 ORDER BY name COLLATE NOCASE');
+      const inv = await DB.all(`SELECT id, name, qty FROM ${LYS.it} WHERE active = 1${LYS.nojew} ORDER BY name COLLATE NOCASE`);
       const LOY_NOTE_MAX = 160;   /* a personal message: a line or two on the card */
       const S = { note: '', off: new Set(), kind: 'gift', cid: null, cname: '', first: '', mode: 'custom', ck: c.kind === 'amt' ? 'amt' : 'pct', val: c.kind === 'amt' ? +c.value || 0 : Math.max(+c.value || 0, 15), item: '', months: +c.months || 3, pass: !!c.pass };
       /* the reward as it will be made: the program's, or your own amount, standing apart from the program */
@@ -2670,7 +2702,7 @@ const VIEWS = {
         if (k) { S.kind = k.dataset.lnk; return draw(); }
         if (b) { S[b.dataset.ln] = b.dataset.v; if (b.dataset.ln === 'ck' && S.ck === 'pct') S.val = Math.min(100, +S.val || 15); return draw(); }
         if (e.target.closest('#ln-q') && S.cid == null) return;
-        if (e.target.closest('#ln-cancel')) location.hash = 'loyalty'; });
+        if (e.target.closest('#ln-cancel')) location.hash = LYS.r.list; });
       f.addEventListener('input', (e) => { if (e.target.id === 'ln-note') { S.note = e.target.value.slice(0, LOY_NOTE_MAX); $('#ln-left').textContent = `${LOY_NOTE_MAX - S.note.length} characters left`; return soon(); }
         if (e.target.id === 'ln-val') { S.val = e.target.value; soon(); } if (e.target.id === 'ln-mo') { S.months = e.target.value; soon(); }
         if (e.target.id === 'ln-q' && S.cid) { S.cid = null; S.cname = ''; S.first = ''; prev(); } });
@@ -2684,19 +2716,19 @@ const VIEWS = {
         f.querySelector('[type=submit]').disabled = true;
         const id = await Loy.give(S.cid, c2, { src: S.kind, how: S.kind, pass: S.pass, custom: !!c2.custom, terms: terms(), note: S.note.trim() });
         if (!id) { f.querySelector('[type=submit]').disabled = false; return; }
-        LOYV.tab = 'rewards'; location.hash = 'loyalty'; toast('Reward created.', 1400); setTimeout(() => loyMessage(id), 350); });
+        LOYV.tab = 'rewards'; location.hash = LYS.r.list; toast('Reward created.', 1400); setTimeout(() => loyMessage(id), 350); });
       draw();
     }
   },
   vouchers: {
-    title: () => 'Vouchers',
+    title: () => VYS.pc ? 'Piercing vouchers' : 'Vouchers',
     render: () => `<div class="seg loy-tabs" id="vou-tabs">${[['list', 'Vouchers'], ['program', 'Program'], ['card', 'Card']].map(([k, l]) => `<button data-vt="${k}" class="${VOUV.tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="vou-view"></div>`,
     mount() {
       const el = $('#vou-view'); let c = Vou.cfg();
       $('#vou-tabs').onclick = (e) => { const b = e.target.closest('[data-vt]'); if (!b) return; VOUV.tab = b.dataset.vt; document.querySelectorAll('#vou-tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); };
       const COLS = [['code', 'Code'], ['holder', 'For'], ['from', 'From'], ['kindN', 'Kind'], ['amount', 'Amount'], ['bal', 'Left'], ['paid', 'Paid'], ['sent_at', 'Sent'], ['expires_at', 'Expires'], ['state', 'Status']];
       const ST = { unpaid: 'Awaiting payment', open: 'Open', used: 'Used', expired: 'Ran out', void: 'Cancelled', deleted: 'Deleted' };
-      const rows0 = async () => (await DB.all(`SELECT v.*, h.first_name AS h_f, h.last_name AS h_l, f.first_name AS f_f, f.last_name AS f_l FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id LEFT JOIN clients f ON f.id = v.from_client ORDER BY v.issued_at DESC, v.id DESC`))
+      const rows0 = async () => (await DB.all(`SELECT v.*, h.first_name AS h_f, h.last_name AS h_l, f.first_name AS f_f, f.last_name AS f_l FROM ${VYS.t} v LEFT JOIN clients h ON h.id = v.client_id LEFT JOIN clients f ON f.id = v.from_client ORDER BY v.issued_at DESC, v.id DESC`))
         .map(v => ({ ...v, holder: v.h_f != null ? fullName({ first_name: v.h_f, last_name: v.h_l }) : 'Anyone with the card', from: (v.f_f != null ? fullName({ first_name: v.f_f, last_name: v.f_l }) : v.from_name || '') + (v.anon ? ' (anonymous)' : ''),
           kindN: Vou.kindName(v.kind) + (v.parent_id ? ' (split)' : ''), bal: Vou.bal(v), state: Vou.state(v), paid: v.paid_at ? fmtDay(v.paid_at.slice(0, 10)) + (v.pay_method ? ' \u00b7 ' + v.pay_method : '') : '' }));
       const cell = (v, k) => k === 'state' ? ST[v.state] : k === 'amount' || k === 'bal' ? money(v[k]) : k === 'sent_at' ? (v.sent_at ? fmtDay(v.sent_at) : v.state === 'unpaid' ? '' : 'Not yet') : k === 'expires_at' ? (v.expires_at ? fmtDay(v.expires_at) : v.state === 'unpaid' ? 'From payment' : 'Never') : v[k] ?? '';
@@ -2709,7 +2741,7 @@ const VIEWS = {
           <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search vouchers\u2026" value="${esc(VOUV.q)}" autocomplete="off">
             <button class="btn icon-btn" id="vou-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
             <button class="btn icon-btn" data-xfer="out" data-xk="vou" data-tip="Transfer to another artist: vouchers (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
-            ${Vou.on() ? '<a class="btn primary icon-btn" href="#vou-new" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>' : ''}</div>
+            ${Vou.on() ? '<a class="btn primary icon-btn" href="#${VYS.r.new}" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>' : ''}</div>
           ${all.length ? `<div class="loy-use"><div><b>${money(sold)}</b><span>sold</span></div><div><b>${ow.n}</b><span>open</span></div><div><b>${money(ow.a)}</b><span>still to use</span></div><div class="${cnt('unpaid') ? 'warn' : ''}"><b>${cnt('unpaid')}</b><span>awaiting payment</span></div></div>` : ''}
           <div class="bkt-seg">${[['unpaid', 'Awaiting payment'], ['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-vf="${k}" class="${VOUV.f === k ? 'on' : ''}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-vs="${k}" class="${VOUV.k === k ? 'sorted' : ''}">${l}${VOUV.k === k ? (VOUV.d > 0 ? ' \u25b2' : ' \u25bc') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
@@ -2748,31 +2780,31 @@ const VIEWS = {
         if (g('vleft')) { c.left = g('vleft'); await keep(); return drawProg(); }
         if (t.closest('#vou-exp')) return vouExport();
         if (t.closest('#vou-imp')) { if (await vouImport()) { c = Vou.cfg(); drawProg(); } return; }
-        if (t.closest('#vou-guide')) { location.hash = 'vou-guide'; return; }
+        if (t.closest('#vou-guide')) { location.hash = VYS.r.guide; return; }
         if (t.closest('#vou-ownadd')) { c.terms.own.push(''); await keep(); drawProg(); el.querySelector(`[data-vown="${c.terms.own.length - 1}"]`)?.focus(); return; }
         if (g('vowndel') != null) { c.terms.own.splice(+g('vowndel'), 1); await keep(); return drawProg(); }
         if (t.closest('#vou-csv')) { const R0 = VOUV.shown || []; if (!R0.length) return toast('Nothing to export.');   /* amounts as plain numbers, for adding up */
           return saveCsv(`InkForge-vouchers-${ymd(new Date())}.csv`, COLS.map(x => x[1]), R0.map(v => COLS.map(([k]) => k === 'amount' || k === 'bal' ? +v[k] : cell(v, k)))); }
         if (g('vpay')) { if (await vouPaid(+g('vpay'))) { drawList(); vouMessage(+g('vpay')); } return; }
         if (g('vmsg')) return vouMessage(+g('vmsg'));
-        if (g('vpass')) { const cid = await Loy.pickClient('Pass this voucher on to:'); if (!cid) return; const v = await DB.one('SELECT client_id FROM vouchers WHERE id = ?', [+g('vpass')]);
-          await DB.run('UPDATE vouchers SET passed_from = coalesce(passed_from, ?), client_id = ? WHERE id = ?', [v?.client_id ?? null, cid, +g('vpass')]); toast('Voucher passed on.', 1600); return drawList(); }
-        if (g('vvoid')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vvoid')]); if (!v) return;
+        if (g('vpass')) { const cid = await Loy.pickClient('Pass this voucher on to:'); if (!cid) return; const v = await DB.one(`SELECT client_id FROM ${VYS.t} WHERE id = ?`, [+g('vpass')]);
+          await DB.run(`UPDATE ${VYS.t} SET passed_from = coalesce(passed_from, ?), client_id = ? WHERE id = ?`, [v?.client_id ?? null, cid, +g('vpass')]); toast('Voucher passed on.', 1600); return drawList(); }
+        if (g('vvoid')) { const v = await DB.one(`SELECT * FROM ${VYS.t} WHERE id = ?`, [+g('vvoid')]); if (!v) return;
           const why = v.status === 'unpaid' ? (await ask('Cancel this voucher?\n\nIt hasn\u2019t been paid for. It stays in the list as Cancelled.') ? '' : null)
             : await askText(`Cancel this paid voucher?\n\nVouchers can\u2019t usually be refunded, so say why (it\u2019s kept with it):`, '');
           if (why == null) return;
           /* a paid one: was the money given back? Refunded ones drop out of what was sold */
           const refund = v.status !== 'unpaid' && (/refund/i.test(why) || await ask(`Was the payment given back?\n\nOK if ${money(+v.paid_amount || +v.amount)} was refunded: it then comes off what vouchers sold. Cancel if the money stays with you (it still counts as sold).`));
           const reason = refund && !/^refunded/i.test(why.trim()) ? 'Refunded: ' + (why.trim() || 'no reason given') : why.trim() || null;
-          await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [reason, v.id]); toast(refund ? 'Voucher cancelled and refunded.' : 'Voucher cancelled.', 1600);
+          await DB.run(`UPDATE ${VYS.t} SET status = 'void', del_reason = coalesce(?, del_reason) WHERE id = ?`, [reason, v.id]); toast(refund ? 'Voucher cancelled and refunded.' : 'Voucher cancelled.', 1600);
           if (refund) await ask('Keep the evidence\n\nA refund is a big step. Save screenshots of the conversation and the payment with this voucher, in case it\u2019s ever questioned.');
           return drawList(); }
-        if (g('vrein')) { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [+g('vrein')]); if (!v || !await vouReinstate(v)) return; return drawList(); }
+        if (g('vrein')) { const v = await DB.one(`SELECT * FROM ${VYS.t} WHERE id = ?`, [+g('vrein')]); if (!v || !await vouReinstate(v)) return; return drawList(); }
         if (g('vdel')) { const id = +g('vdel'), why = await askText('Why are you deleting this voucher?\n\nIt moves to Deleted with your reason, and can be restored.', ''); if (why == null) return;
-          const v = await DB.one('SELECT status FROM vouchers WHERE id = ?', [id]); await DB.run(`UPDATE vouchers SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [v?.status || 'open', ymd(new Date()), why.trim() || null, id]); toast('Voucher deleted. It\u2019s kept under Deleted.', 2000); return drawList(); }
-        if (g('vrest')) { const v = await DB.one('SELECT del_prev FROM vouchers WHERE id = ?', [+g('vrest')]); await DB.run(`UPDATE vouchers SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [v?.del_prev && v.del_prev !== 'deleted' ? v.del_prev : 'open', +g('vrest')]); toast('Voucher restored.', 1400); return drawList(); } });
+          const v = await DB.one(`SELECT status FROM ${VYS.t} WHERE id = ?`, [id]); await DB.run(`UPDATE ${VYS.t} SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [v?.status || 'open', ymd(new Date()), why.trim() || null, id]); toast('Voucher deleted. It\u2019s kept under Deleted.', 2000); return drawList(); }
+        if (g('vrest')) { const v = await DB.one(`SELECT del_prev FROM ${VYS.t} WHERE id = ?`, [+g('vrest')]); await DB.run(`UPDATE ${VYS.t} SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [v?.del_prev && v.del_prev !== 'deleted' ? v.del_prev : 'open', +g('vrest')]); toast('Voucher restored.', 1400); return drawList(); } });
       el.addEventListener('change', async (e) => { if (VOUV.tab === 'card') return; const d = e.target.dataset;
-        if (d.vsent) { await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [e.target.checked ? ymd(new Date()) : null, +d.vsent]); return drawList(); }
+        if (d.vsent) { await DB.run(`UPDATE ${VYS.t} SET sent_at = ? WHERE id = ?`, [e.target.checked ? ymd(new Date()) : null, +d.vsent]); return drawList(); }
         if (d.vck) { c[d.vck] = e.target.checked; await keep(); return drawProg(); }
         if (d.vterm) { const o = new Set(c.terms.off); e.target.checked ? o.delete(d.vterm) : o.add(d.vterm); c.terms.off = [...o]; return keep(); }
         if (d.vcn) { c[d.vcn] = Math.max(0, +e.target.value || 0); await keep(); return drawProg(); } });
@@ -2784,7 +2816,7 @@ const VIEWS = {
     title: () => 'New voucher',
     render: () => '<form id="vn-form" class="card pro" autocomplete="off"></form>',
     async mount(arg) {
-      if (!Vou.on()) { location.hash = 'vouchers'; return; }
+      if (!Vou.on()) { location.hash = VYS.r.list; return; }
       const f = $('#vn-form'), c = Vou.cfg(), cur = esc(Settings.get('currency') || ''), NOTE = 160;
       const quotes = await DB.all(`SELECT id, client_name, summary, total, created_at FROM quotes WHERE coalesce(completed, 0) = 0 ORDER BY created_at DESC LIMIT 40`);
       const S = { kind: 'gift', amount: '', months: c.months, cid: null, cname: '', fid: null, from: '', anon: false, msg: '', pass: !!c.pass, quote: null, about: '', paid: false, method: 'Card', off: new Set(c.terms.off || []) };
@@ -2793,7 +2825,7 @@ const VIEWS = {
         if (q.client_name && !S.cid) { const h = await DB.one(`SELECT id, first_name, last_name FROM clients WHERE lower(trim(first_name || ' ' || last_name)) = lower(trim(?))`, [q.client_name]); if (h) { S.cid = h.id; S.cname = fullName(h); } } };
       if (arg) await useQuote(arg);
       const terms = () => Vou.termList(c, { amount: +S.amount || 0, months: S.months, pass: S.pass });
-      const draw = () => { f.innerHTML = `<div class="form-foot row"><a class="btn" href="#vouchers">Cancel</a><button type="submit" class="btn primary" style="flex:1">Create voucher</button></div>
+      const draw = () => { f.innerHTML = `<div class="form-foot row"><a class="btn" href="#${VYS.r.list}">Cancel</a><button type="submit" class="btn primary" style="flex:1">Create voucher</button></div>
         ${fsec('Kind of voucher', `<div class="ln-kinds">${VOU_KINDS.map(([k, l]) => `<button type="button" class="chip ${S.kind === k ? 'on' : ''}" data-vk="${k}">${l}</button>`).join('')}</div>`)}
         ${fsec('Value<small>Money towards a tattoo: all of a quote, or part of it</small>', `<div class="two"><label class="field"><span>Amount</span><div class="unit-in"><input class="in" id="vn-amt" type="number" inputmode="decimal" min="1" value="${esc(S.amount)}"><em>${cur}</em></div></label>
             <label class="field"><span>Valid for ${help('From the day it\u2019s paid for. 0 for no expiry.')}</span><div class="unit-in"><input class="in" id="vn-mo" type="number" min="0" max="60" value="${esc(S.months)}"><em>months</em></div></label></div>
@@ -2825,10 +2857,10 @@ const VIEWS = {
         const T = terms().filter(([k]) => !S.off.has(k)).map(x => x[1]);   /* this voucher's own terms */
         const prog = { terms: T, stack: !!c.stack, left: c.left, charity: c.charity, split: +c.split || 0 };
         const code = await Vou.code(), now = new Date();
-        await DB.run(`INSERT INTO vouchers (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, prog)
+        await DB.run(`INSERT INTO ${VYS.t} (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, prog)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [code, S.kind, amt, S.cid, S.fid ? null : S.from.trim() || null, S.fid, S.anon ? 1 : 0, S.msg.trim() || null, S.pass ? 1 : 0, S.quote, S.about.trim() || null,
           S.paid ? 'open' : 'unpaid', S.paid ? now.toISOString() : null, S.paid ? amt : null, S.paid ? S.method : null, Math.max(0, +S.months || 0), S.paid ? Vou.expiry(S.months, now) : null, JSON.stringify(prog)]);
-        toast(S.paid ? `Voucher ${code} made.` : `Voucher ${code} made: awaiting payment.`, 2200); VOUV.tab = 'list'; VOUV.f = S.paid ? 'open' : 'unpaid'; location.hash = 'vouchers'; });
+        toast(S.paid ? `Voucher ${code} made.` : `Voucher ${code} made: awaiting payment.`, 2200); VOUV.tab = 'list'; VOUV.f = S.paid ? 'open' : 'unpaid'; location.hash = VYS.r.list; });
       draw();
     }
   },
@@ -2931,25 +2963,25 @@ const VIEWS = {
     }
   },
   'vou-guide': {
-    title: () => 'Voucher guide',
+    title: () => VYS.pc ? 'Piercing voucher guide' : 'Voucher guide',
     render: () => '<form id="lgd-form" class="card pro" autocomplete="off"></form>',
     mount(arg) { return VIEWS['loy-guide'].mount(arg, GUIDES.vou); }
   },
   loyalty: {
-    title: () => 'Loyalty',
+    title: () => LYS.pc ? 'Piercing loyalty' : 'Loyalty',
     render: () => `<div class="seg loy-tabs" id="loy-tabs">${[['rewards', 'Rewards'], ['program', 'Program']].map(([k, l]) => `<button data-lt0="${k}" class="${LOYV.tab === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="loy-view"></div>`,
     mount() {
       const el = $('#loy-view'); let c = Loy.cfg(), inv = [];
-      DB.all('SELECT id, name, qty FROM inventory_items WHERE active = 1 ORDER BY name COLLATE NOCASE').then(r => { inv = r; if (LOYV.tab === 'program') draw(); });
+      DB.all(`SELECT id, name, qty FROM ${LYS.it} WHERE active = 1${LYS.nojew} ORDER BY name COLLATE NOCASE`).then(r => { inv = r; if (LOYV.tab === 'program') draw(); });
       const tierSel = (k) => { const v = (c.tiers || []).find(t => t.n === k)?.id; return `<select class="in" data-ltier="${k}" style="max-width:260px"><option value="">No product</option>${inv.map(i => `<option value="${i.id}" ${+v === i.id ? 'selected' : ''}>${esc(i.name)} (${+i.qty} in stock)</option>`).join('')}</select>`; };
       const itemSel = (path, val) => `<select class="in" data-lsel="${path}" style="max-width:260px">${inv.length ? `<option value="">Choose a product…</option>${inv.map(i => `<option value="${i.id}" ${+val === i.id ? 'selected' : ''}>${esc(i.name)} (${+i.qty} in stock)</option>`).join('')}` : '<option value="">Add products in More › Inventory first</option>'}</select>`;
-      el.addEventListener('click', (e) => { if (e.target.closest('#loy-new')) location.hash = 'loy-new'; });
+      el.addEventListener('click', (e) => { if (e.target.closest('#loy-new')) location.hash = LYS.r.new; });
       $('#loy-tabs').onclick = (e) => { const b = e.target.closest('[data-lt0]'); if (!b) return; LOYV.tab = b.dataset.lt0; document.querySelectorAll('#loy-tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); };
       /* Rewards: every reward, open, used and expired; search, sort, export, pass on, cancel */
       const COLS = [['code', 'Code'], ['holder', 'Client'], ['reward', 'Reward'], ['from', 'How they got it'], ['issued_at', 'Given'], ['sent_at', 'Sent'], ['expires_at', 'Expires'], ['state', 'Status'], ['used', 'Used on']];
       const ST = { open: 'Open', used: 'Used', expired: 'Expired', void: 'Cancelled', deleted: 'Deleted' };
       const rRows = async () => (await DB.all(`SELECT r.*, h.first_name AS h_f, h.last_name AS h_l, f.first_name AS f_f, f.last_name AS f_l, p.first_name AS p_f, p.last_name AS p_l, u.start_at AS u_at, u.description AS u_d
-          FROM loyalty_rewards r LEFT JOIN clients h ON h.id = r.client_id LEFT JOIN clients f ON f.id = r.from_client LEFT JOIN clients p ON p.id = r.passed_from LEFT JOIN bookings u ON u.id = r.used_booking ORDER BY r.issued_at DESC, r.id DESC`))
+          FROM ${LYS.t} r LEFT JOIN clients h ON h.id = r.client_id LEFT JOIN clients f ON f.id = r.from_client LEFT JOIN clients p ON p.id = r.passed_from LEFT JOIN bookings u ON u.id = r.used_booking ORDER BY r.issued_at DESC, r.id DESC`))
         .map(r => ({ ...r, holder: r.h_f != null ? fullName({ first_name: r.h_f, last_name: r.h_l }) : r.client_id == null && Loy.snap(r).anyone ? 'Anyone with the card' : '—', reward: Loy.rLabel(r) + (Loy.old(r) ? ' · older program' : ''), state: Loy.state(r),
           from: (LOY_SRC[r.src] ? LOY_SRC[r.src] + (r.prog && Loy.snap(r).custom ? ' (custom)' : '') : r.src === 'thanks' ? 'Thank-you for their tattoo' : r.src === 'spend' ? 'What they spent' : r.f_f != null ? 'Sent ' + fullName({ first_name: r.f_f, last_name: r.f_l }) : r.src === 'ref' ? 'Sending a client' : 'Added') + (r.p_f != null ? ` · passed on by ${fullName({ first_name: r.p_f, last_name: r.p_l })}` : ''),
           used: r.status === 'deleted' ? `Deleted ${r.deleted_at ? fmtDay(r.deleted_at) : ''}${r.del_reason ? ': ' + r.del_reason : ''}` : r.u_at ? fmtDay(r.u_at.slice(0, 10)) + (r.u_d ? ' · ' + r.u_d : '') : r.note === 'product' ? `${r.used_at ? fmtDay(r.used_at) + ' · ' : ''}${(r.kind === 'item' ? r.item_name : r.alt_name) || 'Product'} handed over` : '' }));
@@ -3045,21 +3077,21 @@ const VIEWS = {
         if (g('ls')) { const k = g('ls'); LOYV.d = LOYV.k === k ? -LOYV.d : 1; LOYV.k = k; return drawR(); }
         if (t.closest('#loy-csv')) { const R0 = LOYV.shown || []; if (!R0.length) return toast('Nothing to export.');
           return saveCsv(`InkForge-loyalty-rewards-${ymd(new Date())}.csv`, COLS.map(x => x[1]), R0.map(r => COLS.map(([k]) => k === 'reward' ? (r.kind === 'pct' ? `${+r.value}%` : +r.value) : cellR(r, k)))); }
-        if (g('lpass')) { const id = +g('lpass'), r = await DB.one('SELECT client_id FROM loyalty_rewards WHERE id = ?', [id]); const to = await Loy.pickClient('Pass this reward on to'); if (!to) return;
+        if (g('lpass')) { const id = +g('lpass'), r = await DB.one(`SELECT client_id FROM ${LYS.t} WHERE id = ?`, [id]); const to = await Loy.pickClient('Pass this reward on to'); if (!to) return;
           if (to === r?.client_id) return toast('They already hold it.');
-          await DB.run('UPDATE loyalty_rewards SET passed_from = coalesce(passed_from, client_id), client_id = ? WHERE id = ?', [to, id]); toast('Reward passed on.', 1600); return drawR(); }
+          await DB.run(`UPDATE ${LYS.t} SET passed_from = coalesce(passed_from, client_id), client_id = ? WHERE id = ?`, [to, id]); toast('Reward passed on.', 1600); return drawR(); }
         if (g('lvoid')) { setTimeout(() => Loy.left(), 400); const why = await askText('Cancel this reward?\n\nIt stays in the list as Cancelled and can’t be used. Say why (it’s kept with it):', ''); if (why == null) return;
-          await DB.run(`UPDATE loyalty_rewards SET status = 'void', del_reason = ? WHERE id = ?`, [why.trim() || null, +g('lvoid')]); return drawR(); }
-        if (g('lrein')) { const r0 = await DB.one('SELECT * FROM loyalty_rewards WHERE id = ?', [+g('lrein')]); if (r0 && await loyReinstate(r0)) { Loy.left(); return drawR(); } return; }
+          await DB.run(`UPDATE ${LYS.t} SET status = 'void', del_reason = ? WHERE id = ?`, [why.trim() || null, +g('lvoid')]); return drawR(); }
+        if (g('lrein')) { const r0 = await DB.one(`SELECT * FROM ${LYS.t} WHERE id = ?`, [+g('lrein')]); if (r0 && await loyReinstate(r0)) { Loy.left(); return drawR(); } return; }
         if (g('ldel')) { const id = +g('ldel'), why = await askText('Why are you deleting this reward?\n\nIt moves to Deleted with your reason, and can be restored from there while it hasn\u2019t run out.', ''); if (why == null) return;
-          const r0 = await DB.one('SELECT status FROM loyalty_rewards WHERE id = ?', [id]); await DB.run(`UPDATE loyalty_rewards SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [r0?.status || 'open', ymd(new Date()), why.trim() || null, id]);
+          const r0 = await DB.one(`SELECT status FROM ${LYS.t} WHERE id = ?`, [id]); await DB.run(`UPDATE ${LYS.t} SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [r0?.status || 'open', ymd(new Date()), why.trim() || null, id]);
           Loy.left(); toast('Reward deleted. It\u2019s kept under Deleted.', 2200); return drawR(); }
-        if (g('lrest')) { const id = +g('lrest'), r0 = await DB.one('SELECT del_prev, used_booking FROM loyalty_rewards WHERE id = ?', [id]); if (!r0) return;
-          await DB.run('UPDATE loyalty_rewards SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?', [r0.used_booking ? 'used' : r0.del_prev && r0.del_prev !== 'deleted' ? r0.del_prev : 'open', id]);
+        if (g('lrest')) { const id = +g('lrest'), r0 = await DB.one(`SELECT del_prev, used_booking FROM ${LYS.t} WHERE id = ?`, [id]); if (!r0) return;
+          await DB.run(`UPDATE ${LYS.t} SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [r0.used_booking ? 'used' : r0.del_prev && r0.del_prev !== 'deleted' ? r0.del_prev : 'open', id]);
           Loy.left(); toast('Reward restored.', 1600); return drawR(); }
-        if (g('lgive')) { const r = await DB.one('SELECT * FROM loyalty_rewards WHERE id = ?', [+g('lgive')]); if (!r) return;
+        if (g('lgive')) { const r = await DB.one(`SELECT * FROM ${LYS.t} WHERE id = ?`, [+g('lgive')]); if (!r) return;
           const tiers = r.kind === 'item' ? [] : Loy.snap(r).tiers || [];
-          if (tiers.length > 1) { const have = 1 + (await DB.one(`SELECT COUNT(*) AS n FROM loyalty_rewards WHERE client_id = ? AND id != ? AND kind = 'pct' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [r.client_id, r.id])).n;
+          if (tiers.length > 1) { const have = 1 + (await DB.one(`SELECT COUNT(*) AS n FROM ${LYS.t} WHERE client_id = ? AND id != ? AND kind = 'pct' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`, [r.client_id, r.id])).n;
             const t = await loyTierPick(tiers, have); if (!t) return;
             if (!await Loy.handOverTier(r, t)) return toast('They don\u2019t have enough open rewards for that.', 2400);
             toast(`Handed over: ${t.name}${t.n > 1 ? `, for ${t.n} rewards` : ''}.`, 2000); return drawR(); }
@@ -3068,9 +3100,9 @@ const VIEWS = {
         const b = t.closest('[data-lk]');
         if (b) { c[b.dataset.lk] = b.dataset.lv; keep(); return draw(); }
         if (e.target.closest('#loy-exp')) return loyExport();
-        if (e.target.closest('#loy-guide')) { location.hash = 'loy-guide'; return; }
-        if (e.target.closest('#loy-imp')) { if (await loyImport()) { c = Loy.cfg(); inv = await DB.all('SELECT id, name, qty FROM inventory_items WHERE active = 1 ORDER BY name COLLATE NOCASE'); draw(); } return; }
-        if (e.target.closest('#loy-on')) { await Settings.set('loy_on', '1'); toast('Loyalty program on.', 1600); draw(); } });
+        if (e.target.closest('#loy-guide')) { location.hash = LYS.r.guide; return; }
+        if (e.target.closest('#loy-imp')) { if (await loyImport()) { c = Loy.cfg(); inv = await DB.all(`SELECT id, name, qty FROM ${LYS.it} WHERE active = 1${LYS.nojew} ORDER BY name COLLATE NOCASE`); draw(); } return; }
+        if (e.target.closest('#loy-on')) { await Settings.set(lyk('loy_on'), '1'); toast('Loyalty program on.', 1600); draw(); } });
       el.addEventListener('input', (e) => { if (e.target.dataset.lown != null) { const i = +e.target.dataset.lown, was = c.terms.own[i] || ''; c.terms.own[i] = e.target.value;
           if (loyOwnLines(c.terms.own) > loyOwnMax(c)) { c.terms.own[i] = was; e.target.value = was; toast('That’s all the room on the card. Untick a usual term to free up more.', 2400); } return keep(); }
         const k = e.target.dataset.ln; if (!k) return; let v = +e.target.value || 0;
@@ -3657,18 +3689,20 @@ const SETX_GROUPS = [
   ['pay', 'Your pay', 'Commission or chair rent, and how it\u2019s paid.', ['pay_cfg']],
   ['loyalty', 'Loyalty program', 'On or off, the rewards and tiers, the messages, the guide and the card designs.', ['loy_on', 'loy_cfg', 'loy_msg', 'loy_guide', /^loy_design/]],
   ['vouchers', 'Vouchers', 'On or off, the voucher settings, the message, the guide and the card designs.', ['vou_on', 'vou_cfg', 'vou_msg', 'vou_guide', /^vou_design/]],
+  ['pcloyalty', 'Piercing loyalty', 'The piercing loyalty program: on or off, rewards and tiers, messages, guide and card designs.', ['pcloy_on', 'pcloy_cfg', 'pcloy_msg', 'pcloy_guide', /^pcloy_design/]],
+  ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
   ['sim', 'Tattoo simulator', 'Feel and look sliders, skin, body area, challenge skin, ink palettes, the marker and panels. Not pressure, tilt or tune-in.', ['tt_feel', 'tt_thin', 'tt_tex', 'tt_skin', 'tt_area', 'tt_chskin', 'tt_pals', 'tt_mk', 'tt_magflip', 'tt_panels', 'tt_cheat_prefs']],
   ['dev', 'Dev controls', 'Whether they\u2019re unlocked and on, and every dev slider.', ['tt_devseen', 'tt_devmode', 'tt_dev']]];
-const SETX_CARD = /^(loy|vou)_design/;
+const SETX_CARD = /^(pc)?(loy|vou)_design/;
 const setxKeys = (g) => Object.keys(Settings.cache).filter(k => g[3].some(m => m instanceof RegExp ? m.test(k) : m === k));
 /* home shortcuts: only the ones to an app; one to a client, design or booking means nothing in another workspace */
 const setxVal = (k, v) => { if (k !== 'home_apps' || !v) return v; try { return JSON.stringify(JSON.parse(v).filter(a => a && !String(a.go).includes('/'))); } catch { return v; } };
 const setxB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
 async function setxExport() {
   const groups = {}, names = new Set();
-  for (const g of SETX_GROUPS) { if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers'].includes(g[0])) continue; const o = {};
+  for (const g of SETX_GROUPS) { if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers', 'pcloyalty', 'pcvouchers'].includes(g[0])) continue; const o = {};
     for (const k of setxKeys(g)) { const v = setxVal(k, Settings.get(k)); if (v === '' || v == null) continue;
       /* a loyalty or voucher card is a design here, kept by its id: the design itself goes in the file instead */
       if (SETX_CARD.test(k)) { const pk = +v ? await dzPackOne(+v).catch(() => null) : null; if (pk) o[k] = JSON.stringify({ setxCard: pk }); continue; }
@@ -4215,6 +4249,8 @@ const MERGE_SECTIONS = [
   ['quotes', 'Saved quotes', 'Quotes saved to finish or book later'],
   ['loyalty', 'Loyalty rewards', 'Rewards clients have earned, used and passed on'],
   ['vouchers', 'Vouchers', 'Gift vouchers sold, sent, used and split'],
+  ['pcloyalty', 'Piercing loyalty', 'Piercing rewards, kept apart from tattoo ones'],
+  ['pcvouchers', 'Piercing vouchers', 'Piercing gift vouchers, kept apart from tattoo ones'],
   ['designs', 'Designs', 'Vouchers, business cards, flyers and posts'],
   ['reel', 'Reels', 'Saved reels with their photos, videos and music, and reel templates'],
   ['settings', 'Settings', 'Profile, quote and app settings, only where yours are still blank']
@@ -4250,10 +4286,12 @@ const MERGE_TABLES = {
   settings: { section: 'settings' },        // handled by key, see mergeSettings
   day_ends: { section: null },              // this workspace's own filing record
   vouchers: { section: 'vouchers', fk: { client_id: 'clients', from_client: 'clients', parent_id: 'vouchers', passed_from: 'clients', used_booking: 'bookings' } },
+  pc_loyalty_rewards: { section: 'pcloyalty', fk: { client_id: 'clients', from_client: 'clients', from_booking: 'bookings', used_booking: 'bookings', passed_from: 'clients', item_id: 'pc_items', alt_id: 'pc_items' } },
+  pc_vouchers: { section: 'pcvouchers', fk: { client_id: 'clients', from_client: 'clients', parent_id: 'pc_vouchers', passed_from: 'clients', used_booking: 'bookings' } },
   app_meta: { section: null }, gcal_deletes: { section: null }, gcal_busy: { section: null }
 };
 const MERGE_ORDER = ['clients', 'bookings', 'booking_photos', 'form_templates', 'signed_forms', 'signed_form_pages', 'portfolio_items',
-  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'pc_items', 'pc_takes', 'pc_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers'];
+  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'pc_items', 'pc_takes', 'pc_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers', 'pc_loyalty_rewards', 'pc_vouchers'];
 // Settings never copied: this device's own sync state, accounts and bookkeeping.
 const MERGE_SETTING_SKIP = /^(gcal_|last_backup$|home_apps$|bk_since$|bk_snooze$|tt_dev|reel_templates$|reel_style$|forms_|lib_|ws_pass$|ws_mode$|dz_refs_)/;   /* lib_: folders and favourites are kept by id, which a merge changes */
 const MERGE_META_COLS = new Set(['id', 'created_at', 'updated_at', 'sort']);
@@ -4513,9 +4551,9 @@ const LOY_STD_TERMS = [['artist', 'This reward is offered personally by {artist}
 const LOYV = { ptab: 'earn', tab: 'rewards', f: 'open', q: '', k: 'issued_at', d: -1, shown: [] };   /* the Loyalty section's view */
 const LOY_DEF = { thanks: true, bday: true, type: 'ref', every: 5000, min: 0, carry: 'carry', kind: 'pct', value: 10, months: 3, scope: 'first', pass: false, stack: false, maxStack: 4 };
 const Loy = {
-  on: () => Settings.get('loy_on') === '1' && !wsDesign(),
-  cfg() { let c = {}; try { c = JSON.parse(Settings.get('loy_cfg') || '{}') || {}; } catch {} return { ...LOY_DEF, ...c }; },
-  save: (c) => Settings.set('loy_cfg', JSON.stringify(c)),
+  on: () => Settings.get(lyk('loy_on')) === '1' && !wsDesign() && (LYS.pc ? pcOn() : !wsPierce()),
+  cfg() { let c = {}; try { c = JSON.parse(Settings.get(lyk('loy_cfg')) || '{}') || {}; } catch {} return { ...LOY_DEF, ...c }; },
+  save: (c) => Settings.set(lyk('loy_cfg'), JSON.stringify(c)),
   /* Percentage rewards used together on one tattoo: the first gives the full amount, the second half of it, every
      one after that a quarter, up to the most allowed. 10% gives 10, 15, 17.5, 20. */
   /* the rules a reward carries with it, and that version's fingerprint (changes whenever the program's rules do) */
@@ -4528,48 +4566,48 @@ const Loy = {
   /* earned under an older version of the program (or the program is now off) */
   old: (r) => !!r.prog && !Loy.snap(r).custom && (!Loy.on() || Loy.snap(r).v !== Loy.ver(Loy.cfg())),
   /* rewards from before versions were kept take on the program as it is now, once */
-  async backfill() { const c = Loy.cfg(); await DB.run(`UPDATE loyalty_rewards SET prog = ? WHERE prog IS NULL`, [JSON.stringify(Loy.snapOf(c))]); },
+  async backfill() { const c = Loy.cfg(); await DB.run(`UPDATE ${LYS.t} SET prog = ? WHERE prog IS NULL`, [JSON.stringify(Loy.snapOf(c))]); },
   /* how many rewards are still open (unused, not cancelled, not run out); kept so More shows Loyalty while any are */
-  async left() { const n = (await DB.one(`SELECT COUNT(*) AS n FROM loyalty_rewards WHERE status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`)).n;
-    await Settings.set('loy_left', String(n)); return n; },
-  code: () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random() * 32 | 0]).join(''),
+  async left() { const n = (await DB.one(`SELECT COUNT(*) AS n FROM ${LYS.t} WHERE status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))`)).n;
+    await Settings.set(lyk('loy_left'), String(n)); return n; },
+  code: () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random() * 32 | 0]).join(''),   /* 32^6 codes: a repeat across programs is about one in a billion */
   expiry(c) { if (!+c.months) return null; const d = new Date(); d.setMonth(d.getMonth() + +c.months); return ymd(d); },
   async give(cid, c, f) {
     const h = await DB.one('SELECT first_name, last_name, loy_off FROM clients WHERE id = ?', [cid]);
     if (h?.loy_off) { toast(`${fullName(h)} would have earned a reward, but rewards are off for them.`, 4000); return false; }   /* switched off on their client page */
     const R = c;
-    const nm = async (id) => id ? (await DB.one('SELECT name FROM inventory_items WHERE id = ?', [+id]))?.name || null : null;
+    const nm = async (id) => id ? (await DB.one(`SELECT name FROM ${LYS.it} WHERE id = ?`, [+id]))?.name || null : null;
     const item = R.kind === 'item' ? +R.item || null : null, alt = R.kind !== 'item' && c.alt && c.altItem ? +c.altItem : null;
     const c2 = f.pass != null ? { ...c, pass: !!f.pass } : c, snap = { ...Loy.snapOf(c2), v: Loy.ver(c), ...(f.how ? { terms: Loy.terms(c2, f.how) } : {}), ...(f.custom ? { v: 'custom', custom: true, stack: false, maxStack: 1 } : {}), ...(cid == null ? { anyone: true } : {}), ...(f.terms ? { terms: f.terms } : {}), ...(f.note ? { note: String(f.note).slice(0, 160) } : {}) };   /* custom: its own reward, outside the program */
-    await DB.run('INSERT INTO loyalty_rewards (client_id, kind, value, code, expires_at, src, from_client, from_booking, item_id, item_name, alt_id, alt_name, prog) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    await DB.run(`INSERT INTO ${LYS.t} (client_id, kind, value, code, expires_at, src, from_client, from_booking, item_id, item_name, alt_id, alt_name, prog) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [cid, R.kind || 'pct', R.kind === 'item' ? 0 : +R.value || 0, Loy.code(), Loy.expiry(c), f.src, f.client ?? null, f.booking ?? null, item, await nm(item), alt, await nm(alt), JSON.stringify(snap)]);
     const id = (await DB.one('SELECT last_insert_rowid() AS id')).id; await Loy.left(); return id; },
   /* hand over a product reward (or the product chosen instead of a tattoo discount): used, and one less in stock */
   /* a bigger product for several rewards handed in together: r and n - 1 of the client's other open percentage rewards */
-  async handOverTier(r, t) { const more = t.n > 1 ? await DB.all(`SELECT id FROM loyalty_rewards WHERE client_id = ? AND id != ? AND kind = 'pct' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now')) ORDER BY coalesce(expires_at, '9999'), id LIMIT ?`, [r.client_id, r.id, t.n - 1]) : [];
+  async handOverTier(r, t) { const more = t.n > 1 ? await DB.all(`SELECT id FROM ${LYS.t} WHERE client_id = ? AND id != ? AND kind = 'pct' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now')) ORDER BY coalesce(expires_at, '9999'), id LIMIT ?`, [r.client_id, r.id, t.n - 1]) : [];
     if (more.length < t.n - 1) return false;
-    for (const id of [r.id, ...more.map(x => x.id)]) await DB.run(`UPDATE loyalty_rewards SET status = 'used', used_at = date('now'), note = 'product', alt_id = ?, alt_name = ? WHERE id = ?`, [t.id, t.name + (t.n > 1 ? ` (${t.n} rewards)` : ''), id]);
-    await DB.run(`UPDATE inventory_items SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?`, [t.id]); await Loy.left(); return true; },
+    for (const id of [r.id, ...more.map(x => x.id)]) await DB.run(`UPDATE ${LYS.t} SET status = 'used', used_at = date('now'), note = 'product', alt_id = ?, alt_name = ? WHERE id = ?`, [t.id, t.name + (t.n > 1 ? ` (${t.n} rewards)` : ''), id]);
+    await DB.run(`UPDATE ${LYS.it} SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?`, [t.id]); await Loy.left(); return true; },
   async handOver(r) { const id = r.kind === 'item' ? r.item_id : r.alt_id;
-    await DB.run(`UPDATE loyalty_rewards SET status = 'used', used_at = date('now'), note = 'product' WHERE id = ?`, [r.id]);
-    if (id) await DB.run(`UPDATE inventory_items SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?`, [id]); await Loy.left(); },
+    await DB.run(`UPDATE ${LYS.t} SET status = 'used', used_at = date('now'), note = 'product' WHERE id = ?`, [r.id]);
+    if (id) await DB.run(`UPDATE ${LYS.it} SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?`, [id]); await Loy.left(); },
   /* A booking was marked completed (on) or not (off). Completed tattoos earn rewards by the program's rules; taking
      the tick off takes back any reward it earned that hasn't been used. Safe to call more than once. */
   async done(bid, on) {
-    if (!on) { await DB.run(`DELETE FROM loyalty_rewards WHERE from_booking = ? AND used_booking IS NULL AND coalesce(src, '') != 'thanks'`, [bid]); await Loy.left(); return; }
+    if (!on) { await DB.run(`DELETE FROM ${LYS.t} WHERE from_booking = ? AND used_booking IS NULL AND coalesce(src, '') != 'thanks'`, [bid]); await Loy.left(); return; }
     if (!Loy.on()) return;
     const b = await DB.one('SELECT id, client_id, kind, paid, quote FROM bookings WHERE id = ?', [bid]);
-    if (!b?.client_id || b.kind !== 'tattoo' || await DB.one("SELECT id FROM loyalty_rewards WHERE from_booking = ? AND coalesce(src, '') != 'thanks'", [bid])) return;
+    if (!b?.client_id || b.kind !== LYS.kind || await DB.one(`SELECT id FROM ${LYS.t} WHERE from_booking = ? AND coalesce(src, '') != 'thanks'`, [bid])) return;
     const c = Loy.cfg(), price = +(b.paid ?? b.quote ?? 0); if (+c.min && price < +c.min) return;
     const cl = await DB.one('SELECT id, first_name, last_name, referred_by FROM clients WHERE id = ?', [b.client_id]); if (!cl) return;
     if (c.type === 'ref') { if (!cl.referred_by) return;
-      if (c.scope !== 'every' && await DB.one(`SELECT id FROM loyalty_rewards WHERE from_client = ? AND src = 'ref'`, [cl.id])) return;   /* first tattoo only */
+      if (c.scope !== 'every' && await DB.one(`SELECT id FROM ${LYS.t} WHERE from_client = ? AND src = 'ref'`, [cl.id])) return;   /* first tattoo only */
       if (await Loy.give(cl.referred_by, c, { src: 'ref', client: cl.id, booking: bid }) === false) return;
       const r = await DB.one('SELECT first_name, last_name FROM clients WHERE id = ?', [cl.referred_by]);
-      toast(`${r ? fullName(r) : 'Their referrer'} earned ${Loy.label(c)}. Send them their card from More › Loyalty.`, 4500); return; }
+      toast(`${r ? fullName(r) : 'Their referrer'} earned ${Loy.label(c)}. Send them their card from ${LYS.where}.`, 4500); return; }
     if (!(+c.every > 0)) return;
-    const rows = (await DB.all(`SELECT id, coalesce(paid, quote, 0) AS p FROM bookings WHERE client_id = ? AND completed = 1 AND kind = 'tattoo' AND coalesce(ghost, 0) = 0 ORDER BY coalesce(completed_at, start_at), id`, [cl.id])).filter(r => !+c.min || r.p >= +c.min);
-    const got = await DB.all(`SELECT from_booking FROM loyalty_rewards WHERE client_id = ? AND src = 'spend'`, [cl.id]);
+    const rows = (await DB.all(`SELECT id, coalesce(paid, quote, 0) AS p FROM bookings WHERE client_id = ? AND completed = 1 AND kind = '${LYS.kind}' AND coalesce(ghost, 0) = 0 ORDER BY coalesce(completed_at, start_at), id`, [cl.id])).filter(r => !+c.min || r.p >= +c.min);
+    const got = await DB.all(`SELECT from_booking FROM ${LYS.t} WHERE client_id = ? AND src = 'spend'`, [cl.id]);
     let n;
     if (c.carry === 'reset') { let at = -1; rows.forEach((r, i) => { if (got.some(g => g.from_booking === r.id)) at = i; }); n = rows.slice(at + 1).reduce((t, r) => t + r.p, 0) >= +c.every ? 1 : 0; }
     else n = Math.floor(rows.reduce((t, r) => t + r.p, 0) / +c.every) - got.length;
@@ -4577,18 +4615,18 @@ const Loy = {
     if (n > 0) toast(`${fullName(cl)} earned ${n > 1 ? n + ' rewards of ' : ''}${Loy.label(c)}.`, 4000);
   },
   /* a client's rewards they can use now, plus any already used on this booking */
-  usable: async (cid, bid) => (await Loy.backfill(), DB.all(`SELECT * FROM loyalty_rewards WHERE (client_id = ? AND kind != 'item' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))) OR (used_booking = ? AND ? > 0) ORDER BY expires_at IS NULL, expires_at, id`, [cid, bid || 0, bid || 0])),
+  usable: async (cid, bid) => (await Loy.backfill(), DB.all(`SELECT * FROM ${LYS.t} WHERE (client_id = ? AND kind != 'item' AND status = 'open' AND used_booking IS NULL AND (expires_at IS NULL OR expires_at >= date('now'))) OR (used_booking = ? AND ? > 0) ORDER BY expires_at IS NULL, expires_at, id`, [cid, bid || 0, bid || 0])),
   /* what a set of rewards takes off a price: percentages stack by the program's rule, amounts are added */
   off(rs, price) { const pc = rs.filter(r => r.kind === 'pct'), am = rs.filter(r => r.kind === 'amount');
     const mx = pc.length > 1 ? Math.min(...pc.map(r => Loy.snap(r).maxStack || 1)) : 1;   /* each reward's own rules */
     const p = pc.length ? Loy.stackPct(Math.max(...pc.map(r => +r.value)), pc.length, mx) : 0;
     return Math.round(Math.min(price, price * p / 100 + am.reduce((t, r) => t + +r.value, 0)) * 100) / 100; },
   async use(bid, ids, off) {
-    await DB.run(`UPDATE loyalty_rewards SET used_booking = NULL, used_at = NULL, status = 'open' WHERE used_booking = ?`, [bid]);
-    for (const id of ids) await DB.run(`UPDATE loyalty_rewards SET used_booking = ?, used_at = date('now'), status = 'used' WHERE id = ?`, [bid, id]);
+    await DB.run(`UPDATE ${LYS.t} SET used_booking = NULL, used_at = NULL, status = 'open' WHERE used_booking = ?`, [bid]);
+    for (const id of ids) await DB.run(`UPDATE ${LYS.t} SET used_booking = ?, used_at = date('now'), status = 'used' WHERE id = ?`, [bid, id]);
     await Loy.left();
     await DB.run('UPDATE bookings SET loy_off = ? WHERE id = ?', [ids.length ? off : null, bid]); },
-  markSent: (id, on) => DB.run('UPDATE loyalty_rewards SET sent_at = ? WHERE id = ?', [on ? ymd(new Date()) : null, id]),
+  markSent: (id, on) => DB.run(`UPDATE ${LYS.t} SET sent_at = ? WHERE id = ?`, [on ? ymd(new Date()) : null, id]),
   rLabel: (r) => r.kind === 'item' ? `Free ${r.item_name || 'product'}` : (r.kind === 'pct' ? `${+r.value}% off` : `${money(+r.value)} off`) + (r.alt_name ? ` or a free ${r.alt_name}` : ''),
   state: (r) => r.status === 'deleted' ? 'deleted' : r.status === 'used' || r.used_booking ? 'used' : r.status === 'void' ? 'void' : r.expires_at && r.expires_at < ymd(new Date()) ? 'expired' : 'open',
   /* pick a client (for passing a reward on) */
@@ -4617,12 +4655,14 @@ const Loy = {
     out.push(c.pass ? 'Can be passed on to someone else.' : 'Only the person who earned it can use it.');
     for (const [k, t] of LOY_STD_TERMS) if (!off.has(k)) out.push(loyArt(t));
     for (const t of T.own || []) if (String(t).trim()) out.push(String(t).trim());
-    return out; },
+    /* never mixed: said in both programs' terms (added after the piercing words, so it reads as written) */
+    const mix = !pcOn() ? [] : [LYS.pc ? 'Piercing rewards are for piercings only: they can\u2019t be used on tattoos, on jewellery bought on its own or a jewellery change, or together with tattoo rewards or vouchers.' : 'Tattoo rewards are for tattoos only: they can\u2019t be used on piercings or jewellery, or together with piercing rewards or vouchers.'];
+    return [...out.map(lyw), ...mix]; },
   stackPct(p, n, max) { n = Math.max(0, Math.min(n, max || n)); return n < 1 ? 0 : p + (n >= 2 ? p / 2 : 0) + Math.max(0, n - 2) * p / 4; },
   /* the reward in words: "10% off" or "R500 off" */
   label: (c) => c.kind === 'item' ? `a free ${c.itemName || 'product'}` : c.kind === 'pct' ? `${+c.value}% off` : `${money(+c.value)} off`,
   /* "10% off their next tattoo" or "a free Cap" */
-  what: (c) => c.kind === 'item' ? Loy.label(c) : `${Loy.label(c)} their next tattoo`,
+  what: (c) => c.kind === 'item' ? Loy.label(c) : lyw(`${Loy.label(c)} their next tattoo`),
   /* the whole program in a few plain sentences */
   sum(c) {
     const r = Loy.label(c), mo = +c.months ? `valid for ${+c.months} month${+c.months === 1 ? '' : 's'}` : 'with no expiry';
@@ -4632,7 +4672,7 @@ const Loy = {
     const use = c.kind === 'pct' && c.stack ? `Up to ${+c.maxStack} can be used together on one tattoo, for up to ${Loy.stackPct(+c.value, +c.maxStack, +c.maxStack)}% off.` : 'One reward per tattoo.';
     const tl = Loy.tiersOf(c), alt = tl.length > 1 ? ` Or they can choose a free product instead: ${tl.map(t => `${t.name || 'a product'} for ${t.n === 1 ? 'one reward' : t.n + ' rewards'}`).join(', ')}.`
       : c.kind !== 'item' && c.alt && c.altItem ? ` Or they can choose a free ${c.altName || 'product'} instead.` : '';
-    return `${how}${alt} Rewards are ${mo}. ${c.kind === 'item' ? '' : use} ${c.pass ? 'They can be passed on to someone else, with no names shown.' : 'Only the client who earned one can use it.'}`;
+    return lyw(`${how}${alt} Rewards are ${mo}. ${c.kind === 'item' ? '' : use} ${c.pass ? 'They can be passed on to someone else, with no names shown.' : 'Only the client who earned one can use it.'}`);
   }
 };
 
@@ -4683,15 +4723,18 @@ function pcCare() { const el = $('#pcc-sheet'); if (!el) return; const t = pcCar
 async function pcStats() { const el = $('#pcs-body'); if (!el) return;
   const [a, z] = pcRange(), today = ymd(new Date());
   if ($('#pcs-range')) $('#pcs-range').textContent = a === '0000-01-01' ? 'Everything so far' : `${fmtDay(a)} \u2013 ${fmtDay(z)}`;
-  const B = await DB.all(`SELECT b.*, i.cost AS j_cost FROM bookings b LEFT JOIN pc_items i ON i.id = b.pc_item WHERE b.kind IN ('piercing', 'pccheck') AND coalesce(b.ghost, 0) = 0 AND substr(b.start_at, 1, 10) BETWEEN ? AND ?`, [a, z]);
+  const B = await DB.all(`SELECT b.*, i.cost AS j_cost FROM bookings b LEFT JOIN pc_items i ON i.id = b.pc_item WHERE b.kind IN ('piercing', 'pccheck', 'jewel') AND coalesce(b.ghost, 0) = 0 AND substr(b.start_at, 1, 10) BETWEEN ? AND ?`, [a, z]);
+  const jw = B.filter(b => b.kind === 'jewel' && b.completed), jwTake = Math.round(jw.reduce((t, b) => t + (+b.paid || 0), 0) * 100) / 100;
   const done = B.filter(b => b.kind === 'piercing' && b.completed), checks = B.filter(b => b.kind === 'pccheck' && !b.cancelled), cx = B.filter(b => b.kind === 'piercing' && b.cancelled);
-  const r2 = (v) => Math.round(v * 100) / 100, takings = r2(done.reduce((t, b) => t + (+b.paid || 0), 0)), jew = done.filter(b => b.pc_used), jcost = r2(jew.reduce((t, b) => t + (+b.j_cost || 0), 0));
+  const r2 = (v) => Math.round(v * 100) / 100, takings = r2([...done, ...jw].reduce((t, b) => t + (+b.paid || 0), 0)), jew = [...done, ...jw].filter(b => b.pc_used), jcost = r2(jew.reduce((t, b) => t + (+b.j_cost || 0), 0));
   const before = new Set((await DB.all(`SELECT DISTINCT client_id FROM bookings WHERE kind = 'piercing' AND completed = 1 AND substr(start_at, 1, 10) < ? AND client_id IS NOT NULL`, [a])).map(r => r.client_id));
   const who = new Set(done.map(b => b.client_id).filter(Boolean)), back = [...who].filter(id => before.has(id)).length;
   const tally = (L, f) => { const m = new Map(); for (const b of L) { const k = f(b) || 'Not recorded'; const e = m.get(k) || { k, n: 0, a: 0 }; e.n++; e.a = r2(e.a + (+b.paid || 0)); m.set(k, e); } return [...m.values()].sort((x, y) => y.n - x.n || y.a - x.a); };
   const sites = tally(done, b => b.pc_site), pays = tally(done, b => b.pay_method), jewels = tally(jew, b => b.pc_jewel);
   const T = (await DB.all(`SELECT * FROM bookings WHERE kind = 'piercing' AND completed = 1 AND coalesce(ghost, 0) = 0 AND substr(coalesce(completed_at, start_at), 1, 10) = ?`, [today]));
   const tPay = tally(T, b => b.pay_method), tTot = r2(T.reduce((t, b) => t + (+b.paid || 0), 0));
+  const PV = await DB.one(`SELECT coalesce(sum(CASE WHEN paid_at IS NOT NULL AND coalesce(pay_method, '') != 'Split' AND ${VOU_NOT_REFUNDED} AND substr(paid_at, 1, 10) BETWEEN ? AND ? THEN coalesce(paid_amount, amount) END), 0) AS sold,
+      coalesce(sum(CASE WHEN used_at BETWEEN ? AND ? THEN used_amount END), 0) AS used, coalesce(sum(CASE WHEN status = 'open' AND (expires_at IS NULL OR expires_at >= date('now')) THEN coalesce(balance, amount) END), 0) AS owed, count(*) AS n FROM pc_vouchers`, [a, z, a, z]);
   const st = await DB.one(`SELECT count(*) AS n, coalesce(sum(qty * coalesce(cost, 0)), 0) AS v, coalesce(sum(qty * coalesce(price, 0)), 0) AS sv, sum(CASE WHEN min_qty > 0 AND qty <= min_qty THEN 1 ELSE 0 END) AS low FROM pc_items WHERE active = 1`);
   const c = pcPay(), mine = r2(pcTake(takings, a, z)), stat = (k, v, href) => href ? `<a class="stat" href="${href}"><span>${k}</span><span>${v} \u203a</span></a>` : `<div class="stat"><span>${k}</span><span>${v}</span></div>`;
   const list = (L, f) => L.slice(0, 8).map(e => stat(esc(e.k), f(e))).join('') || '<p class="muted" style="margin:4px 0">None yet.</p>';
@@ -4701,12 +4744,14 @@ async function pcStats() { const el = $('#pcs-body'); if (!el) return;
     <div class="card"><h2>Most pierced ${help('The piercings done in this period, by site, with what they brought in.')}</h2>${list(sites, e => `${e.n} \u00b7 ${money(e.a)}`)}</div>
     <div class="card"><h2>Jewellery used ${help('Jewellery taken off your piercing stock by piercings marked done, with what it cost you (the cost on each item).')}</h2>${list(jewels, e => String(e.n))}
       ${jew.length ? stat('Cost of jewellery used', money(jcost)) + stat('Takings less jewellery', money(r2(takings - jcost))) : ''}</div>
+    ${jw.length ? `<div class="card"><h2>Jewellery changes ${help('Jewellery changes and jewellery bought on its own, marked done: in the takings above, never in loyalty or vouchers.')}</h2>${stat('Done', jw.length)}${stat('Taken', money(jwTake))}</div>` : ''}
     <div class="card"><h2>Clients</h2>${stat('Clients pierced', who.size)}${stat('New', who.size - back)}${stat('Coming back', back)}${stat('Check-ups', checks.length)}${cx.length ? stat('Cancelled or no-show', cx.length) : ''}</div>`;
   $('#pcs-side').innerHTML = `<div class="card"><h2>Today ${help('Piercings marked done today, by how they were paid: for cashing up.')}</h2>${stat('Piercings', T.length)}${list(tPay, e => money(e.a))}${T.length ? stat('<b>Total</b>', `<b>${money(tTot)}</b>`) : ''}</div>
     <div class="card"><h2>Paid by</h2>${list(pays, e => `${e.n} \u00b7 ${money(e.a)}`)}</div>
     <div class="card"><h2>Your pay ${help('How you are paid for piercing, apart from tattoos.')}<button class="btn small" id="pcs-pay" style="margin-left:auto">Change</button></h2>
       ${stat('How', c.mode === 'comm' ? `Commission: ${+c.pct}% to you` : c.mode === 'rent' ? `Chair rent: ${money(+c.rent)} ${({ week: 'a week', '2week': 'every 2 weeks', month: 'a month' })[c.every] || ''}` : 'Your own studio: you keep it all')}
       ${stat(c.mode === 'own' ? 'You keep' : 'Your take-home', money(Math.round(mine)))}</div>
+    ${PV.n ? `<div class="card"><h2>Piercing vouchers ${help('Piercing vouchers only: sold (paid for, not refunded) and used in this period, and what\u2019s still owed on open ones. Tattoo vouchers stay in tattoo Stats.')}</h2>${stat('Sold', money(PV.sold), '#pc-vouchers')}${stat('Used on piercings', money(PV.used))}${stat('Still owed', money(PV.owed))}</div>` : ''}
     <div class="card"><h2>Piercing stock</h2>${stat('Items', st.n, '#pc-stock')}${stat('Stock value (cost)', money(Math.round(st.v)))}${+st.sv ? stat('Sells for', money(Math.round(st.sv))) : ''}${+st.low ? stat('Running low', st.low, '#pc-stock') : ''}</div>`;
   $('#pcs-pay').onclick = pcPayEdit; }
 /* Piercing day end: everything since the last one filed (setting pc_de_at; the first starts this morning), apart
@@ -4715,18 +4760,20 @@ async function pcStats() { const el = $('#pcs-body'); if (!el) return;
 const pcDeLog = () => { try { return JSON.parse(Settings.get('pc_de_log') || '[]') || []; } catch { return []; } };
 async function pcDayEnd() { const from = Settings.get('pc_de_at') || new Date(new Date().setHours(0, 0, 0, 0)).toISOString(), to = new Date().toISOString();
   const r2 = (v) => Math.round(v * 100) / 100, nm = `coalesce(nullif(trim(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')), ''), b.guest_name, 'No name')`;
-  const done = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'piercing' AND b.completed = 1 AND coalesce(b.ghost, 0) = 0 AND datetime(b.completed_at) > datetime(?) AND datetime(b.completed_at) <= datetime(?) ORDER BY b.completed_at`, [from, to]);
+  const done = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind IN ('piercing', 'jewel') AND b.completed = 1 AND coalesce(b.ghost, 0) = 0 AND datetime(b.completed_at) > datetime(?) AND datetime(b.completed_at) <= datetime(?) ORDER BY b.completed_at`, [from, to]);
   const cx = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'piercing' AND b.cancelled = 1 AND datetime(b.cancelled_at) > datetime(?) AND datetime(b.cancelled_at) <= datetime(?) ORDER BY b.cancelled_at`, [from, to]);
   const checks = await DB.all(`SELECT b.*, ${nm} AS who FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.kind = 'pccheck' AND coalesce(b.cancelled, 0) = 0 AND b.start_at > ? AND b.start_at <= ? ORDER BY b.start_at`, [from.slice(0, 16), to.slice(0, 16)]);
   const takes = await DB.all(`SELECT t.*, (SELECT count(*) FROM pc_take_lines l WHERE l.take_id = t.id) AS n, (SELECT count(*) FROM pc_take_lines l WHERE l.take_id = t.id AND l.counted <> l.expected) AS diff FROM pc_takes t WHERE datetime(t.taken_at) > datetime(?) AND datetime(t.taken_at) <= datetime(?)`, [from, to]);
   const low = await DB.all(`SELECT name, qty, min_qty, unit FROM pc_items WHERE active = 1 AND min_qty > 0 AND qty <= min_qty ORDER BY name COLLATE NOCASE`);
+  const vsold = await DB.all(`SELECT * FROM pc_vouchers WHERE paid_at IS NOT NULL AND coalesce(pay_method, '') != 'Split' AND ${VOU_NOT_REFUNDED} AND datetime(paid_at) > datetime(?) AND datetime(paid_at) <= datetime(?) ORDER BY paid_at`, [from, to]);
   const by = new Map(); for (const b of done) { const k = b.pay_method || 'Not recorded', e = by.get(k) || { k, n: 0, a: 0 }; e.n++; e.a = r2(e.a + (+b.paid || 0)); by.set(k, e); }
-  return { from, to, done, cx, checks, takes, low, pay: [...by.values()], total: r2(done.reduce((t, b) => t + (+b.paid || 0), 0)) }; }
+  return { from, to, done, cx, checks, takes, low, vsold, vouOff: r2(done.reduce((t, b) => t + (+b.vou_off || 0), 0)), pay: [...by.values()], total: r2(done.reduce((t, b) => t + (+b.paid || 0), 0)) }; }
 const pcDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), who = Settings.get('artist_name') || '';
   return [`# Piercing day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${money(e.a)} (${e.n})`), `- Total: ${money(R.total)} from ${R.done.length} piercing${R.done.length === 1 ? '' : 's'}`, '',
-    '## Piercings done', '', ...(R.done.length ? R.done.map(b => `- ${b.who}: ${b.pc_site || 'Piercing'}${b.pc_jewel ? ', ' + b.pc_jewel : ''}${b.pc_batch ? ' (batch ' + b.pc_batch + ')' : ''}, ${b.paid != null ? money(b.paid) : 'not paid'}${b.pay_method ? ' ' + b.pay_method.toLowerCase() : ''}`) : ['- None']),
+    '## Piercings done', '', ...(R.done.length ? R.done.map(b => `- ${b.who}: ${b.kind === 'jewel' ? 'Jewellery change' + (b.pc_site ? ' (' + b.pc_site + ')' : '') : b.pc_site || 'Piercing'}${b.pc_jewel ? ', ' + b.pc_jewel : ''}${b.pc_batch ? ' (batch ' + b.pc_batch + ')' : ''}, ${b.paid != null ? money(b.paid) : 'not paid'}${b.pay_method ? ' ' + b.pay_method.toLowerCase() : ''}`) : ['- None']),
     ...(R.checks.length ? ['', '## Check-ups', '', ...R.checks.map(b => `- ${b.who}: ${b.pc_site || 'check-up'}`)] : []),
     ...(R.cx.length ? ['', '## Cancelled', '', ...R.cx.map(b => `- ${b.who}: ${b.pc_site || 'piercing'}${b.cancel_reason ? ' (' + b.cancel_reason + ')' : ''}`)] : []),
+    ...(R.vsold.length || R.vouOff ? ['', '## Piercing vouchers', '', ...R.vsold.map(v => `- Sold ${v.code}: ${money(+(v.paid_amount ?? v.amount))}${v.pay_method ? ' ' + v.pay_method.toLowerCase() : ''}`), ...(R.vouOff ? [`- Paid with vouchers: ${money(R.vouOff)}`] : [])] : []),
     ...(R.takes.length ? ['', '## Stock takes', '', ...R.takes.map(t => `- ${tm(t.taken_at)}: ${t.n} counted, ${t.diff} adjusted`)] : []),
     ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${fmtQty(i.qty)}${i.unit ? ' ' + i.unit : ''} (min ${fmtQty(i.min_qty)})`)] : []),
     ...(note ? ['', '## Notes', '', note] : [])].join('\n'); };
@@ -4735,8 +4782,9 @@ async function pcDeDraw() { const el = $('#pcde'); if (!el) return; const R = aw
   const rows = (L, f) => L.length ? `<div class="card list flush">${L.map(f).join('')}</div>` : '<p class="muted" style="margin:4px 0">None.</p>';
   el.innerHTML = `<div class="card"><h2>Piercing since ${esc(tm(R.from))} ${help('Everything since the last piercing day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo day end.')}</h2>
       ${R.pay.map(e => stat(esc(e.k), `${money(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total</b>', `<b>${money(R.total)}</b>`)}</div>
-    <div class="card"><h2>Piercings done <span class="muted" style="font-weight:400">${R.done.length}</span></h2>${rows(R.done, b => `<a class="c-row" href="#booking-edit/${b.id}"><span class="c-main"><span class="c-n">${esc(b.who)}</span><span class="muted c-sub">${esc([b.pc_site, b.pc_jewel, b.pc_batch ? 'batch ' + b.pc_batch : ''].filter(Boolean).join(' \u00b7 '))}</span></span><b>${b.paid != null ? money(b.paid) : '\u2014'}</b></a>`)}</div>
+    <div class="card"><h2>Piercings done <span class="muted" style="font-weight:400">${R.done.length}</span></h2>${rows(R.done, b => `<a class="c-row" href="#booking-edit/${b.id}"><span class="c-main"><span class="c-n">${esc(b.who)}</span><span class="muted c-sub">${esc([b.kind === 'jewel' ? 'Jewellery change' : '', b.pc_site, b.pc_jewel, b.pc_batch ? 'batch ' + b.pc_batch : ''].filter(Boolean).join(' \u00b7 '))}</span></span><b>${b.paid != null ? money(b.paid) : '\u2014'}</b></a>`)}</div>
     ${R.checks.length || R.cx.length ? `<div class="card"><h2>Check-ups and cancellations</h2>${stat('Check-ups', R.checks.length)}${stat('Cancelled or no-show', R.cx.length)}</div>` : ''}
+    ${R.vsold.length || R.vouOff ? `<div class="card"><h2>Piercing vouchers</h2>${R.vsold.map(v => stat('Sold ' + esc(v.code), money(+(v.paid_amount ?? v.amount)))).join('')}${R.vouOff ? stat('Paid with vouchers', money(R.vouOff)) : ''}</div>` : ''}
     ${R.takes.length || R.low.length ? `<div class="card"><h2>Stock</h2>${R.takes.map(t => stat('Stock take ' + esc(tm(t.taken_at)), `${t.n} counted \u00b7 ${t.diff} adjusted`)).join('')}${R.low.map(i => stat(esc(i.name), `${fmtQty(i.qty)} left (min ${fmtQty(i.min_qty)})`)).join('')}</div>` : ''}
     <div class="card"><label class="field" style="margin:0"><span>Notes for the report</span><textarea class="in" id="pcde-note" rows="2" placeholder="optional">${esc(note)}</textarea></label></div>
     <div class="row pcde-acts"><button class="btn" id="pcde-share">Share</button><button class="btn" id="pcde-pdf">Save PDF</button><button class="btn primary" id="pcde-file">File it</button></div>
@@ -7080,7 +7128,7 @@ async function openReceipt(bid) {
   /* With the loyalty program on (and its thank-you reward), the receipt's offer is a loyalty reward for this client:
      the program's own discount, length and stacking, made once you mark it sent (or Send it). */
   const LC = Loy.cfg(), LT = Loy.on() && LC.thanks !== false;
-  const had = LT ? await DB.one(`SELECT * FROM loyalty_rewards WHERE from_booking = ? AND src = 'thanks' AND status != 'deleted'`, [bid]) : null;
+  const had = LT ? await DB.one(`SELECT * FROM ${LYS.t} WHERE from_booking = ? AND src = 'thanks' AND status != 'deleted'`, [bid]) : null;
   const holder = LT && b.client_id ? await DB.one('SELECT loy_off FROM clients WHERE id = ?', [b.client_id]) : null;
   const lt = { on: !!b.client_id && !holder?.loy_off, pass: had ? !!Loy.snap(had).pass : !!LC.pass, code: had?.code || Loy.code(), had };
   const o = document.createElement('div'); o.id = 'merge-dlg';
@@ -7115,11 +7163,11 @@ async function openReceipt(bid) {
   /* the thank-you reward, made (or marked sent) when you say it's gone to the client */
   const loySent = async () => { if (!LT || !lt.on || !b.client_id || holder?.loy_off) return;
     if (lt.had) { if (!lt.had.sent_at) { await Loy.markSent(lt.had.id, true); lt.had.sent_at = ymd(new Date()); } return; }
-    const snap = { ...Loy.snapOf(LC), pass: lt.pass, terms: Loy.terms({ ...LC, pass: lt.pass }, true) }, nm = async (id) => id ? (await DB.one('SELECT name FROM inventory_items WHERE id = ?', [+id]))?.name || null : null;
+    const snap = { ...Loy.snapOf(LC), pass: lt.pass, terms: Loy.terms({ ...LC, pass: lt.pass }, true) }, nm = async (id) => id ? (await DB.one(`SELECT name FROM ${LYS.it} WHERE id = ?`, [+id]))?.name || null : null;
     const item = LC.kind === 'item' ? +LC.item || null : null, alt = LC.kind !== 'item' && LC.alt && LC.altItem ? +LC.altItem : null;
-    await DB.run(`INSERT INTO loyalty_rewards (client_id, kind, value, code, expires_at, src, from_client, from_booking, item_id, item_name, alt_id, alt_name, prog, sent_at) VALUES (?, ?, ?, ?, ?, 'thanks', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    await DB.run(`INSERT INTO ${LYS.t} (client_id, kind, value, code, expires_at, src, from_client, from_booking, item_id, item_name, alt_id, alt_name, prog, sent_at) VALUES (?, ?, ?, ?, ?, 'thanks', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [b.client_id, LC.kind || 'pct', LC.kind === 'item' ? 0 : +LC.value || 0, lt.code, Loy.expiry(LC), b.client_id, bid, item, await nm(item), alt, await nm(alt), JSON.stringify(snap), ymd(new Date())]);
-    lt.had = await DB.one(`SELECT * FROM loyalty_rewards WHERE from_booking = ? AND src = 'thanks' AND status != 'deleted'`, [bid]); Loy.left(); toast('Thank-you reward added to Loyalty.', 1800); };
+    lt.had = await DB.one(`SELECT * FROM ${LYS.t} WHERE from_booking = ? AND src = 'thanks' AND status != 'deleted'`, [bid]); Loy.left(); toast('Thank-you reward added to Loyalty.', 1800); };
   const remember = async () => {
     await DB.run('UPDATE bookings SET promo_kind = NULL, promo_value = NULL, promo_until = NULL WHERE id = ?', [bid]);   /* rewards live in Loyalty, not on the booking */
     await Settings.set('receipt_opts', JSON.stringify(opts));
@@ -7186,11 +7234,12 @@ const VOU_KINDS = [['gift', 'Gift'], ['bday', 'Birthday'], ['xmas', 'Christmas']
 const VOU_PAY = ['Card', 'Cash', 'EFT', 'Other'];
 const VOUV = { tab: 'list', f: 'open', q: '', k: 'issued_at', d: -1, mk: 'main' };
 const Vou = {
-  on: () => Settings.get('vou_on') === '1' && !wsDesign(),
-  cfg() { let c = {}; try { c = JSON.parse(Settings.get('vou_cfg') || '{}') || {}; } catch {} return { ...VOU_DEF, ...c, terms: { off: [], own: [], ...(c.terms || {}) } }; },
-  save: (c) => Settings.set('vou_cfg', JSON.stringify(c)),
+  on: () => Settings.get(vyk('vou_on')) === '1' && !wsDesign() && (VYS.pc ? pcOn() : !wsPierce()),
+  cfg() { let c = {}; try { c = JSON.parse(Settings.get(vyk('vou_cfg')) || '{}') || {}; } catch {} return { ...VOU_DEF, ...c, terms: { off: [], own: [], ...(c.terms || {}) } }; },
+  save: (c) => Settings.set(vyk('vou_cfg'), JSON.stringify(c)),
   async code() { for (;;) { const k = Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
-    if (!await DB.one('SELECT id FROM vouchers WHERE code = ?', [k]) && !await DB.one('SELECT id FROM loyalty_rewards WHERE code = ?', [k])) return k; } },
+    let taken = false; for (const t of ['vouchers', 'pc_vouchers', 'loyalty_rewards', 'pc_loyalty_rewards']) if (await DB.one(`SELECT id FROM ${t} WHERE code = ?`, [k])) { taken = true; break; }
+    if (!taken) return k; } },   /* unique across every program, tattoo and piercing */
   expiry: (months, from = new Date()) => { if (!+months) return null; const d = new Date(from); d.setMonth(d.getMonth() + +months); return ymd(d); },
   kindName: (k) => VOU_KINDS.find(x => x[0] === k)?.[1] || 'Gift',
   bal: (v) => v.balance != null ? +v.balance : +v.amount,
@@ -7207,7 +7256,7 @@ const Vou = {
   termList(c, v = {}) { const L = [], left = Vou.leftWords(c);
     if (v.amount) L.push(['worth', `Worth ${money(+v.amount)} towards a tattoo with ${loyArtist()}.`]);
     L.push(['valid', +(v.months ?? c.months) ? `Valid for ${+(v.months ?? c.months)} month${+(v.months ?? c.months) === 1 ? '' : 's'} from the day it\u2019s paid for.` : 'It doesn\u2019t run out.']);
-    L.push(['tattoo', 'For tattoos only: it can\u2019t be used on products.']);
+    L.push(['tattoo', VYS.pc ? 'For piercings only: it can\u2019t be used on products, on jewellery bought on its own or a jewellery change.' : 'For tattoos only: it can\u2019t be used on products.']);
     L.push(['cash', 'It can\u2019t be exchanged for cash or refunded.']);
     L.push(['left', `If the tattoo costs less, what\u2019s left over ${left}${+c.split ? `; more than ${money(+c.split)} left over can be kept on a new voucher` : ''}.`]);
     L.push(['stack', c.stack ? 'Several vouchers can be used together on one tattoo.' : 'One voucher per tattoo.']);
@@ -7216,7 +7265,9 @@ const Vou = {
     L.push(['show', 'Show the code or card when you book or pay.']);
     L.push(['lost', 'Lost codes can\u2019t be replaced.']);
     for (const [i, t] of (c.terms.own || []).entries()) if (String(t).trim()) L.push(['own' + i, String(t).trim()]);
-    return L; },
+    /* never mixed: in both programs' terms where piercing is on */
+    if (pcOn()) L.push(['mix', VYS.pc ? 'Piercing vouchers are for piercings only: they can\u2019t be used on tattoos, or together with tattoo vouchers or rewards.' : 'Tattoo vouchers are for tattoos only: they can\u2019t be used on piercings or jewellery, or together with piercing vouchers or rewards.']);
+    return L.map(([k, t]) => [k, vyw(t)]); },
   terms(c, v = {}, off = c.terms.off || []) { const o = new Set(off); return Vou.termList(c, v).filter(([k]) => !o.has(k)).map(x => x[1]); },
   /* what a voucher had before it was used on a booking (to show it again, or put it back) */
   had: (v) => v.used_booking ? Math.round(((+v.used_amount || 0) + (+v.left_amount || 0) + (+v.left_studio || 0)) * 100) / 100 : Vou.bal(v),
@@ -7224,25 +7275,25 @@ const Vou = {
      covered. What's left on the last one goes as a tip, to charity, or (choice 'split') onto a new voucher. Undoes what
      the booking used before, so it's safe to call again. Returns what the vouchers paid. */
   async use(bid, ids, due, choice) { const r2 = (v) => Math.round(v * 100) / 100, today = ymd(new Date());
-    for (const v of await DB.all('SELECT * FROM vouchers WHERE used_booking = ?', [bid])) {
+    for (const v of await DB.all(`SELECT * FROM ${VYS.t} WHERE used_booking = ?`, [bid])) {
       let back = +v.used_amount || 0;
-      if (v.left_to === 'split') { const kid = await DB.one(`SELECT id FROM vouchers WHERE parent_id = ? AND status = 'open' AND used_booking IS NULL`, [v.id]); if (kid) { await DB.run('DELETE FROM vouchers WHERE id = ?', [kid.id]); back += +v.left_amount || 0; } }
+      if (v.left_to === 'split') { const kid = await DB.one(`SELECT id FROM ${VYS.t} WHERE parent_id = ? AND status = 'open' AND used_booking IS NULL`, [v.id]); if (kid) { await DB.run(`DELETE FROM ${VYS.t} WHERE id = ?`, [kid.id]); back += +v.left_amount || 0; } }
       else back += (+v.left_amount || 0) + (+v.left_studio || 0);
-      await DB.run(`UPDATE vouchers SET status = 'open', balance = ?, used_booking = NULL, used_at = NULL, used_amount = NULL, left_to = NULL, left_amount = NULL, left_studio = NULL WHERE id = ?`, [r2(back), v.id]); }
-    const rows = ids.length ? (await DB.all(`SELECT * FROM vouchers WHERE id IN (${ids.map(() => '?').join(', ')})`, ids)).sort((a, b) => (a.expires_at || '9999') < (b.expires_at || '9999') ? -1 : 1) : [];
+      await DB.run(`UPDATE ${VYS.t} SET status = 'open', balance = ?, used_booking = NULL, used_at = NULL, used_amount = NULL, left_to = NULL, left_amount = NULL, left_studio = NULL WHERE id = ?`, [r2(back), v.id]); }
+    const rows = ids.length ? (await DB.all(`SELECT * FROM ${VYS.t} WHERE id IN (${ids.map(() => '?').join(', ')})`, ids)).sort((a, b) => (a.expires_at || '9999') < (b.expires_at || '9999') ? -1 : 1) : [];
     let rest = r2(due), paid = 0;
     for (const v of rows) { const bal = Vou.bal(v); if (rest <= 0) break; const take = Math.min(bal, rest), left = r2(bal - take), P = Vou.snap(v); rest = r2(rest - take); paid = r2(paid + take);
       const to = left > 0 ? (choice === 'split' && left > (+P.split || 0) ? 'split' : P.left === 'charity' ? 'charity' : 'tip') : null;
       const [lt, ls] = to === 'tip' || to === 'charity' ? Vou.leftSplit(left) : [left, 0];   /* a tip or charity: the artist's share; the studio keeps the rest */
-      await DB.run(`UPDATE vouchers SET status = 'used', balance = 0, used_booking = ?, used_at = ?, used_amount = ?, left_to = ?, left_amount = ?, left_studio = ? WHERE id = ?`, [bid, today, r2(take), to, lt || null, ls || null, v.id]);
-      if (to === 'split') await DB.run(`INSERT INTO vouchers (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, parent_id, prog)
+      await DB.run(`UPDATE ${VYS.t} SET status = 'used', balance = 0, used_booking = ?, used_at = ?, used_amount = ?, left_to = ?, left_amount = ?, left_studio = ? WHERE id = ?`, [bid, today, r2(take), to, lt || null, ls || null, v.id]);
+      if (to === 'split') await DB.run(`INSERT INTO ${VYS.t} (code, kind, amount, client_id, from_name, from_client, anon, message, pass, quote_id, about, status, paid_at, paid_amount, pay_method, months, expires_at, parent_id, prog)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, 'open', ?, 0, 'Split', ?, ?, ?, ?)`, [await Vou.code(), v.kind, left, v.client_id, v.from_name, v.from_client, v.anon, v.message, `What was left of ${v.code}`, new Date().toISOString(), v.months, v.expires_at, v.id, v.prog]); }
     await DB.run('UPDATE bookings SET vou_off = ? WHERE id = ?', [paid || null, bid]); return paid; },
   /* sold: paid for, not a split (made from what was left of another) and not refunded. SOLD_SQL is the same in SQL. */
   refunded: (v) => v.status === 'void' && /refund/i.test(v.del_reason || ''),
   sold: (v) => !!v.paid_at && v.status !== 'deleted' && (v.pay_method || '') !== 'Split' && !Vou.refunded(v),
   /* what's still owed on vouchers sold (open and paid) */
-  async owed() { const r = await DB.one(`SELECT coalesce(sum(coalesce(balance, amount)), 0) AS a, count(*) AS n FROM vouchers WHERE status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`); return r || { a: 0, n: 0 }; }
+  async owed() { const r = await DB.one(`SELECT coalesce(sum(coalesce(balance, amount)), 0) AS a, count(*) AS n FROM ${VYS.t} WHERE status = 'open' AND (expires_at IS NULL OR expires_at >= date('now'))`); return r || { a: 0, n: 0 }; }
 };
 /* ---------- Vouchers: the card and the message ----------
    Every voucher gets a card: the plain default (the Classic template in your colours), or a custom one per kind of
@@ -7260,7 +7311,7 @@ const VOU_KMSG = { gift: { title: 'A gift for you', body: 'Hi {name}, here\u2019
 const VOU_MSG = { card: 'builtin', accent: '#c9a24a', bg: '#121618', logo: true, tcard: true, code: true, exp: true, terms: true };
 const VOU_NEED = [['heading', 'heading'], ['amount', 'amount'], ['code', 'code'], ['expires', 'valid until'], ['terms|terms_line', 'terms']];
 const vouMissing = (doc) => { const t = JSON.stringify(doc?.layers || []); return VOU_NEED.filter(([f]) => !f.split('|').some(x => t.includes('{' + x + '}'))).map(x => x[1]); };
-const vouMsgCfg = () => { let c = {}; try { c = JSON.parse(Settings.get('vou_msg') || '{}') || {}; } catch {} return { ...VOU_MSG, ...c }; };
+const vouMsgCfg = () => { let c = {}; try { c = JSON.parse(Settings.get(vyk('vou_msg')) || '{}') || {}; } catch {} return { ...VOU_MSG, ...c }; };
 const vouMsgFor = (m, kind) => { const k = VOU_KMSG[kind] ? kind : 'gift'; return { ...m, title: m.k?.[k]?.title ?? VOU_KMSG[k].title, body: m.k?.[k]?.body ?? VOU_KMSG[k].body }; };
 const vouFill = (t, v) => String(t || '').replace(/\{name\}/g, v.first || 'there').replace(/\{amount\}/g, money(Vou.bal(v))).replace(/\{artist\}/g, loyArtist())
   .replace(/\{studio\}/g, Settings.get('studio_name') || Settings.get('artist_name') || 'us').replace(/\{from\}/g, v.anon ? 'someone special' : v.fromName || 'someone');
@@ -7272,7 +7323,7 @@ function vouFields(v, m) { const mk = vouMsgFor(m, v.kind), T = (Vou.snap(v).ter
 function vouSample(kind) { const c = Vou.cfg(); return { kind: VOU_KMSG[kind] ? kind : 'gift', amount: 1000, code: 'K7Q2MX', expires_at: Vou.expiry(c.months), first: 'Sam', holder: 'Sam', fromName: 'Alex', message: '', about: '',
   prog: JSON.stringify({ terms: Vou.terms(c, { amount: 1000 }), stack: c.stack }) }; }
 function vouSampleFields(k) { try { return vouFields(vouSample(k), vouMsgCfg()); } catch { return null; } }
-const vouDesKey = (k) => k && k !== 'main' ? 'vou_design_' + k : 'vou_design';
+const vouDesKey = (k) => k && k !== 'main' ? vyk('vou_design_') + k : vyk('vou_design');
 const vouOwnDes = async (k) => { const id = +Settings.get(vouDesKey(k)); return id && await DB.one(`SELECT id FROM designs WHERE id = ? AND kind = 'voucard'`, [id]) ? id : 0; };
 const vouDoc = (tpl, k, theme) => { const T = DZ_VOU_TPL[tpl]; return { v: 1, kind: 'voucard', vouk: k, w: 2480, h: 1169, theme: theme || T.theme, bg: { c: '@bg' }, layers: T.make().map(l => ({ ...l, lock: 1, fix: 1 })), vals: {} }; };
 async function vouDraw(doc, v, m) { const cv = document.createElement('canvas'); cv.width = doc.w; cv.height = doc.h; dzFill.vou = vouFields(v, m); try { await dzDraw(cv, doc, 1); } finally { dzFill.vou = null; } return cv; }
@@ -7323,11 +7374,11 @@ function vouWatermark(cv) { const w = cv.width, h = cv.height, a = Math.atan2(h,
 const vouConfText = (v) => { const who = v.first || v.fromName || ''; return `Hi${who ? ' ' + who.split(' ')[0] : ''}, here\u2019s your ${Vou.kindName(v.kind).toLowerCase()} voucher of ${money(+v.amount)} to check before payment. Please make sure the names, message and amount are right, and let us know if anything should change. Once payment is in, you\u2019ll get the final voucher with its code.`; };
 const VOU_REMIND = [[0, 'Don\u2019t remind me'], [7, '1 week before'], [14, '2 weeks before'], [30, '1 month before'], [60, '2 months before']];
 async function vouMessage(id) {
-  const v = await DB.one(`SELECT v.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id LEFT JOIN clients f ON f.id = v.from_client WHERE v.id = ?`, [id]);
+  const v = await DB.one(`SELECT v.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM ${VYS.t} v LEFT JOIN clients h ON h.id = v.client_id LEFT JOIN clients f ON f.id = v.from_client WHERE v.id = ?`, [id]);
   if (!v) return; const conf = v.status === 'unpaid';
   v.holder = v.first != null ? fullName({ first_name: v.first, last_name: v.last }) : ''; v.fromName = v.ff != null ? fullName({ first_name: v.ff, last_name: v.fl }) : v.from_name || '';
   const m = vouMsgCfg(), o = document.createElement('div'); o.id = 'merge-dlg'; let url = '';
-  const card = await vouOwnDes(v.kind) || await vouOwnDes('main'), rd = v.remind_days ?? 14, withGuide = Settings.get('vou_send_guide') === '1';
+  const card = await vouOwnDes(v.kind) || await vouOwnDes('main'), rd = v.remind_days ?? 14, withGuide = Settings.get(vyk('vou_send_guide')) === '1';
   o.innerHTML = `<div class="card rc-card loy-msg"><h2>${conf ? 'Confirmation voucher' : 'Voucher'}</h2><p class="muted" style="margin:-4px 0 10px">${esc(v.holder || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))} \u00b7 ${conf ? 'awaiting payment: the code is hidden until it\u2019s paid' : esc(v.code)}</p>
     <div class="loy-prev vou"><img id="vm-img" alt="Voucher card"></div>
     <label class="toggle" style="margin-top:10px"><input type="checkbox" id="vm-wg" ${withGuide ? 'checked' : ''}><span>Send the voucher guide with it (how vouchers work, and the terms)</span></label>
@@ -7345,21 +7396,21 @@ async function vouMessage(id) {
   const msgText = () => conf ? vouConfText(v) : vouText(v, m);
   /* the card, and the guide's pages when that's ticked */
   const guideOn = () => !!$('#vm-wg', o)?.checked;   /* the confirmation voucher can take the guide too */
-  const guidePages = async () => { try { return await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg('vou_guide')), GUIDES.vou.title); } catch { return []; } };
+  const guidePages = async () => { try { return await loyGuidePages(guideFinal(GUIDES.vou, Vou.cfg(), guideCfg(vyk('vou_guide'))), GUIDES.vou.title); } catch { return []; } };
   const allFiles = async () => { const fl = [await canvasFile(await cv0, name)];
     if (guideOn()) for (const pg of await guidePages()) fl.push(new File([await new Promise(r => pg.cv.toBlob(r, 'image/png'))], pg.name, { type: 'image/png' }));
     return fl; };
   /* the guide goes out in the artist's name: before it does, a reminder to read it and the voucher through */
   const checked = async () => !guideOn() || await ask('Have you read it all through?\n\nBefore it goes out, read the voucher guide, its terms and conditions, and the voucher\u2019s own text. Check they match your voucher settings: the amount, how long it lasts, what happens to what\u2019s left over, and the rest. Tap OK once you have.');
-  o.addEventListener('change', async (e) => { if (e.target.id === 'vm-wg') { if (e.target.checked) toast('Read the guide and the voucher through before sending: they should match your settings.', 3200); return Settings.set('vou_send_guide', e.target.checked ? '1' : ''); }
-    if (e.target.id === 'vm-rd') { v.remind_days = +e.target.value; await DB.run('UPDATE vouchers SET remind_days = ? WHERE id = ?', [v.remind_days, v.id]); toast(v.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); } });
+  o.addEventListener('change', async (e) => { if (e.target.id === 'vm-wg') { if (e.target.checked) toast('Read the guide and the voucher through before sending: they should match your settings.', 3200); return Settings.set(vyk('vou_send_guide'), e.target.checked ? '1' : ''); }
+    if (e.target.id === 'vm-rd') { v.remind_days = +e.target.value; await DB.run(`UPDATE ${VYS.t} SET remind_days = ? WHERE id = ?`, [v.remind_days, v.id]); toast(v.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); } });
   o.addEventListener('click', async (e) => { const t = e.target;
     if (t.closest('#vm-close')) return close();
     if (t.closest('#vm-paid')) { close(); if (await vouPaid(v.id)) vouMessage(v.id); return; }   /* paid: the real voucher, with its code */
     if (t.closest('#vm-edit')) { close(); location.hash = 'design/' + card; return; }
-    if (t.closest('#vm-sent')) { v.sent_at = v.sent_at ? null : ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); t.closest('#vm-sent').textContent = v.sent_at ? '\u2713 Sent ' + fmtDay(v.sent_at) : 'Mark as sent'; return; }
-    if (t.closest('#vm-guide')) { close(); location.hash = 'vou-guide'; return; }
-    if (t.closest('#vm-look')) { close(); VOUV.tab = 'card'; location.hash = 'more'; setTimeout(() => { location.hash = 'vouchers'; }, 0); return; }
+    if (t.closest('#vm-sent')) { v.sent_at = v.sent_at ? null : ymd(new Date()); await DB.run(`UPDATE ${VYS.t} SET sent_at = ? WHERE id = ?`, [v.sent_at, v.id]); t.closest('#vm-sent').textContent = v.sent_at ? '\u2713 Sent ' + fmtDay(v.sent_at) : 'Mark as sent'; return; }
+    if (t.closest('#vm-guide')) { close(); location.hash = VYS.r.guide; return; }
+    if (t.closest('#vm-look')) { close(); VOUV.tab = 'card'; location.hash = 'more'; setTimeout(() => { location.hash = VYS.r.list; }, 0); return; }
     if (t.closest('#vm-copy')) { try { await navigator.clipboard.writeText(msgText()); toast('Message copied.'); } catch { await askText('Copy this:', msgText()); } return; }
     if (t.closest('#vm-img-s')) { if (!await checked()) return; return saveFiles(await allFiles()); }
     if (t.closest('#vm-pdf')) { if (!await checked()) return; toast('Preparing\u2026');
@@ -7368,7 +7419,7 @@ async function vouMessage(id) {
       return saveFiles([f]); }
     if (t.closest('#vm-wa')) { open(`https://wa.me/${String(v.phone || '').replace(/\D/g, '')}?text=${encodeURIComponent(msgText())}`, '_blank', 'noopener'); return; }
     if (t.closest('#vm-send')) { if (!await checked()) return; const fls = await allFiles();
-      try { if (navigator.canShare?.({ files: fls })) { await navigator.share({ files: fls, title: conf ? 'Confirmation voucher' : vouFill(vouMsgFor(m, v.kind).title, v), text: msgText() }); if (!conf && !v.sent_at) { v.sent_at = ymd(new Date()); await DB.run('UPDATE vouchers SET sent_at = ? WHERE id = ?', [v.sent_at, v.id]); } return; } } catch (err) { if (err.name === 'AbortError') return; }
+      try { if (navigator.canShare?.({ files: fls })) { await navigator.share({ files: fls, title: conf ? 'Confirmation voucher' : vouFill(vouMsgFor(m, v.kind).title, v), text: msgText() }); if (!conf && !v.sent_at) { v.sent_at = ymd(new Date()); await DB.run(`UPDATE ${VYS.t} SET sent_at = ? WHERE id = ?`, [v.sent_at, v.id]); } return; } } catch (err) { if (err.name === 'AbortError') return; }
       return shareText(msgText(), 'Message copied.'); } }); }
 /* Vouchers > Card: the default card or custom ones per kind, and each kind's wording. */
 async function vouCardTab(host) {
@@ -7396,7 +7447,7 @@ async function vouCardTab(host) {
       <button class="btn small" id="vmt-guide" style="margin-top:10px">Voucher guide\u2026</button></div></div>`;
   const r = { ...vouSample(kk) }; let url = '', busy = 0;
   const prev = async () => { const n = ++busy, cv = await vouRender(r, m); if (n !== busy) return; const b = await new Promise(res => cv.toBlob(res, 'image/png')); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); const im = $('#vmt-img', host); if (im) im.src = url; };
-  const keep = () => Settings.set('vou_msg', JSON.stringify(m)); let t0 = 0; const soon = () => { clearTimeout(t0); t0 = setTimeout(() => { keep(); prev(); }, 250); };
+  const keep = () => Settings.set(vyk('vou_msg'), JSON.stringify(m)); let t0 = 0; const soon = () => { clearTimeout(t0); t0 = setTimeout(() => { keep(); prev(); }, 250); };
   host.oninput = (e) => { const t = e.target.dataset.vmt; if (t) { m.k = { ...(m.k || {}) }; m.k[kk] = { ...(m.k[kk] || VOU_KMSG[kk]), [t]: e.target.value }; return soon(); } const c = e.target.dataset.vmc; if (c) { m[c] = e.target.value; soon(); } };
   host.onchange = async (e) => { if (e.target.id === 'vmt-des') { const id = +e.target.value;
       if (id) { const row = await DB.one('SELECT doc FROM designs WHERE id = ?', [id]), miss = vouMissing(JSON.parse(row.doc)); if (miss.length) { toast(`That card can\u2019t be used: it doesn\u2019t show the ${miss.join(', ')}.`, 4500); return vouCardTab(host); } }
@@ -7412,7 +7463,7 @@ async function vouCardTab(host) {
       m.card = 'design'; await keep(); location.hash = 'design/' + id; return; }
     if (t.closest('#vmt-edit')) { const id = own || mainId; if (!id) return toast('Pick a card for it above, or start one from a template.'); location.hash = 'design/' + id; return; }
     if (t.closest('#vmt-exp')) return dzPackDesign(own || mainId);
-    if (t.closest('#vmt-guide')) { location.hash = 'vou-guide'; return; }
+    if (t.closest('#vmt-guide')) { location.hash = VYS.r.guide; return; }
     if (t.closest('#vmt-imp')) { const f = await xPickFile('.inkdesign,.inkdesigns,application/json'); if (!f) return; let P = null; try { P = JSON.parse(await f.text()); } catch {}
       const list = P?.inkforge === 'designs' ? P.designs : P?.inkforge === 'design' ? [P] : [], cards = list.filter(x => x.kind === 'voucard'); if (!cards.length) return toast('That file has no voucher card in it.', 2600);
       const P1 = cards[0], miss = vouMissing(JSON.parse(P1.doc)); if (miss.length) return toast(`That card can\u2019t be used: it doesn\u2019t show the ${miss.join(', ')}.`, 5000);
@@ -7432,14 +7483,14 @@ function vouGuideParts(c) { const art = loyArtist(), ex = 2500, used = 650, left
   out.push({ k: 'terms', t: 'Terms and conditions', b: Vou.terms(c).map(t => '\u2022 ' + t).join('\n'), fixed: true });
   return out; }
 const GUIDES = {
-  loy: { key: 'loy_guide', cfg: () => Loy.cfg(), parts: (c) => loyGuideParts(c), terms: (c) => Loy.terms(c), title: 'Our rewards, explained', back: 'loyalty',
+  loy: { get key() { return lyk('loy_guide'); }, cfg: () => Loy.cfg(), parts: (c) => loyGuideParts(c), terms: (c) => Loy.terms(c), title: 'Our rewards, explained', get back() { return LYS.r.list; },
     sub: 'For clients with questions about their rewards: the program in plain words, longer than the card has room for. It follows your program\u2019s settings.' },
-  vou: { key: 'vou_guide', cfg: () => Vou.cfg(), parts: (c) => vouGuideParts(c), terms: (c) => Vou.terms(c), title: 'Our vouchers, explained', back: 'vouchers',
+  vou: { get key() { return vyk('vou_guide'); }, cfg: () => Vou.cfg(), parts: (c) => vouGuideParts(c), terms: (c) => Vou.terms(c), title: 'Our vouchers, explained', get back() { return VYS.r.list; },
     sub: 'For anyone with questions about a voucher: how vouchers work, in plain words. It follows your voucher settings.' } };
 /* The voucher settings as a file (.inkvouchers), so other artists can sell vouchers the same way: the rules and
    terms, the card settings and wording, every custom card it uses, and the guide. Vouchers themselves stay here. */
 async function vouExportData() { const cards = {}; for (const [k] of VOU_SLOTS) { const id = await vouOwnDes(k); if (id) cards[k] = await dzPackOne(id); }
-  return { inkforge: 'vouchers', v: 1, at: new Date().toISOString(), cfg: Vou.cfg(), msg: vouMsgCfg(), guide: guideCfg('vou_guide'), cards }; }
+  return { inkforge: 'vouchers', v: 1, at: new Date().toISOString(), cfg: Vou.cfg(), msg: vouMsgCfg(), guide: guideCfg(vyk('vou_guide')), cards }; }
 async function vouExport() { const out = await vouExportData(), nm = `voucher-settings-${(Settings.get('studio_name') || Settings.get('artist_name') || 'studio').replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inkvouchers`;
   await xSave(new File([JSON.stringify(out)], nm, { type: 'application/json' }), 'Voucher settings', 'Saved ' + nm); }
 async function vouImport(P0) { let P = P0 || null;
@@ -7450,20 +7501,22 @@ async function vouImport(P0) { let P = P0 || null;
   if (!await ask(`Use these voucher settings?\n\nValid for ${+c.months ? c.months + ' months' : 'no expiry'}, ${c.stack ? 'can be used together' : 'one per tattoo'}, left over ${c.left === 'charity' ? 'to ' + (c.charity || 'charity') : 'as a tip'}${+c.split ? ` (more than ${money(+c.split)} kept on a new voucher)` : ''}.\n\nIt replaces your voucher rules, terms, card settings, wording and guide${cards.length ? `, with ${cards.length} custom card${cards.length === 1 ? '' : 's'}` : ''}. Vouchers already made keep their own terms.`)) return false;
   for (const [k] of VOU_SLOTS) await Settings.set(vouDesKey(k), '');
   for (const [k, e] of cards) await Settings.set(vouDesKey(k), String(await dzUnpackOne(e)));
-  await Vou.save(c); await Settings.set('vou_msg', JSON.stringify(P.msg || {})); await Settings.set('vou_guide', JSON.stringify(P.guide || {}));
+  await Vou.save(c); await Settings.set(vyk('vou_msg'), JSON.stringify(P.msg || {})); await Settings.set(vyk('vou_guide'), JSON.stringify(P.guide || {}));
   toast('Voucher settings imported.', 2200); return true; }
 /* Home: vouchers waiting for their payment, and open ones about to run out (within two weeks). */
-async function homeVou() { const el = $('#home-vou'); if (!el) return; if (!Vou.on()) { el.innerHTML = ''; return; } let rows = [];
-  try { rows = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM vouchers v LEFT JOIN clients h ON h.id = v.client_id WHERE v.status = 'unpaid' OR (v.status = 'open' AND coalesce(v.remind_days, 14) > 0 AND v.expires_at BETWEEN date('now') AND date('now', '+' || coalesce(v.remind_days, 14) || ' days')) ORDER BY v.status DESC, v.expires_at LIMIT 8`); } catch { return; }
+async function homeVou() { const box = $('#home-vou'); if (!box) return; box.innerHTML = '<div id="home-vou-t"></div><div id="home-vou-p"></div>';
+  if (!wsPierce()) await vyWith(VYS_TAT, () => homeVou1($('#home-vou-t'), VYS_TAT)); if (pcOn()) await vyWith(VYS_PC, () => homeVou1($('#home-vou-p'), VYS_PC)); }
+async function homeVou1(el, S) { if (!el) return; if (!Vou.on()) { el.innerHTML = ''; return; } let rows = [];
+  try { rows = await DB.all(`SELECT v.*, h.first_name, h.last_name FROM ${VYS.t} v LEFT JOIN clients h ON h.id = v.client_id WHERE v.status = 'unpaid' OR (v.status = 'open' AND coalesce(v.remind_days, 14) > 0 AND v.expires_at BETWEEN date('now') AND date('now', '+' || coalesce(v.remind_days, 14) || ' days')) ORDER BY v.status DESC, v.expires_at LIMIT 8`); } catch { return; }
   if (!rows.length) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="card"><h2>Vouchers ${help('Vouchers waiting for their payment (they can\u2019t be sent until it\u2019s in), and open ones that run out within two weeks.')}</h2><div class="card list flush">${rows.map(v => `<div class="c-row">
+  el.innerHTML = `<div class="card"><h2>${S.pc ? 'Piercing vouchers' : 'Vouchers'} ${help('Vouchers waiting for their payment (they can\u2019t be sent until it\u2019s in), and open ones that run out within two weeks.')}</h2><div class="card list flush">${rows.map(v => `<div class="c-row">
       <span class="ico-c">${ICON.voucher}</span><span class="c-main"><span class="c-n">${esc(nameOr(v) || 'Anyone with the card')} \u00b7 ${money(Vou.bal(v))}</span>
         <span class="muted c-sub">${v.status === 'unpaid' ? `Awaiting payment \u00b7 ${esc(v.code)}${v.from_name ? ' \u00b7 from ' + esc(v.from_name) : ''}` : `Runs out ${esc(fmtDay(v.expires_at))} \u00b7 ${esc(v.code)}`}</span></span>
       ${v.status === 'unpaid' ? `<button class="btn small" data-hvmsg="${v.id}" data-tip="A confirmation voucher for them to check before paying">Confirm</button><button class="btn small primary" data-hvpay="${v.id}">Payment received</button>` : `<button class="btn small" data-hvmsg="${v.id}" data-tip="Remind them with the card">Send</button>`}</div>`).join('')}</div></div>`;
-  el.onclick = async (e) => { const p = e.target.closest('[data-hvpay]'); if (p) { if (await vouPaid(+p.dataset.hvpay)) { homeVou(); vouMessage(+p.dataset.hvpay); } return; }
+  el.onclick = async (e) => { VYS = S; const p = e.target.closest('[data-hvpay]'); if (p) { if (await vouPaid(+p.dataset.hvpay)) { homeVou(); vouMessage(+p.dataset.hvpay); } return; }
     const m = e.target.closest('[data-hvmsg]'); if (m) vouMessage(+m.dataset.hvmsg); }; }
 /* A booking about to be deleted: the loyalty rewards and vouchers it used are open again (an unused split is removed). */
-async function bookingGiveBack(bid) { try { await Loy.use(bid, [], 0); await Vou.use(bid, [], 0, null); } catch {}
+async function bookingGiveBack(bid) { try { await lyWith(LYS_TAT, () => Loy.use(bid, [], 0)); await lyWith(LYS_PC, () => Loy.use(bid, [], 0)); await vyWith(VYS_TAT, () => Vou.use(bid, [], 0, null)); await vyWith(VYS_PC, () => Vou.use(bid, [], 0, null)); } catch {}
   try { const b = await DB.one('SELECT pc_used, pc_item FROM bookings WHERE id = ?', [bid]); if (b?.pc_used && b.pc_item) await DB.tx([{ sql: `UPDATE pc_items SET qty = qty + 1, updated_at = datetime('now') WHERE id = ?`, params: [b.pc_item] }, { sql: 'UPDATE bookings SET pc_used = 0 WHERE id = ?', params: [bid] }]); } catch {} }   /* jewellery back on the piercing stock */
 /* A lot left over on a voucher: keep it on a new voucher (to use later or pass on), or let it go as a tip or to charity. */
 function vouSplitPick(left, P) { return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
@@ -7479,24 +7532,27 @@ function vouSplitPick(left, P) { return new Promise((res) => { const o = documen
    settings. You choose what goes: which ones, their clients, their bookings still to come; and they choose what comes
    in. Clashes are caught: a code already used there gets a new one, a client already there is linked rather than
    doubled, a booking that clashes with theirs is flagged, and one already brought in isn't brought in twice. */
-const XFER_V = 1;
+const XFER_V = 2;   /* 2: may carry piercing ones (pc) */
 const xferRowCols = (t) => t === 'voucher' ? ['code', 'kind', 'amount', 'balance', 'from_name', 'anon', 'message', 'pass', 'about', 'status', 'paid_at', 'paid_amount', 'pay_method', 'issued_at', 'months', 'expires_at', 'sent_at', 'prog', 'remind_days']
   : ['kind', 'value', 'code', 'src', 'issued_at', 'expires_at', 'status', 'note', 'item_name', 'alt_name', 'tier', 'prog', 'sent_at', 'remind_days'];
+/* Piercing ones (pc_vouchers, pc_loyalty_rewards) go in the same file marked pc, and come in to the piercing tables. */
+const XFER_T = { v: 'vouchers', l: 'loyalty_rewards', pv: 'pc_vouchers', pl: 'pc_loyalty_rewards' };
 async function xferExport(first = 'vou') {
-  const today = ymd(new Date()), V = await DB.all(`SELECT v.*, c.first_name, c.last_name FROM vouchers v LEFT JOIN clients c ON c.id = v.client_id WHERE v.status IN ('open', 'unpaid') AND (v.expires_at IS NULL OR v.expires_at >= ?) ORDER BY v.issued_at DESC`, [today]);
-  const L = await DB.all(`SELECT r.*, c.first_name, c.last_name FROM loyalty_rewards r LEFT JOIN clients c ON c.id = r.client_id WHERE r.status = 'open' AND r.used_booking IS NULL AND (r.expires_at IS NULL OR r.expires_at >= ?) ORDER BY r.issued_at DESC`, [today]);
-  if (!V.length && !L.length) return toast('No open vouchers or rewards to transfer.', 2400);
-  const item = (t, r) => `<label class="setx-row"><input type="checkbox" data-xi="${t}:${r.id}"><span><b>${t === 'v' ? 'Voucher ' + esc(r.code) + ' \u00b7 ' + money(Vou.bal(r)) + (r.status === 'unpaid' ? ' \u00b7 awaiting payment' : '') : 'Reward ' + esc(r.code || '') + ' \u00b7 ' + esc(Loy.rLabel(r))}</b><small class="muted">${esc(nameOr(r) || (t === 'v' ? 'Anyone with the card' : 'No client'))}${r.expires_at ? ' \u00b7 until ' + esc(fmtDay(r.expires_at)) : ''}</small></span></label>`;
+  const today = ymd(new Date()), VQ = (t) => DB.all(`SELECT v.*, c.first_name, c.last_name FROM ${t} v LEFT JOIN clients c ON c.id = v.client_id WHERE v.status IN ('open', 'unpaid') AND (v.expires_at IS NULL OR v.expires_at >= ?) ORDER BY v.issued_at DESC`, [today]);
+  const LQ = (t) => DB.all(`SELECT r.*, c.first_name, c.last_name FROM ${t} r LEFT JOIN clients c ON c.id = r.client_id WHERE r.status = 'open' AND r.used_booking IS NULL AND (r.expires_at IS NULL OR r.expires_at >= ?) ORDER BY r.issued_at DESC`, [today]);
+  const V = await VQ('vouchers'), L = await LQ('loyalty_rewards'), PV = await VQ('pc_vouchers'), PL = await LQ('pc_loyalty_rewards');
+  if (!V.length && !L.length && !PV.length && !PL.length) return toast('No open vouchers or rewards to transfer.', 2400);
+  const item = (t, r) => `<label class="setx-row"><input type="checkbox" data-xi="${t}:${r.id}"><span><b>${t.endsWith('v') ? (t === 'pv' ? 'Piercing voucher ' : 'Voucher ') + esc(r.code) + ' \u00b7 ' + money(Vou.bal(r)) + (r.status === 'unpaid' ? ' \u00b7 awaiting payment' : '') : (t === 'pl' ? 'Piercing reward ' : 'Reward ') + esc(r.code || '') + ' \u00b7 ' + esc(Loy.rLabel(r))}</b><small class="muted">${esc(nameOr(r) || (t.endsWith('v') ? 'Anyone with the card' : 'No client'))}${r.expires_at ? ' \u00b7 until ' + esc(fmtDay(r.expires_at)) : ''}</small></span></label>`;
   const pick = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
     o.innerHTML = `<div class="card"><h2>Transfer to another artist</h2><p class="muted" style="margin-top:0;font-size:13px">Tick what to send. They import the file into their workspace; each one keeps its code, terms and rules there, separate from their own settings.</p>
-      <div class="setx-list">${V.length ? '<div class="lbl">Vouchers</div>' + V.map(r => item('v', r)).join('') : ''}${L.length ? '<div class="lbl">Loyalty rewards</div>' + L.map(r => item('l', r)).join('') : ''}</div>
+      <div class="setx-list">${V.length ? '<div class="lbl">Vouchers</div>' + V.map(r => item('v', r)).join('') : ''}${L.length ? '<div class="lbl">Loyalty rewards</div>' + L.map(r => item('l', r)).join('') : ''}${PV.length ? '<div class="lbl">Piercing vouchers</div>' + PV.map(r => item('pv', r)).join('') : ''}${PL.length ? '<div class="lbl">Piercing loyalty rewards</div>' + PL.map(r => item('pl', r)).join('') : ''}</div>
       <div class="lbl" style="margin-top:10px">Send with them</div>
       <label class="toggle"><input type="checkbox" data-xo="client" checked><span>The client\u2019s contact details</span></label>
       <label class="toggle"><input type="checkbox" data-xo="med"><span>Their medical notes (private: only if the other artist needs them)</span></label>
       <label class="toggle"><input type="checkbox" data-xo="book" checked><span>Their bookings still to come</span></label>
       <label class="toggle"><input type="checkbox" data-xo="mark" checked><span>Mark them here as transferred, so they can\u2019t be used twice (you can reinstate one)</span></label>
       <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-x>Cancel</button><span style="flex:1"></span><button class="btn primary" data-ok>Save the file</button></div></div>`;
-    o.querySelectorAll(`[data-xi^="${first === 'loy' ? 'l' : 'v'}:"]`).length === 1 && (o.querySelector(`[data-xi^="${first === 'loy' ? 'l' : 'v'}:"]`).checked = true);
+    { const f = (first === 'loy' ? (LYS.pc ? 'pl' : 'l') : (VYS.pc ? 'pv' : 'v')) + ':'; o.querySelectorAll(`[data-xi^="${f}"]`).length === 1 && (o.querySelector(`[data-xi^="${f}"]`).checked = true); }
     o.onclick = (e) => { if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
       if (e.target.closest('[data-ok]')) { const ids = [...o.querySelectorAll('[data-xi]:checked')].map(c => c.dataset.xi); if (!ids.length) return toast('Tick at least one.');
         const op = Object.fromEntries([...o.querySelectorAll('[data-xo]')].map(c => [c.dataset.xo, c.checked])); o.remove(); res({ ids, op }); } };
@@ -7507,12 +7563,12 @@ async function xferExport(first = 'vou') {
     const o = Object.fromEntries(CX_FIELDS.filter(k => k !== 'medical' || pick.op.med).map(k => [k, c[k] ?? null]));
     o.bookings = pick.op.book ? (await DB.all(`SELECT start_at, duration_min, kind, description, placement, size, quote, deposit, deposit_paid, notes FROM bookings WHERE client_id = ? AND substr(start_at, 1, 10) >= ? AND coalesce(cancelled, 0) = 0 AND coalesce(ghost, 0) = 0 AND coalesce(completed, 0) = 0 ORDER BY start_at`, [id, ymd(new Date())])) : [];
     cl.set(id, o); return o; };
-  for (const k of pick.ids) { const [t, id] = k.split(':'), type = t === 'v' ? 'voucher' : 'reward', r = await DB.one(`SELECT * FROM ${type === 'voucher' ? 'vouchers' : 'loyalty_rewards'} WHERE id = ?`, [+id]); if (!r) continue;
-    items.push({ type, uid: uid + ':' + type + ':' + r.id, row: Object.fromEntries(xferRowCols(type).map(c => [c, r[c] ?? null])), client: await clientOf(r.client_id) }); }
-  const out = { inkforge: 'transfer', v: XFER_V, at: new Date().toISOString(), ws: { uid, name: wsName, artist }, items };
+  for (const k of pick.ids) { const [t, id] = k.split(':'), type = t.endsWith('v') ? 'voucher' : 'reward', pc = t.startsWith('p'), r = await DB.one(`SELECT * FROM ${XFER_T[t]} WHERE id = ?`, [+id]); if (!r) continue;
+    items.push({ type, ...(pc ? { pc: true } : {}), uid: uid + ':' + (pc ? 'pc' : '') + type + ':' + r.id, row: Object.fromEntries(xferRowCols(type).map(c => [c, r[c] ?? null])), client: await clientOf(r.client_id) }); }
+  const out = { inkforge: 'transfer', v: items.some(i => i.pc) ? 2 : 1, at: new Date().toISOString(), ws: { uid, name: wsName, artist }, items };
   await xSave(new File([JSON.stringify(out)], `transfer-${wsName.replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inktransfer`, { type: 'application/json' }), 'Transfer', `Saved ${items.length} to transfer.`);
-  if (pick.op.mark) { for (const it of items) { const [, type, id] = it.uid.split(':');
-      await DB.run(`UPDATE ${type === 'voucher' ? 'vouchers' : 'loyalty_rewards'} SET status = 'void', del_reason = ? WHERE id = ?`, [`Transferred to another artist ${ymd(new Date())}`, +id]); }
+  if (pick.op.mark) { for (const it of items) { const [, , id] = it.uid.split(':');
+      await DB.run(`UPDATE ${(it.pc ? 'pc_' : '') + (it.type === 'voucher' ? 'vouchers' : 'loyalty_rewards')} SET status = 'void', del_reason = ? WHERE id = ?`, [`Transferred to another artist ${ymd(new Date())}`, +id]); }
     toast('Marked as transferred. Reinstate one if it comes back.', 2600); render(); } }
 /* What a transferred one becomes here: its own rules (prog) with where it came from. */
 const xferProg = (prog, P, it) => { let p = {}; try { p = JSON.parse(prog || '{}') || {}; } catch {} return JSON.stringify({ ...p, xfer: { uid: it.uid, from: P.ws.name, artist: P.ws.artist, at: P.at, code0: it.row.code } }); };
@@ -7522,15 +7578,15 @@ async function xferImport(file) {   /* file: one already in hand, or pick one */
   if (P.v > XFER_V) return toast('That file is from a newer InkForge: update first.', 3000);
   if (P.ws?.uid && P.ws.uid === await wsUid()) return toast('That transfer came from this workspace.', 3000);
   /* what's already here, to catch every clash before anything changes */
-  const codes = new Set([...(await DB.all('SELECT code FROM vouchers')), ...(await DB.all('SELECT code FROM loyalty_rewards WHERE code IS NOT NULL'))].map(r => String(r.code).toUpperCase()));
-  const had = new Set([...(await DB.all(`SELECT prog FROM vouchers WHERE prog LIKE '%"xfer"%'`)), ...(await DB.all(`SELECT prog FROM loyalty_rewards WHERE prog LIKE '%"xfer"%'`))].map(r => { try { return JSON.parse(r.prog).xfer.uid; } catch { return ''; } }));
+  const XT = Object.values(XFER_T), codes = new Set((await Promise.all(XT.map(t => DB.all(`SELECT code FROM ${t} WHERE code IS NOT NULL`)))).flat().map(r => String(r.code).toUpperCase()));
+  const had = new Set((await Promise.all(XT.map(t => DB.all(`SELECT prog FROM ${t} WHERE prog LIKE '%"xfer"%'`)))).flat().map(r => { try { return JSON.parse(r.prog).xfer.uid; } catch { return ''; } }));
   const cBy = new Map(); for (const c of await DB.all('SELECT * FROM clients')) for (const k of clientKeys(c)) if (!cBy.has(k)) cBy.set(k, c);
   const books = await DB.all(`SELECT b.start_at, b.duration_min, b.description, c.first_name, c.last_name, b.guest_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE coalesce(b.cancelled, 0) = 0 AND substr(b.start_at, 1, 10) >= ?`, [ymd(addDays(new Date(), -1))]);
   const mins = (t) => new Date(t).getTime() / 60000, clash = (b) => books.find(x => mins(x.start_at) < mins(b.start_at) + (+b.duration_min || 60) && mins(b.start_at) < mins(x.start_at) + (+x.duration_min || 60));
   const same = (b) => books.find(x => x.start_at === b.start_at && String(x.description || '').trim().toLowerCase() === String(b.description || '').trim().toLowerCase());
   const items = P.items.map((it, i) => { const c = it.client, m = c ? clientKeys(c).map(k => cBy.get(k)).find(Boolean) : null, dup = had.has(it.uid), codeTaken = !!it.row.code && codes.has(String(it.row.code).toUpperCase());
     return { i, it, dup, codeTaken, match: m, bk: (c?.bookings || []).map((b, j) => ({ j, b, here: same(b), clash: same(b) ? null : clash(b) })) }; });
-  const lbl = (it) => it.type === 'voucher' ? `Voucher ${esc(it.row.code)} \u00b7 ${money(it.row.balance != null ? +it.row.balance : +it.row.amount)}${it.row.status === 'unpaid' ? ' \u00b7 awaiting payment' : ''}` : `Reward ${esc(it.row.code || '')} \u00b7 ${esc(Loy.rLabel(it.row))}`;
+  const lbl = (it) => it.type === 'voucher' ? `${it.pc ? 'Piercing voucher' : 'Voucher'} ${esc(it.row.code)} \u00b7 ${money(it.row.balance != null ? +it.row.balance : +it.row.amount)}${it.row.status === 'unpaid' ? ' \u00b7 awaiting payment' : ''}` : `${it.pc ? 'Piercing reward' : 'Reward'} ${esc(it.row.code || '')} \u00b7 ${esc(Loy.rLabel(it.row))}`;
   const ok = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
     o.innerHTML = `<div class="card"><h2>Bring in a transfer</h2><p class="muted" style="margin-top:0;font-size:13px">From ${esc(P.ws?.artist || P.ws?.name || 'another artist')}${P.at ? ', ' + esc(new Date(P.at).toLocaleDateString()) : ''}. Each keeps its own code, terms and rules: your settings aren\u2019t changed. Tick what to bring in.</p>
       <div class="setx-list">${items.map(x => { const c = x.it.client;
@@ -7544,7 +7600,7 @@ async function xferImport(file) {   /* file: one already in hand, or pick one */
         const cc = new Set([...o.querySelectorAll('[data-xc]:checked')].map(c => +c.dataset.xc)), bb = new Set([...o.querySelectorAll('[data-xb]:checked')].map(c => c.dataset.xb)); o.remove(); res({ g, cc, bb }); } };
     document.body.appendChild(o); });
   if (!ok) return;
-  const stock = await DB.all('SELECT id, name FROM inventory_items'), stockId = (n) => n ? stock.find(s => ivName(s.name) === ivName(n))?.id ?? null : null;
+  const stock = await DB.all('SELECT id, name FROM inventory_items'), pcStock = await DB.all('SELECT id, name FROM pc_items'), stockId = (n, pc) => n ? (pc ? pcStock : stock).find(s => ivName(s.name) === ivName(n))?.id ?? null : null;
   const made = new Map(); let nV = 0, nL = 0, nC = 0, nB = 0; const recoded = [];
   for (const x of items) { if (!ok.g.has(x.i)) continue; const it = x.it, r = { ...it.row }; let cid = null;
     if (it.client && ok.cc.has(x.i)) { const key = clientKeys(it.client).join('|') || it.client.first_name + '|' + it.client.last_name;
@@ -7559,9 +7615,9 @@ async function xferImport(file) {   /* file: one already in hand, or pick one */
     if (r.code && codes.has(String(r.code).toUpperCase())) { r.code = await Vou.code();   /* free in both lists */ recoded.push(`${it.row.code} \u2192 ${r.code}`); }
     if (r.code) codes.add(String(r.code).toUpperCase());
     r.prog = xferProg(r.prog, P, it);
-    if (it.type === 'voucher') { const C = xferRowCols('voucher'); await DB.run(`INSERT INTO vouchers (${C.join(', ')}, client_id) VALUES (${C.map(() => '?').join(', ')}, ?)`, [...C.map(k => r[k] ?? (k === 'anon' || k === 'pass' ? 0 : k === 'amount' ? 0 : null)), cid]); nV++; }
+    if (it.type === 'voucher') { const C = xferRowCols('voucher'); await DB.run(`INSERT INTO ${it.pc ? 'pc_vouchers' : 'vouchers'} (${C.join(', ')}, client_id) VALUES (${C.map(() => '?').join(', ')}, ?)`, [...C.map(k => r[k] ?? (k === 'anon' || k === 'pass' ? 0 : k === 'amount' ? 0 : null)), cid]); nV++; }
     else { const C = xferRowCols('reward'); r.note = [r.note, `Transferred from ${P.ws?.artist || P.ws?.name || 'another artist'}`].filter(Boolean).join(' \u00b7 ');
-      await DB.run(`INSERT INTO loyalty_rewards (${C.join(', ')}, client_id, item_id, alt_id) VALUES (${C.map(() => '?').join(', ')}, ?, ?, ?)`, [...C.map(k => r[k] ?? (k === 'value' ? 0 : null)), cid, stockId(r.item_name), stockId(r.alt_name)]); nL++; } }
+      await DB.run(`INSERT INTO ${it.pc ? 'pc_loyalty_rewards' : 'loyalty_rewards'} (${C.join(', ')}, client_id, item_id, alt_id) VALUES (${C.map(() => '?').join(', ')}, ?, ?, ?)`, [...C.map(k => r[k] ?? (k === 'value' ? 0 : null)), cid, stockId(r.item_name, it.pc), stockId(r.alt_name, it.pc)]); nL++; } }
   const bits = [nV && `${nV} voucher${nV === 1 ? '' : 's'}`, nL && `${nL} reward${nL === 1 ? '' : 's'}`, nC && `${nC} new contact${nC === 1 ? '' : 's'}`, nB && `${nB} booking${nB === 1 ? '' : 's'}`].filter(Boolean);
   if (recoded.length) await ask(`New codes given\n\nThese codes were already used here, so they have new ones. Let the clients know:\n${recoded.join('\n')}`);
   toast(`Brought in: ${bits.join(', ') || 'nothing'}.`, 3000); render(); }
@@ -7570,8 +7626,8 @@ document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-
    evidence to be kept. Resolves true when reinstated. */
 async function vouReinstate(v) { const why = v.del_reason || 'No reason was given.', refund = /refund/i.test(why);
   if (!await ask(`Reinstate voucher ${v.code}?\n\nIt was cancelled. Reason: ${why}\n\n${refund ? 'It was cancelled for a refund: if you reinstate it, make sure screenshots of the conversation and payment are saved. ' : ''}OK opens it again so it can be used; Cancel leaves it cancelled (declined).`)) { toast('Left cancelled.', 1400); return false; }
-  await DB.run(`UPDATE vouchers SET status = ?, del_reason = ? WHERE id = ?`, [v.paid_at ? 'open' : 'unpaid', `Reinstated ${ymd(new Date())}, was: ${why}`, v.id]); toast('Voucher reinstated.', 1600); return true; }
-function vouPaid(id) { return new Promise(async (res) => { const v = await DB.one('SELECT * FROM vouchers WHERE id = ?', [id]); if (!v) return res(false);
+  await DB.run(`UPDATE ${VYS.t} SET status = ?, del_reason = ? WHERE id = ?`, [v.paid_at ? 'open' : 'unpaid', `Reinstated ${ymd(new Date())}, was: ${why}`, v.id]); toast('Voucher reinstated.', 1600); return true; }
+function vouPaid(id) { return new Promise(async (res) => { const v = await DB.one(`SELECT * FROM ${VYS.t} WHERE id = ?`, [id]); if (!v) return res(false);
   const o = document.createElement('div'); o.id = 'merge-dlg'; const cur = esc(Settings.get('currency') || '');
   o.innerHTML = `<div class="card rc-card"><h2>Payment received</h2><p class="muted" style="margin:-4px 0 10px">Voucher ${esc(v.code)} \u00b7 ${money(v.amount)}. Once it\u2019s paid it can be sent, and its time starts today.</p>
     <div class="two"><label class="field"><span>Amount paid</span><div class="unit-in"><input class="in" id="vp-a" type="number" inputmode="decimal" value="${esc(v.amount)}"><em>${cur}</em></div></label>
@@ -7581,7 +7637,7 @@ function vouPaid(id) { return new Promise(async (res) => { const v = await DB.on
   o.addEventListener('click', async (e) => { if (e.target.closest('#vp-x')) { o.remove(); return res(false); }
     if (e.target.closest('#vp-ok')) { const a = Math.round(+$('#vp-a', o).value * 100) / 100; if (!(a > 0)) return toast('Enter what was paid.');
       if (a < +v.amount && !await ask(`${money(a)} is less than the voucher\u2019s ${money(v.amount)}. Record it anyway?`)) return;
-      const now = new Date(); await DB.run(`UPDATE vouchers SET status = 'open', paid_at = ?, paid_amount = ?, pay_method = ?, expires_at = ? WHERE id = ?`, [now.toISOString(), a, $('#vp-m', o).value, Vou.expiry(v.months, now), id]);
+      const now = new Date(); await DB.run(`UPDATE ${VYS.t} SET status = 'open', paid_at = ?, paid_amount = ?, pay_method = ?, expires_at = ? WHERE id = ?`, [now.toISOString(), a, $('#vp-m', o).value, Vou.expiry(v.months, now), id]);
       o.remove(); toast('Payment recorded. The voucher can be sent.', 2000); res(true); } }); }); }
 /* ---------- Loyalty: the reward message ----------
    A card (image) and a message telling a client they've earned a reward. Anonymous by default: who they sent
@@ -7613,7 +7669,7 @@ const LOY_SRC = { gift: 'A gift from you', bday: 'Birthday', xmas: 'Christmas', 
 const LOY_KTHEME = { custom: 'lyspecial', bday: 'gold', xmas: 'lyxmas', halloween: 'lyspook', valentine: 'lylove', easter: 'lyspring', newyear: 'gold', sorry: 'lycalm' };
 const loyKind = (src) => LOY_KMSG[src] ? src : 'ref';
 const loyMsgFor = (m, src) => { const k = loyKind(src); return k === 'ref' ? m : { ...m, title: m.k?.[k]?.title ?? LOY_KMSG[k].title, body: m.k?.[k]?.body ?? LOY_KMSG[k].body, from: false }; };
-const loyMsgCfg = () => { let c = {}; try { c = JSON.parse(Settings.get('loy_msg') || '{}') || {}; } catch {} return { ...LOY_MSG, ...c }; };
+const loyMsgCfg = () => { let c = {}; try { c = JSON.parse(Settings.get(lyk('loy_msg')) || '{}') || {}; } catch {} return { ...LOY_MSG, ...c }; };
 function loyFill(t, r, m) { const studio = Settings.get('studio_name') || Settings.get('artist_name') || 'us';
   return String(t || '').replace(/\{artist\}/g, loyArtist()).replace(/\{name\}/g, r.first || 'there').replace(/\{reward\}/g, r.kind === 'item' ? `a free ${r.item_name || 'product'}` : Loy.rLabel(r).replace(/ off( or |$)/, ' off your next tattoo$1')).replace(/\{code\}/g, r.code || '')
     .replace(/\{expires\}/g, r.expires_at ? fmtDay(r.expires_at) : 'no expiry').replace(/\{studio\}/g, studio).replace(/\{from\}/g, !m.anon && r.fromName ? r.fromName : 'someone'); }
@@ -7634,7 +7690,7 @@ function loySampleFields(k0) { try { const mk = k0 || LOYV.mk, k = mk && mk !== 
   if (mk === 'custom') r.prog = JSON.stringify({ ...Loy.snapOf(c), terms: Loy.terms({ ...c, custom: true, stack: false }, 'gift'), custom: true, stack: false });   /* a custom reward's own terms */
   return loyFields(r, loyMsgFor(loyMsgCfg(), k)); } catch { return null; } }
 /* The card for a reward: your own design (made in the design studio) or the simple built-in one. */
-const loyDesKey = (k) => k && k !== 'ref' ? 'loy_design_' + k : 'loy_design';
+const loyDesKey = (k) => k && k !== 'ref' ? lyk('loy_design_') + k : lyk('loy_design');
 const loyOwnDes = async (k) => { const id = +Settings.get(loyDesKey(k)); return id && await DB.one(`SELECT id FROM designs WHERE id = ? AND kind = 'loycard'`, [id]) ? id : 0; };
 /* The default card: the Classic template, plain, in the colours chosen in Program \u203a Message; every kind of reward
    uses it (with its own wording) until it has a custom card. */
@@ -7645,7 +7701,7 @@ async function loyPlain(r, m) {
   const doc = { v: 1, kind: 'loycard', w: 1080, h: 1350, theme: 'lyplain', bg: { c: '@bg' }, layers, vals: {} }, cv = document.createElement('canvas'); cv.width = doc.w; cv.height = doc.h;
   dzFill.loy = loyFields(r, m); try { await dzDraw(cv, doc, 1); } finally { dzFill.loy = null; } return cv; }
 async function loyRender(r, m) {
-  if (m.card === 'design') { const id = await loyOwnDes(Loy.snap(r).custom ? 'custom' : loyKind(r.src)) || +Settings.get('loy_design'), row = id ? await DB.one(`SELECT doc FROM designs WHERE id = ? AND kind = 'loycard'`, [id]) : null;
+  if (m.card === 'design') { const id = await loyOwnDes(Loy.snap(r).custom ? 'custom' : loyKind(r.src)) || +Settings.get(lyk('loy_design')), row = id ? await DB.one(`SELECT doc FROM designs WHERE id = ? AND kind = 'loycard'`, [id]) : null;
     if (row) { const doc = JSON.parse(row.doc), cv = document.createElement('canvas'); cv.width = doc.w; cv.height = doc.h; dzFill.loy = loyFields(r, m);
       try { await dzDraw(cv, doc, 1); } finally { dzFill.loy = null; } return cv; } }
   return loyPlain(r, m);   /* no custom card for this kind (or the default chosen) */
@@ -7683,7 +7739,7 @@ async function loyImport(P0) { let P = P0 || null;   /* P0: the file's contents,
   c.tiers = (c.tiers || []).map(t => ({ ...t, id: pmap[+t.id] || null })).filter(t => t.id);   /* the products for several rewards, as this workspace's items */
   for (const [k] of LOY_SLOTS) await Settings.set(loyDesKey(k), '');
   for (const [k, e] of cards) { const nid = await dzUnpackOne(e); await Settings.set(loyDesKey(k), String(nid)); }
-  await Loy.save(c); await Settings.set('loy_msg', JSON.stringify(P.msg || {})); await Settings.set('loy_guide', JSON.stringify(P.guide || {}));
+  await Loy.save(c); await Settings.set(lyk('loy_msg'), JSON.stringify(P.msg || {})); await Settings.set(lyk('loy_guide'), JSON.stringify(P.guide || {}));
   if (P.bd_days !== undefined && P.bd_days !== '') await Settings.set('bd_days', String(P.bd_days));
   toast('Loyalty program imported.', 2200); return true; }
 /* A reward card started in the design studio: for one kind of reward, from a template; not used until it's picked
@@ -7734,7 +7790,7 @@ async function loyMsgTab(host, c) {
   const r = isC ? { ...loySample('gift'), prog: JSON.stringify({ ...Loy.snapOf(c), terms: Loy.terms({ ...c, custom: true, stack: false }, 'gift'), custom: true, stack: false }) } : loySample(LOYV.mk); let url = '', busy = 0;
   const prev = async () => { const n = ++busy, cv = await loyRender(r, loyMsgFor(m, LOYV.mk)); if (n !== busy) return; const b = await new Promise(res => cv.toBlob(res, 'image/png'));
     if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); const im = $('#lm-img', host); if (im) im.src = url; };
-  const keepM = () => Settings.set('loy_msg', JSON.stringify(m));
+  const keepM = () => Settings.set(lyk('loy_msg'), JSON.stringify(m));
   let t0 = 0; const soon = () => { clearTimeout(t0); t0 = setTimeout(() => { keepM(); prev(); }, 250); };
   host.oninput = (e) => { const t = e.target.dataset.lmt; if (t && LOYV.mk !== 'ref') { m.k = { ...(m.k || {}) }; m.k[LOYV.mk] = { ...(m.k[LOYV.mk] || LOY_KMSG[LOYV.mk]), [t]: e.target.value }; return soon(); }
     const k = t || e.target.dataset.lmc; if (k) { m[k] = e.target.value; soon(); } };
@@ -7774,7 +7830,7 @@ function loyTierPick(tiers, have) { return new Promise((res) => { const o = docu
    settings; each part can be reworded or left out, and you can add your own. Kept in Settings 'loy_guide':
    { ed: { key: { t, b } }, off: [keys], own: [{ id, t, b }] }. Lines starting with '\u2022 ' print as bullet points. */
 const guideCfg = (key) => { let g = {}; try { g = JSON.parse(Settings.get(key) || '{}') || {}; } catch {} return { ed: g.ed || {}, off: g.off || [], own: g.own || [] }; };
-const loyGuideCfg = () => guideCfg('loy_guide');
+const loyGuideCfg = () => guideCfg(lyk('loy_guide'));
 function loyGuideParts(c) {
   const studio = Settings.get('studio_name') || Settings.get('artist_name') || 'We', v = +c.value || 0, out = [], ex = 2000;
   out.push({ k: 'intro', t: 'How our rewards work', b: `${studio === 'We' ? 'We run' : studio + ' runs'} a loyalty program to say thank you. This guide explains how rewards are earned, what they\u2019re worth and how to use them. If anything is unclear, just ask.` });
@@ -7800,7 +7856,7 @@ function loyGuideParts(c) {
   out.push({ k: 'terms', t: 'Terms and conditions', b: Loy.terms(c).map(t => '\u2022 ' + t).join('\n'), fixed: true });
   return out; }
 /* The parts as they print: your wording over the program's, without the ones left out, with your own before the terms. */
-function loyGuideFinal(c, g = loyGuideCfg()) { return guideFinal(GUIDES.loy, c, g); }
+function loyGuideFinal(c, g = loyGuideCfg()) { const o = guideFinal(GUIDES.loy, c, g); return LYS.pc ? JSON.parse(lyw(JSON.stringify(o))) : o; }   /* piercing words in the piercing guide */
 function guideFinal(K, c, g) { const P = K.parts(c), off = new Set(g.off);
   const mine = P.filter(p => !off.has(p.k)).map(p => g.ed[p.k] && !p.fixed ? { ...p, ...g.ed[p.k] } : p), own = g.own.filter(o => (o.t || '').trim() || (o.b || '').trim());
   const at = mine.findIndex(p => p.k === 'terms'); mine.splice(at < 0 ? mine.length : at, 0, ...own); return mine; }
@@ -7825,20 +7881,20 @@ async function loyGuidePages(parts, title = 'Our rewards, explained') {
   return pages.map((q, i) => ({ cv: q.cv, name: `Rewards-guide${pages.length > 1 ? '-' + (i + 1) : ''}.png` })); }
 /* A birthday reward for a client's coming birthday: made once, then sent like any other. */
 async function loyBday(cid, day) { const c = Loy.cfg();
-  const had = await DB.one(`SELECT id FROM loyalty_rewards WHERE client_id = ? AND src = 'bday' AND status != 'deleted' AND issued_at >= date(?, '-31 days')`, [cid, day]);
+  const had = await DB.one(`SELECT id FROM ${LYS.t} WHERE client_id = ? AND src = 'bday' AND status != 'deleted' AND issued_at >= date(?, '-31 days')`, [cid, day]);
   return had?.id || await Loy.give(cid, c, { src: 'bday', how: 'bday' }); }
 /* A cancelled reward, as with a voucher: why, then reinstate it or leave it cancelled. Resolves true when reinstated. */
 async function loyReinstate(r) { const why = r.del_reason || 'No reason was given.';
   if (!await ask(`Reinstate reward ${r.code || ''}?\n\nIt was cancelled. Reason: ${why}\n\nOK opens it again so it can be used; Cancel leaves it cancelled (declined).`)) { toast('Left cancelled.', 1400); return false; }
-  await DB.run(`UPDATE loyalty_rewards SET status = 'open', del_reason = ? WHERE id = ?`, [`Reinstated ${ymd(new Date())}, was: ${why}`, r.id]); toast('Reward reinstated.', 1600); return true; }
+  await DB.run(`UPDATE ${LYS.t} SET status = 'open', del_reason = ? WHERE id = ?`, [`Reinstated ${ymd(new Date())}, was: ${why}`, r.id]); toast('Reward reinstated.', 1600); return true; }
 async function loyMessage(rid) {
-  const r = await DB.one(`SELECT l.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM loyalty_rewards l LEFT JOIN clients h ON h.id = l.client_id LEFT JOIN clients f ON f.id = l.from_client WHERE l.id = ?`, [rid]);
+  const r = await DB.one(`SELECT l.*, h.first_name AS first, h.last_name AS last, h.phone, f.first_name AS ff, f.last_name AS fl FROM ${LYS.t} l LEFT JOIN clients h ON h.id = l.client_id LEFT JOIN clients f ON f.id = l.from_client WHERE l.id = ?`, [rid]);
   if (!r) return; r.fromName = r.ff != null ? fullName({ first_name: r.ff, last_name: r.fl }) : '';
   const m = loyMsgFor(loyMsgCfg(), r.src), o = document.createElement('div'); o.id = 'merge-dlg'; let url = '';
   o.innerHTML = `<div class="card rc-card loy-msg"><h2>Reward message</h2>
     <p class="muted" style="margin:-4px 0 10px">${esc([r.first, r.last].filter(Boolean).join(' ') || 'No client')} \u00b7 ${esc(Loy.rLabel(r))}${Loy.old(r) ? ' \u00b7 older program' : ''}</p>
     <div class="loy-prev"><img id="lm-img" alt="Reward card"></div>
-    <label class="toggle" style="margin-top:10px"><input type="checkbox" id="lm-wg" ${Settings.get('loy_send_guide') === '1' ? 'checked' : ''}><span>Send the program guide with it (how the rewards work, and the terms)</span></label>
+    <label class="toggle" style="margin-top:10px"><input type="checkbox" id="lm-wg" ${Settings.get(lyk('loy_send_guide')) === '1' ? 'checked' : ''}><span>Send the program guide with it (how the rewards work, and the terms)</span></label>
     ${r.expires_at && r.status === 'open' && !r.used_booking ? `<label class="field" style="margin-top:8px"><span>Remind me before it runs out</span><select class="in" id="lm-rd">${VOU_REMIND.map(([d, n]) => `<option value="${d}" ${+(r.remind_days ?? 14) === d ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
     <div class="qz-acts" style="margin-top:12px"><button class="btn" id="lm-copy">Copy message</button><button class="btn" id="lm-img-s">Save image</button><button class="btn" id="lm-pdf" data-tip="One PDF: the reward card, and the program guide after it when that's ticked">Save PDF</button><button class="btn primary" id="lm-send">Send</button></div>
     ${r.phone ? `<button class="btn" id="lm-wa" style="width:100%;margin-top:8px">WhatsApp the message</button>` : ''}
@@ -7854,13 +7910,13 @@ async function loyMessage(rid) {
   const allFiles = async () => { const fl = [await canvasFile(await cv0, name)]; if (guideOn()) for (const pg of await guidePages()) fl.push(new File([await new Promise(res => pg.cv.toBlob(res, 'image/png'))], pg.name, { type: 'image/png' })); return fl; };
   const checked = async () => !guideOn() || await ask('Have you read it all through?\n\nBefore it goes out, read the program guide, its terms and conditions, and the reward\u2019s own text. Check they match your loyalty settings: the reward, how long it lasts, who can use it, and the rest. Tap OK once you have.');
   const sent = async () => { if (!r.sent_at) { await Loy.markSent(r.id, true); r.sent_at = ymd(new Date()); const b = $('#lm-sent', o); if (b) b.textContent = '\u2713 Sent ' + fmtDay(r.sent_at); homeLoy(); } };
-  o.addEventListener('change', async (e) => { if (e.target.id === 'lm-wg') { if (e.target.checked) toast('Read the guide and the reward through before sending: they should match your settings.', 3200); return Settings.set('loy_send_guide', e.target.checked ? '1' : ''); }
-    if (e.target.id === 'lm-rd') { r.remind_days = +e.target.value; await DB.run('UPDATE loyalty_rewards SET remind_days = ? WHERE id = ?', [r.remind_days, r.id]); toast(r.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); homeLoy(); } });
+  o.addEventListener('change', async (e) => { if (e.target.id === 'lm-wg') { if (e.target.checked) toast('Read the guide and the reward through before sending: they should match your settings.', 3200); return Settings.set(lyk('loy_send_guide'), e.target.checked ? '1' : ''); }
+    if (e.target.id === 'lm-rd') { r.remind_days = +e.target.value; await DB.run(`UPDATE ${LYS.t} SET remind_days = ? WHERE id = ?`, [r.remind_days, r.id]); toast(r.remind_days ? 'You\u2019ll be reminded on the home screen.' : 'No reminder for this one.', 1600); homeLoy(); } });
   o.addEventListener('click', async (e) => { const t = e.target;
     if (t.closest('#lm-close')) return close();
     if (t.closest('#lm-sent')) { await Loy.markSent(r.id, !r.sent_at); r.sent_at = r.sent_at ? null : ymd(new Date()); t.closest('#lm-sent').textContent = r.sent_at ? '\u2713 Sent ' + fmtDay(r.sent_at) : 'Mark as sent to the client'; toast(r.sent_at ? 'Marked as sent.' : 'Not sent yet.', 1200); homeLoy(); return; }
-    if (t.closest('#lm-guide')) { close(); location.hash = 'loy-guide'; return; }
-    if (t.closest('#lm-look')) { close(); LOYV.tab = 'program'; LOYV.ptab = 'message'; location.hash = 'more'; setTimeout(() => { location.hash = 'loyalty'; }, 0); return; }
+    if (t.closest('#lm-guide')) { close(); location.hash = LYS.r.guide; return; }
+    if (t.closest('#lm-look')) { close(); LOYV.tab = 'program'; LOYV.ptab = 'message'; location.hash = 'more'; setTimeout(() => { location.hash = LYS.r.list; }, 0); return; }
     if (t.closest('#lm-copy')) { try { await navigator.clipboard.writeText(loyText(r, m)); toast('Message copied.'); } catch { await askText('Copy this:', loyText(r, m)); } return; }
     if (t.closest('#lm-img-s')) { if (!await checked()) return; return saveFiles(await allFiles()); }
     if (t.closest('#lm-pdf')) { if (!await checked()) return; toast('Preparing\u2026'); const cvs = [await cv0, ...(guideOn() ? (await guidePages()).map(pg => pg.cv) : [])];
@@ -8144,20 +8200,23 @@ const bdDone = () => { try { return JSON.parse(Settings.get('bd_done', '{}')) ||
 /* Today: completed or cancelled bookings can be taken off the home list (kept for the day only) */
 const todayHidden = () => { try { const v = JSON.parse(Settings.get('today_hidden', '{}')); return v?.day === ymd(new Date()) ? new Set(v.ids) : new Set(); } catch { return new Set(); } };
 /* Rewards waiting to be sent: on the home screen until marked sent (the date is kept, and shows in Loyalty too). */
-async function homeLoy() { const el = $('#home-loy'); if (!el) return;
-  let rows = []; try { rows = await DB.all(`SELECT r.*, h.first_name, h.last_name, f.first_name AS ff, f.last_name AS fl FROM loyalty_rewards r JOIN clients h ON h.id = r.client_id LEFT JOIN clients f ON f.id = r.from_client
+async function homeLoy() { const box = $('#home-loy'); if (!box) return;
+  box.innerHTML = '<div id="home-loy-t"></div><div id="home-loy-p"></div>';
+  if (!wsPierce()) await lyWith(LYS_TAT, () => homeLoy1($('#home-loy-t'), LYS_TAT)); if (pcOn()) await lyWith(LYS_PC, () => homeLoy1($('#home-loy-p'), LYS_PC)); }
+async function homeLoy1(el, S) { if (!el) return;   /* one program's rewards to send and running out (S: its program, for the buttons later) */
+  let rows = []; try { rows = await DB.all(`SELECT r.*, h.first_name, h.last_name, f.first_name AS ff, f.last_name AS fl FROM ${LYS.t} r JOIN clients h ON h.id = r.client_id LEFT JOIN clients f ON f.id = r.from_client
     WHERE r.sent_at IS NULL AND r.status = 'open' AND r.used_booking IS NULL AND (r.expires_at IS NULL OR r.expires_at >= date('now')) ORDER BY r.issued_at DESC, r.id DESC LIMIT 12`); } catch { return; }
-  let soon = []; try { soon = await DB.all(`SELECT r.*, h.first_name, h.last_name FROM loyalty_rewards r JOIN clients h ON h.id = r.client_id WHERE r.sent_at IS NOT NULL AND r.status = 'open' AND r.used_booking IS NULL
+  let soon = []; try { soon = await DB.all(`SELECT r.*, h.first_name, h.last_name FROM ${LYS.t} r JOIN clients h ON h.id = r.client_id WHERE r.sent_at IS NOT NULL AND r.status = 'open' AND r.used_booking IS NULL
     AND coalesce(r.remind_days, 14) > 0 AND r.expires_at BETWEEN date('now') AND date('now', '+' || coalesce(r.remind_days, 14) || ' days') ORDER BY r.expires_at LIMIT 12`); } catch {}
-  const soonHtml = soon.length ? `<div class="card"><h2>Rewards running out ${help('Rewards already sent that run out soon (each one\u2019s reminder is set when you send it). Send it again as a reminder.')}</h2><div class="card list flush">${soon.map(r => `<div class="c-row loy-note-row">
+  const soonHtml = soon.length ? `<div class="card"><h2>${S.pc ? 'Piercing rewards' : 'Rewards'} running out ${help('Rewards already sent that run out soon (each one\u2019s reminder is set when you send it). Send it again as a reminder.')}</h2><div class="card list flush">${soon.map(r => `<div class="c-row loy-note-row">
       <span class="ico-c">${ICON.loyalty}</span><span class="c-main"><span class="c-n">${esc(fullName(r))} \u00b7 ${esc(Loy.rLabel(r))}</span><span class="muted c-sub">Runs out ${esc(fmtDay(r.expires_at))}${r.code ? ' \u00b7 ' + esc(r.code) : ''}</span></span>
       <button class="btn small" data-hlsend="${r.id}" data-tip="Remind them with the card">Send</button></div>`).join('')}</div></div>` : '';
-  if (!rows.length) { el.innerHTML = soonHtml; el.onclick = (e) => { const s0 = e.target.closest('[data-hlsend]'); if (s0) loyMessage(+s0.dataset.hlsend); }; return; }
-  el.innerHTML = soonHtml + `<div class="card"><h2>Rewards to send ${help('Clients who earned a loyalty reward. Send them their card, then tick Sent to take it off here; the date is kept in Loyalty.')}</h2><div class="card list flush">${rows.map(r => `<div class="c-row loy-note-row">
+  if (!rows.length) { el.innerHTML = soonHtml; el.onclick = (e) => { LYS = S; const s0 = e.target.closest('[data-hlsend]'); if (s0) loyMessage(+s0.dataset.hlsend); }; return; }
+  el.innerHTML = soonHtml + `<div class="card"><h2>${S.pc ? 'Piercing rewards' : 'Rewards'} to send ${help('Clients who earned a loyalty reward. Send them their card, then tick Sent to take it off here; the date is kept in Loyalty.')}</h2><div class="card list flush">${rows.map(r => `<div class="c-row loy-note-row">
       <span class="ico-c">${ICON.loyalty}</span><span class="c-main"><span class="c-n">${esc(fullName(r))} \u00b7 ${esc(Loy.rLabel(r))}</span>
         <span class="muted c-sub">${LOY_SRC[r.src] ? LOY_SRC[r.src] : r.src === 'thanks' ? 'A thank-you for their tattoo' : r.src === 'spend' ? 'For what they spent' : r.ff != null ? 'For sending ' + esc(fullName({ first_name: r.ff, last_name: r.fl })) : 'Earned'} \u00b7 ${esc(fmtDay(r.issued_at))}</span></span>
       <button class="btn small primary" data-hlsend="${r.id}">Send</button><button class="btn small" data-hlsent="${r.id}" data-tip="Sent to the client: take it off here">Sent \u2713</button></div>`).join('')}</div></div>`;
-  el.onclick = async (e) => { const s0 = e.target.closest('[data-hlsend]'); if (s0) return loyMessage(+s0.dataset.hlsend);
+  el.onclick = async (e) => { LYS = S; const s0 = e.target.closest('[data-hlsend]'); if (s0) return loyMessage(+s0.dataset.hlsend);
     const d0 = e.target.closest('[data-hlsent]'); if (d0) { await Loy.markSent(+d0.dataset.hlsent, true); d0.closest('.c-row')?.remove(); toast('Marked as sent.', 1400); if (!el.querySelector('.c-row')) el.innerHTML = ''; } };
 }
 
@@ -12192,12 +12251,12 @@ function vcfParse(text) { const raw = String(text).replace(/\r\n|\r/g, '\n').rep
 /* Delete a client after asking. Their open vouchers and rewards would lose their owner (and a voucher with no owner
    could be claimed by anyone with its code), so they're cancelled, with the reason kept. Returns true once deleted. */
 async function clientDelete(c) {
-  const v = await DB.one(`SELECT count(*) AS n, coalesce(sum(coalesce(balance, amount)), 0) AS a FROM vouchers WHERE client_id = ? AND status IN ('open', 'unpaid')`, [c.id]);
-  const r = await DB.one(`SELECT count(*) AS n FROM loyalty_rewards WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id]);
+  const v = { n: 0, a: 0 }; for (const t of ['vouchers', 'pc_vouchers']) { const x = await DB.one(`SELECT count(*) AS n, coalesce(sum(coalesce(balance, amount)), 0) AS a FROM ${t} WHERE client_id = ? AND status IN ('open', 'unpaid')`, [c.id]); v.n += x.n; v.a += x.a; }
+  const r = { n: (await DB.one(`SELECT count(*) AS n FROM loyalty_rewards WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id])).n + (await DB.one(`SELECT count(*) AS n FROM pc_loyalty_rewards WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id])).n };
   const more = [v.n ? `${v.n} open voucher${v.n === 1 ? '' : 's'} (${money(v.a)})` : '', r.n ? `${r.n} open loyalty reward${r.n === 1 ? '' : 's'}` : ''].filter(Boolean);
   if (!await ask(`Delete ${fullName(c) || 'this contact'}?\n\nThis permanently removes the contact and their photo. Their bookings stay on the calendar without a client.${more.length ? `\n\nThey hold ${more.join(' and ')}. ${more.length > 1 ? 'These are' : 'It\u2019s'} cancelled too (pass ${more.length > 1 ? 'them' : 'it'} on first to keep ${more.length > 1 ? 'them' : 'it'}).` : ''}`)) return false;
-  await DB.run(`UPDATE vouchers SET status = 'void', del_reason = coalesce(del_reason, 'Client deleted') WHERE client_id = ? AND status IN ('open', 'unpaid')`, [c.id]);
-  await DB.run(`UPDATE loyalty_rewards SET status = 'void', note = coalesce(note, 'Client deleted') WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id]);
+  for (const t of ['vouchers', 'pc_vouchers']) await DB.run(`UPDATE ${t} SET status = 'void', del_reason = coalesce(del_reason, 'Client deleted') WHERE client_id = ? AND status IN ('open', 'unpaid')`, [c.id]);
+  await DB.run(`UPDATE loyalty_rewards SET status = 'void', note = coalesce(note, 'Client deleted') WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id]); await DB.run(`UPDATE pc_loyalty_rewards SET status = 'void', note = coalesce(note, 'Client deleted') WHERE client_id = ? AND status = 'open' AND used_booking IS NULL`, [c.id]);
   await DB.run('UPDATE bookings SET gcal_synced_at = NULL WHERE client_id = ?', [c.id]); await DB.run('DELETE FROM clients WHERE id = ?', [c.id]);
   Gcal.soon(); await Media.release(c.photo_ref); Loy.left?.(); return true; }
 let CPRE = null;   /* a contact brought in from the phone, waiting in New client */
@@ -13161,6 +13220,12 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 602, when: '2026-12-02T18:00', added: [
+    'Piercing loyalty: its own program in Piercing › Loyalty, set up like the tattoo one. Piercings earn and use piercing rewards; product rewards come from piercing supplies, never jewellery. Jewellery sold on its own and jewellery changes are left out.',
+    'Piercing vouchers: their own program in Piercing › Vouchers, with their own settings, codes, cards and guide. A piercing booking offers only piercing vouchers, and Piercing stats and day end count them.',
+    'The two never mix: tattoo and piercing loyalty and vouchers can’t be used together, and both programs’ terms say so.',
+    'Backups, merges, the settings file and transfers to another artist all carry the piercing programs. The practice workspace and the tour include them.'],
+    test: ['Turn piercing on, set up piercing loyalty and a piercing voucher, and check a piercing booking offers only those.', 'Try a tattoo voucher’s code on a piercing booking: it should be refused.', 'Merge a backup and look for the Piercing loyalty and Piercing vouchers sections.'] },
   { build: 601, when: '2026-12-02T00:15', added: [
     'Piercing day end on phones: each piercing shows its whole jewellery name and batch number, and the page title fits. The post picker says Show off a tattoo or piercing when piercing is on.'
   ], test: ['On your phone, open Piercing › Day end after a piercing with long jewellery. Can you read the whole line, batch included?'] },
@@ -14065,13 +14130,45 @@ const wsPierce = () => wsMode() === 'piercing';
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'split', 'sizes']);
-const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend']);
+const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend', 'pc-loyalty', 'pc-loy-new', 'pc-loy-guide', 'pc-vouchers', 'pc-vou-new', 'pc-vou-guide']);
 /* Stock is kept in two stores that never mix: tattoo (inventory_items) and piercing (pc_items, with jewellery fields).
    The same screens serve both; IVS is the store the open page works on, set by the router from the page (pc-* pages
    are piercing), and by anything working on a store from elsewhere (merge) through ivWith. */
 const IVS_TAT = { pc: false, t: 'inventory_items', k: 'stock_takes', kl: 'stock_take_lines', ord: 'inv_order', tbl: 'it_table', lib: 'inventory', file: 'stock', r: { list: 'inventory', table: 'inventory-table', edit: 'inv-edit', take: 'stocktake' } };
 const IVS_PC = { pc: true, t: 'pc_items', k: 'pc_takes', kl: 'pc_take_lines', ord: 'pc_inv_order', tbl: 'pc_table', lib: 'pcstock', file: 'pcstock', r: { list: 'pc-stock', table: 'pc-table', edit: 'pc-edit', take: 'pc-take' } };
 let IVS = IVS_TAT;
+/* Loyalty is kept in two programs that never mix: tattoo (loyalty_rewards, settings loy_*) and piercing
+   (pc_loyalty_rewards, settings pcloy_*). The same screens and Loy serve both; LYS is the program in use, set by the
+   router from the page (pc-loy* pages are piercing) and by anything working on one program from elsewhere (the
+   booking form by the booking's type; Home, client page through lyWith). kind: the bookings that earn and use it.
+   nojew: product rewards leave jewellery out of piercing. */
+const LYS_TAT = { pc: false, t: 'loyalty_rewards', it: 'inventory_items', nojew: '', kind: 'tattoo', where: 'More \u203a Loyalty', r: { list: 'loyalty', new: 'loy-new', guide: 'loy-guide' } };
+const LYS_PC = { pc: true, t: 'pc_loyalty_rewards', it: 'pc_items', nojew: " AND jtype IS NULL AND lower(coalesce(category, '')) <> 'jewellery'", kind: 'piercing', where: 'Piercing \u203a Loyalty', r: { list: 'pc-loyalty', new: 'pc-loy-new', guide: 'pc-loy-guide' } };
+let LYS = LYS_TAT;
+/* Vouchers likewise: tattoo (vouchers, settings vou_*) and piercing (pc_vouchers, settings pcvou_*), on the same
+   screens and Vou. VYS is the program in use, set like LYS. */
+const VYS_TAT = { pc: false, t: 'vouchers', where: 'More \u203a Vouchers', r: { list: 'vouchers', new: 'vou-new', guide: 'vou-guide' } };
+const VYS_PC = { pc: true, t: 'pc_vouchers', where: 'Piercing \u203a Vouchers', r: { list: 'pc-vouchers', new: 'pc-vou-new', guide: 'pc-vou-guide' } };
+let VYS = VYS_TAT;
+const vyk = (k) => VYS.pc ? 'pc' + k : k;
+const vyWith = async (S, f) => { const o = VYS; VYS = S; try { return await f(); } finally { VYS = o; } };
+const vyOf = (kind) => BOOKING_KINDS[kind]?.pc ? VYS_PC : VYS_TAT;
+const lyk = (k) => LYS.pc ? 'pc' + k : k;   /* a loyalty setting of the program in use: loy_cfg or pcloy_cfg */
+const lyWith = async (S, f) => { const o = LYS; LYS = S; try { return await f(); } finally { LYS = o; } };
+/* Piercing loyalty pages say piercing where the shared screens say tattoo: their words (text, tips, placeholders),
+   and anything they open (dialogs, messages, notes), are turned as they're drawn, while a piercing loyalty page is
+   open. The main strip is left alone. */
+const lyDom = (root) => { if (!LYS.pc || !root || root.closest?.('#nav, #tour')) return;   /* the tour box names both on purpose */ const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { if (n.parentElement?.closest('#nav, #tour, textarea, script, style')) continue; const t = lyw(n.nodeValue); if (t !== n.nodeValue) n.nodeValue = t; }
+  root.querySelectorAll?.('[data-tip], [placeholder], [aria-label]').forEach(e => { for (const a of ['data-tip', 'placeholder', 'aria-label']) { const v = e.getAttribute(a); if (v) { const t = lyw(v); if (t !== v) e.setAttribute(a, t); } } }); };
+const lyObs = new MutationObserver((ms) => { if (!LYS.pc) return; for (const m of ms) for (const n of m.addedNodes) lyDom(n.nodeType === 1 ? n : n.parentElement); });
+const lyOf = (kind) => BOOKING_KINDS[kind]?.pc ? LYS_PC : LYS_TAT;
+/* tattoo wording turned to piercing for the piercing program's terms, summary and guide */
+/* (the never-mixed sentence in the terms names both on purpose, so it's left as written) */
+const pcWords = (t) => String(t).split(/((?:Piercing|Tattoo) (?:rewards|vouchers) are for (?:piercings|tattoos) only:[^.]*\.)/).map((p, i) => i % 2 ? p
+  : p.replace(/\bTattoos\b/g, 'Piercings').replace(/\btattoos\b/g, 'piercings').replace(/\bTattoo\b/g, 'Piercing').replace(/\btattoo\b/g, 'piercing')).join('');
+const lyw = (t) => LYS.pc ? pcWords(t) : t;
+const vyw = (t) => VYS.pc ? pcWords(t) : t;
 const ivWith = async (S, f) => { const o = IVS; IVS = S; try { return await f(); } finally { IVS = o; } };
 /* a page this workspace doesn't have (a shortcut to it is left out; opening it leads home) */
 const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; const m = wsMode(); return (m === 'design' && WS_BIZ.has(k)) || (m === 'piercing' && WS_TAT.has(k)) || (PC_ONLY.has(k) && !pcOn()); };
@@ -14080,8 +14177,10 @@ const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'client
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', split: 'studio',
-  'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
+  'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
+Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
+Object.assign(VIEWS, { 'pc-loyalty': VIEWS.loyalty, 'pc-loy-new': VIEWS['loy-new'], 'pc-loy-guide': VIEWS['loy-guide'] });   /* piercing loyalty: the same screens on its own program (LYS) */
 Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory-table'], 'pc-edit': VIEWS['inv-edit'], 'pc-take': VIEWS.stocktake });   /* piercing stock: the same screens on its own store (IVS) */
 let currentHash = location.hash;
 function render() {
@@ -14092,6 +14191,8 @@ function render() {
     toast(PC_ONLY.has(k0) ? 'Piercing is off. Switch it on in More \u203a Settings.' : dsg ? 'Not in a design workspace. Change the workspace type in More \u203a Settings.' : 'Not in a piercing workspace. Change the workspace type in More \u203a Settings.', 3500); location.replace('#home'); return; }
   currentHash = location.hash;
   const [key, arg] = (location.hash.slice(1) || 'home').split('/');
+  { const pcLV = /^pc-(loy|vou)/.test(key); LYS = pcLV ? LYS_PC : LYS_TAT; VYS = pcLV ? VYS_PC : VYS_TAT; }   /* every other page works on the tattoo programs unless it says otherwise */
+  lyObs.disconnect(); if (LYS.pc) lyObs.observe(document.body, { childList: true, subtree: true });   /* piercing words on piercing loyalty pages */
   { const st = /^pc-(stock|table|edit|take)$/.test(key) ? IVS_PC : ['inventory', 'inventory-table', 'inv-edit', 'stocktake'].includes(key) ? IVS_TAT : IVS;
     if (st !== IVS) { IVS = st; Object.assign(IT, { q: '', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } }); INV.q = ''; } }
   if (R.playing && key !== 'reel') reelPause();

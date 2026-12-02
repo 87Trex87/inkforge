@@ -145,6 +145,12 @@ const TOUR_STEPS = [
   { id: 'pccare', route: 'pc-care', sel: '#view', title: 'Consent and aftercare',
     text: 'An aftercare sheet for each piercing, with its healing time and its own tips, to share, copy or print.',
     more: 'The Aftercare sheet button on a piercing booking opens the right one with the client’s name. Forms gets a Piercing consent form (with a parent or guardian section for under-18s) and a Piercing aftercare form, filled in and signed like your other forms. Both are starters: check them against the rules where you work.' },
+  { id: 'pcloyalty', route: 'pc-loyalty', sel: '#view', title: 'Piercing loyalty',
+    text: 'Piercing has its own loyalty program, set up the same way as the tattoo one, with its own rewards, tiers, messages and cards.',
+    more: 'Piercings earn and use piercing rewards only; a product reward comes from your piercing supplies, never jewellery. Jewellery sold on its own and jewellery changes are left out. It never mixes with tattoo loyalty or vouchers, and both programs say so in their terms.' },
+  { id: 'pcvouchers', route: 'pc-vouchers', sel: '#view', title: 'Piercing vouchers',
+    text: 'Gift vouchers for piercings, kept apart from tattoo vouchers: their own settings, codes, cards and guide.',
+    more: 'A piercing booking offers only the client’s piercing vouchers, and a tattoo voucher’s code is refused there (and the other way round). Piercing stats and the piercing day end count what was sold, used and is still owed. Backups, merges, the settings file and transfers to another artist all carry both programs.' },
   { id: 'cancelled', route: 'bookings', sel: '#bkt', title: 'Cancellations',
     pre: () => { BK.status = 'cancelled'; BK.range = 'all'; },
     text: 'Cancelled bookings, kept on record, and your unreliable clients.',
@@ -460,6 +466,15 @@ const Practice = {
       if (vb) await q('UPDATE bookings SET vou_off = 900, paid = max(0, coalesce(paid, 0) - 900) WHERE id = ?', [vb]);
       await V('MOVED1', 'gift', 1200, 'Drew', 'Drew’s brother', 'void', { issued: day(-40), paid: day(-40), exp: day(140), sent: day(-39), why: 'Moved away: refund agreed by the owner' });   /* to try Reinstate */
     } catch (e) { console.warn('Practice vouchers:', e); }
+    // Piercing loyalty and vouchers: their own programs, never mixed with the tattoo ones (on only once the tour switches piercing on)
+    try { await lyWith(LYS_PC, async () => { await Settings.set('pcloy_cfg', JSON.stringify({ type: 'ref', scope: 'every', kind: 'pct', value: 10, months: 3, stack: false, pass: false, terms: { own: [] } }));
+        await Settings.set('pcloy_on', '1'); const ps = JSON.stringify(Loy.snapOf(Loy.cfg()));
+        await q(`INSERT INTO pc_loyalty_rewards (client_id, kind, value, code, src, from_client, issued_at, expires_at, status, sent_at, prog) VALUES (?, 'pct', 10, 'PCREF1', 'ref', ?, ?, ?, 'open', ?, ?)`,
+          [await id('Jordan'), await id('Riley'), day(-6), day(84), day(-5), ps]); });
+      await vyWith(VYS_PC, async () => { await Settings.set('pcvou_cfg', JSON.stringify({ ...Vou.cfg(), months: 6 })); await Settings.set('pcvou_on', '1'); const ps = JSON.stringify(Vou.snap({}));
+        await q(`INSERT INTO pc_vouchers (code, kind, amount, client_id, from_name, status, months, issued_at, paid_at, paid_amount, pay_method, expires_at, sent_at, message, prog) VALUES ('EAR450', 'bday', 450, ?, 'Sam', 'open', 6, ?, ?, 450, 'Card', ?, ?, 'Happy birthday: go get that helix!', ?)`,
+          [await id('Taylor'), day(-8), day(-8), day(172), day(-7), ps]); });
+    } catch (e) { console.warn('Practice piercing loyalty and vouchers:', e); }
     // Cancelled bookings, and so an unreliable client
     for (const [n, hm, who, desc, by, why] of [[-9, '11:00', 'Morgan', 'Back piece, session 1', 'noshow', 'No reply on the day'], [-25, '14:00', 'Morgan', 'Back piece consult', 'client', 'Sick'],
       [-3, '10:00', 'Drew', 'Small anchor', 'client', 'Work came up'], [3, '15:00', 'Jordan', 'Script, first tattoo', 'me', 'Artist unwell: rebook']])
