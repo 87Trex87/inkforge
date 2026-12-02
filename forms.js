@@ -220,6 +220,39 @@ async function ffSavePdf(d, name, opt) { if (ffHasPrivate(d) && !await ask('This
   try { if (opt?.share && navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], title: name }); } catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('Saved ' + f.name); }
 
+/* Open PDF: each page of a PDF becomes a page of a new form, as a locked picture filling the page, for fields to be
+   laid over in Design. The PDF's own text isn't editable (a PDF keeps it as placed scraps, not paragraphs). PDF.js
+   (lib/pdf.min.js, Apache 2.0) is loaded only when a PDF is opened. Pages are drawn at A4, 300 dpi, as JPEG. */
+const FF_PDF_MAX = 20;
+let ffPdfLib = null;
+const ffPdfLoad = () => ffPdfLib || (ffPdfLib = new Promise((res, rej) => { if (window.pdfjsLib) return res(window.pdfjsLib);
+  const s = document.createElement('script'); s.src = 'lib/pdf.min.js';
+  s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; res(window.pdfjsLib); };
+  s.onerror = () => { ffPdfLib = null; rej(new Error('the PDF reader didn\u2019t load. Check your connection and try again.')); }; document.head.appendChild(s); }));
+async function ffFromPdf(file) {
+  file = file || await xPickFile('.pdf,application/pdf'); if (!file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return toast('That isn\u2019t a PDF.');
+  let lib, pdf; toast('Opening the PDF\u2026', 20000);
+  try { lib = await ffPdfLoad(); pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise; }
+  catch (e) { return toast(e?.name === 'PasswordException' ? 'That PDF has a password. Save a copy without one, then open that.' : 'Could not open that PDF: ' + (e?.message || e), 5000); }
+  let n = pdf.numPages;
+  if (n > FF_PDF_MAX) { if (!await ask(`That PDF has ${n} pages.\n\nForms take up to ${FF_PDF_MAX}: bring in the first ${FF_PDF_MAX}?`)) { pdf.destroy(); return toast('Nothing brought in.'); } n = FF_PDF_MAX; }
+  const K = DZ_KINDS.form, layers = [];
+  try { for (let i = 1; i <= n; i++) { toast(`Bringing in page ${i} of ${n}\u2026`, 20000);
+      const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 }), k = Math.min(K.w / v1.width, K.h / v1.height), v = pg.getViewport({ scale: k });
+      const cv = document.createElement('canvas'); cv.width = K.w; cv.height = K.h; const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, K.w, K.h);
+      const ox = Math.round((K.w - v.width) / 2), oy = Math.round((K.h - v.height) / 2);
+      await pg.render({ canvasContext: x, viewport: v, transform: [1, 0, 0, 1, ox, oy], background: '#ffffff' }).promise; pg.cleanup();
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85)); cv.width = cv.height = 0;
+      layers.push({ id: dzId(), t: 'image', ref: await Media.save(blob, 'jpg'), x: 0, y: 0, w: K.w, h: K.h, op: 1, rot: 0, name: `PDF page ${i}`, lock: 1, ...(i > 1 ? { side: 'p' + i } : {}) }); } }
+  catch (e) { pdf.destroy(); return toast('Could not read page ' + (layers.length + 1) + ': ' + (e?.message || e), 5000); }
+  pdf.destroy();
+  const doc = dzNew('form', null, 'paper'); doc.bg = { c: '#ffffff' }; doc.layers = layers; doc.pages = n; ffSetup(doc, { cat: 'other' });
+  const name = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim() || 'PDF form';
+  await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [name, 'form', JSON.stringify(doc)]);
+  const id = (await DB.one('SELECT last_insert_rowid() AS id')).id; await dzThumb(id, doc).catch(() => {});
+  toast(`${n} page${n === 1 ? '' : 's'} brought in. Add fields on top; each page is locked so taps reach them.`, 4500); location.hash = 'design/' + id; return id; }
+
 /* ---------- The Forms section ---------- */
 const FF = {
   // The starter forms go in once per workspace; after that they're the artist's to change or delete.
@@ -233,12 +266,13 @@ const FF = {
     const sec = ([cat, name]) => { const L = forms.filter(f => f.cat === cat); return !L.length && (cat === 'other' || forms.length < every.length) ? '' : `<div class="letter">${name}</div><div class="card list">${L.map(f => `
       <div class="c-row f-tpl"><span class="ava">${ICON.forms}</span><span class="c-main"><span class="c-n">${esc(f.name)}</span><span class="muted c-sub">${f.doc.pages || 1} page${(f.doc.pages || 1) > 1 ? 's' : ''}</span></span>
         <span class="f-acts">${Lib.tools('forms', f.id)}<button class="mini f-ic" data-f="dup" data-id="${f.id}" data-tip="Make a copy" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button><button class="mini f-ic" data-xone="form:${f.id}" data-tip="Export this form, to import in another workspace" aria-label="Export"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg></button>${f.doc.layers.some(l => l.src?.length) ? `<button class="btn small" data-f="upd" data-id="${f.id}" data-tip="Pull the drop-down and check lists from your studio data again">Update lists</button>` : ''}<button class="btn small" data-f="edit" data-id="${f.id}">Design</button><button class="btn small" data-f="print" data-id="${f.id}" data-tip="An empty copy to fill in by hand">Print</button><button class="btn small" data-f="pdf" data-id="${f.id}" data-tip="A PDF the client can fill in on their own device">PDF</button><button class="btn small primary" data-f="fill" data-id="${f.id}">Fill in</button></span></div>`).join('') || '<div class="muted" style="padding:14px">None yet.</div>'}</div>`; };
-    el.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:8px;gap:8px"><button class="btn" data-f="exp" data-tip="Save forms to a file another workspace can import">Export</button><button class="btn" data-f="imp" data-tip="Load forms from another workspace's file: preview first">Import</button><button class="btn primary" data-f="new">+ New form</button></div>` + Lib.bar('forms', all) + (forms.length ? FF_CATS.map(sec).join('') : Lib.empty)
+    el.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:8px;gap:8px"><button class="btn" data-f="exp" data-tip="Save forms to a file another workspace can import">Export</button><button class="btn" data-f="imp" data-tip="Load forms from another workspace's file: preview first">Import</button><button class="btn" data-f="pdfin" data-tip="Each page of a PDF becomes a page of a new form, to add fields on top in Design">Open PDF</button><button class="btn primary" data-f="new">+ New form</button></div>` + Lib.bar('forms', all) + (forms.length ? FF_CATS.map(sec).join('') : Lib.empty)
       + `<div class="letter">Completed</div><div class="card list">${done.map(r => `<a class="c-row" href="#signed/${r.id}"><span class="c-main"><span class="c-n">${esc(r.title)}</span><span class="muted c-sub">${esc(r.client_name || 'No client')} · ${new Date(r.signed_at + 'Z').toLocaleDateString()}</span></span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></a>`).join('') || '<div class="muted" style="padding:14px">Forms you fill in are kept here and on the client\'s card.</div>'}</div>${older ? '<button class="btn" data-f="older" style="width:100%;margin-top:8px">Show older forms</button>' : ''}`;
     Lib.wire(el, 'forms', FF.list);
     el.onclick = async (e) => { if (await Lib.click(e, 'forms', FF.list)) return; const b = e.target.closest('[data-f]'); if (!b) return; const a = b.dataset.f, f = forms.find(x => x.id === +b.dataset.id);
       if (a === 'older') { FF.more = true; return FF.list(); }
       if (a === 'new') return dzPicker({ kind: 'form' });
+      if (a === 'pdfin') return ffFromPdf().catch(e => toast('Could not open that PDF: ' + e.message, 5000));
       if (a === 'exp') return fxExport(forms);
       if (a === 'imp') return fxImport().then(n => { if (n) FF.list(); });
       if (a === 'edit') location.hash = 'design/' + f.id;

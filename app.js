@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 605;
+const APP_BUILD = 606;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13386,6 +13386,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 606, when: '2026-12-03T10:00', added: [
+    'Forms: Open PDF brings in a form you already have. Each page comes in as the page picture, locked, and the form opens in Design to add text boxes, tick boxes, dates and signatures on top. Up to 20 pages; works offline too.'],
+    test: ['In Forms, tap Open PDF and pick a PDF form. Add a text box and a signature on top, then Fill in and save a PDF.'] },
   { build: 605, when: '2026-12-03T09:00', added: [
     'Piercing price list: a pair price now sits on its own line under the price, so it reads cleanly on a phone.'],
     test: ['On your phone, open Piercing › Price list with a pair price set: the pair shows under the price.'] },
