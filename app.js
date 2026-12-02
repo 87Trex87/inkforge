@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 603;
+const APP_BUILD = 604;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -520,6 +520,62 @@ const TAT_SQL = (t = '') => `${t}kind IN (${DONE_KINDS.map(k => `'${k}'`).join('
 const bkKindsHere = (cur) => Object.entries(BOOKING_KINDS).filter(([k, v]) => k === cur || ((!v.pc || pcOn()) && (!v.ink || !wsPierce())));
 const PC_SITES = ['Earlobe', 'Upper lobe', 'Helix', 'Forward helix', 'Flat', 'Conch', 'Tragus', 'Anti-tragus', 'Rook', 'Daith', 'Industrial', 'Snug',
   'Nostril', 'Septum', 'High nostril', 'Bridge', 'Eyebrow', 'Labret', 'Monroe', 'Medusa', 'Vertical labret', 'Tongue', 'Smiley', 'Navel', 'Nipple', 'Dermal anchor', 'Other'];
+/* Piercing price list (setting pc_prices): every piercing in the Piercing guide, by area, with its price and an
+   optional price for a pair. p: { name: price }, pr: { name: pair price }, own: [{ n, g }] added by the piercer, note:
+   shown under the list. A blank price means not offered: it's left out of the list clients see. [name, booking site]. */
+const PCP_LIST = [
+  ['Ear', [['Lobe', 'Earlobe'], ['Upper lobe'], ['Helix'], ['Forward helix'], ['Industrial'], ['Conch'], ['Daith'], ['Rook'], ['Tragus'], ['Anti-tragus'], ['Snug'], ['Flat'], ['Orbital']]],
+  ['Face and eyebrow', [['Eyebrow'], ['Anti-eyebrow'], ['Bridge'], ['Nostril'], ['High nostril'], ['Septum'], ['Nasallang'], ['Rhino']]],
+  ['Lip and mouth', [['Labret'], ['Ashley'], ['Vertical labret'], ['Monroe'], ['Medusa'], ['Jestrum'], ['Snake bites'], ['Spider bites'], ['Angel bites'], ['Dolphin bites'], ['Cyber bites'], ['Canine bites'],
+    ['Dahlia'], ['Cheek'], ['Tongue'], ['Venom'], ['Smiley'], ['Frowny'], ['Tongue web']]],
+  ['Neck, torso and surface', [['Nape'], ['Madison'], ['Surface piercing'], ['Dermal anchor'], ['Nipple'], ['Navel'], ['Floating navel'], ['Christina'], ['Corset']]],
+  ['Genital', [['VCH'], ['HCH'], ['Triangle'], ['Inner labia'], ['Outer labia'], ['Princess Albertina'], ['Fourchette'], ['Prince Albert'], ['Reverse PA'], ['Ampallang'], ['Apadravya'], ['Frenum'], ['Lorum'], ['Dydoe'], ['Hafada'], ['Guiche']]],
+  ['Hands and feet', [['Finger webbing'], ['Toe webbing'], ['Wrist surface'], ['Ankle surface']]]];
+const pcpCfg = () => { let c = null; try { c = JSON.parse(Settings.get('pc_prices') || 'null'); } catch {} c = c || { p: { Lobe: 450, Nostril: 450 } }; return { p: c.p || {}, pr: c.pr || {}, own: c.own || [], note: c.note || '' }; };
+const pcpSet = (c) => Settings.set('pc_prices', JSON.stringify(c));
+const pcpHas = (v) => v !== '' && v != null && !isNaN(+v);
+const pcpGroups = (c = pcpCfg()) => PCP_LIST.map(([g, L]) => [g, [...L.map(([n, site]) => ({ n, site })), ...c.own.filter(o => o.g === g).map(o => ({ n: o.n, own: 1 }))]]);
+/* the price for what's typed in a booking's Piercing box: a name, its booking site, or either with " (pair)" */
+const pcpPrice = (site) => { let t = String(site || '').trim(); if (!t) return null; const pair = /\s*\(pair\)$/i.test(t), c = pcpCfg(); t = t.replace(/\s*\(pair\)$/i, '').toLowerCase();
+  for (const [, L] of pcpGroups(c)) for (const i of L) if (i.n.toLowerCase() === t || (i.site || '').toLowerCase() === t) { const v = (pair ? c.pr : c.p)[i.n]; return pcpHas(v) ? +v : null; }
+  return null; };
+/* the booking's Piercing choices: the usual sites, the other priced piercings, and the pairs that have a price */
+const pcpSites = () => { const c = pcpCfg(), out = [...PC_SITES], has = (x) => out.some(o => o.toLowerCase() === x.toLowerCase());
+  for (const [, L] of pcpGroups(c)) for (const i of L) { if (pcpHas(c.p[i.n]) && !has(i.n) && !(i.site && has(i.site))) out.push(i.n); if (pcpHas(c.pr[i.n])) out.push((i.site || i.n) + ' (pair)'); }
+  return out; };
+const pcpText = () => { const c = pcpCfg(), name = Settings.get('studio_name') || Settings.get('artist_name') || '';
+  const body = pcpGroups(c).map(([g, L]) => { const R = L.filter(i => pcpHas(c.p[i.n]) || pcpHas(c.pr[i.n])); return R.length ? [g, ...R.map(i => `- ${i.n}: ${[pcpHas(c.p[i.n]) ? money(+c.p[i.n]) : '', pcpHas(c.pr[i.n]) ? 'pair ' + money(+c.pr[i.n]) : ''].filter(Boolean).join(' \u00b7 ')}`)].join('\n') : ''; }).filter(Boolean);
+  return [`Piercing prices${name ? ' \u00b7 ' + name : ''}`, ...body, c.note].filter(Boolean).join('\n\n'); };
+const PCP = { edit: false };
+function pcpDraw() { const el = $('#pcp'); if (!el) return; const c = pcpCfg(), G = pcpGroups(c), cur = Settings.get('currency') || '';
+  const any = G.some(([, L]) => L.some(i => pcpHas(c.p[i.n]) || pcpHas(c.pr[i.n])));
+  const top = `<div class="row pcp-acts"><button class="btn ${PCP.edit ? 'primary' : ''}" id="pcp-edit">${PCP.edit ? 'Done' : 'Edit prices'}</button><button class="btn" id="pcp-share" ${any ? '' : 'disabled'} data-tip="Send or copy the list as text">Share</button></div>`;
+  if (!PCP.edit) { el.innerHTML = top + (any ? G.map(([g, L]) => { const R = L.filter(i => pcpHas(c.p[i.n]) || pcpHas(c.pr[i.n]));
+      return R.length ? `<div class="card"><h2>${esc(g)}</h2>${R.map(i => `<div class="stat"><span>${esc(i.n)}</span><span>${pcpHas(c.p[i.n]) ? money(+c.p[i.n]) : ''}${pcpHas(c.pr[i.n]) ? `<small class="muted pcp-pair">${pcpHas(c.p[i.n]) ? ' \u00b7 ' : ''}pair ${money(+c.pr[i.n])}</small>` : ''}</span></div>`).join('')}</div>` : ''; }).join('')
+      : '<div class="card muted">No prices yet. Tap Edit prices to set them.</div>') + (c.note ? `<p class="muted pcp-note">${esc(c.note)}</p>` : '');
+  } else { el.innerHTML = top + `<div class="card"><p class="muted" style="margin-top:0;font-size:13px">Type a price for each piercing you offer; leave it blank if you don\u2019t, and it\u2019s left off the list. Pair is the price for both done together (two lobes, two nipples), if you give one. A booking fills in the price when its piercing is picked.</p>
+      <label class="field"><span>Note under the list <span class="muted">(optional)</span></span><textarea class="in" id="pcp-note" rows="2" placeholder="e.g. Prices include basic titanium jewellery. Upgrades charged separately.">${esc(c.note)}</textarea></label></div>`
+      + G.map(([g, L]) => `<div class="card"><h2>${esc(g)}</h2><div class="pcp-row pcp-head muted"><span>Piercing</span><span>Price${cur ? ' (' + esc(cur) + ')' : ''}</span><span>Pair</span><span></span></div>${L.map(i => `<div class="pcp-row"><span class="pcp-n">${esc(i.n)}</span>
+          <input class="in" type="number" inputmode="decimal" min="0" step="any" data-pp="${esc(i.n)}" value="${pcpHas(c.p[i.n]) ? +c.p[i.n] : ''}" aria-label="${esc(i.n)} price">
+          <input class="in" type="number" inputmode="decimal" min="0" step="any" data-pr="${esc(i.n)}" value="${pcpHas(c.pr[i.n]) ? +c.pr[i.n] : ''}" aria-label="${esc(i.n)} pair price">
+          ${i.own ? `<button class="bkt-ib del" data-pdel="${esc(i.n)}" data-tip="Remove" aria-label="Remove ${esc(i.n)}"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>` : '<span></span>'}</div>`).join('')}
+          <div class="row pcp-add"><input class="in" data-pnew="${esc(g)}" placeholder="Add a piercing" autocomplete="off"><button class="btn small" data-padd="${esc(g)}">Add</button></div></div>`).join(''); }
+  $('#pcp-edit').onclick = () => { PCP.edit = !PCP.edit; pcpDraw(); };
+  $('#pcp-share').onclick = () => shareText(pcpText(), 'Price list copied.');
+  if (!PCP.edit) return;
+  el.onchange = async (e) => { const t = e.target, c = pcpCfg();
+    if (t.id === 'pcp-note') { c.note = t.value.trim(); return pcpSet(c); }
+    const k = t.dataset.pp ?? t.dataset.pr; if (k == null) return; const box = t.dataset.pp != null ? c.p : c.pr, v = t.value.trim();
+    if (v === '') delete box[k]; else if (+v >= 0) box[k] = Math.round(+v * 100) / 100; else return toast('A price can\u2019t be below 0.');
+    await pcpSet(c); };
+  const add = async (g) => { const i = el.querySelector(`[data-pnew="${CSS.escape(g)}"]`), n = i.value.trim().replace(/\s*\(pair\)$/i, ''); if (!n) return i.focus(); const c = pcpCfg();
+    if (pcpGroups(c).some(([, L]) => L.some(x => x.n.toLowerCase() === n.toLowerCase() || (x.site || '').toLowerCase() === n.toLowerCase()))) return toast('That piercing is already on the list.');
+    c.own.push({ n, g }); await pcpSet(c); pcpDraw(); el.querySelector(`[data-pp="${CSS.escape(n)}"]`)?.focus(); };
+  el.onclick = async (e) => { const a = e.target.closest('[data-padd]'); if (a) return add(a.dataset.padd);
+    const d = e.target.closest('[data-pdel]'); if (!d) return; const n = d.dataset.pdel;
+    if (!await ask(`Remove ${n} from the price list?\n\nIts prices go with it. Bookings already made keep theirs.`)) return;
+    const c = pcpCfg(); c.own = c.own.filter(o => o.n !== n); delete c.p[n]; delete c.pr[n]; await pcpSet(c); pcpDraw(); };
+  el.onkeydown = (e) => { const i = e.target.closest('[data-pnew]'); if (i && e.key === 'Enter') { e.preventDefault(); add(i.dataset.pnew); } }; }
 /* Book's switch where piercing is on: everything, everything but piercings, or piercings with your leave and holds */
 const calDept = () => pcOn() && !wsPierce() ? (Settings.get('cal_dept') || 'all') : 'all';
 const calKeep = (b) => { const d = calDept(), pc = !!BOOKING_KINDS[kindOf(b)]?.pc; return d === 'all' || (d === 'tat' ? !pc : pc || ['leave', 'hold', 'meeting', 'other'].includes(kindOf(b))); };
@@ -1311,7 +1367,7 @@ const deskApp = (i, t, g) => `<a class="ha" href="#${g}"><span class="ha-i">${IC
 const pcHome = () => deskGroup('Clients and bookings', [deskApp('book', 'Book', 'book'), deskApp('clients', 'Clients', 'clients')])
   + deskGroup('Jewellery and supplies', [deskApp('stock', 'Piercing stock', 'pc-stock'), deskApp('stock', 'Stock take', 'pc-take')])
   + deskGroup('Consent and aftercare', [deskApp('forms', 'Forms', 'forms'), deskApp('forms', 'Aftercare sheets', 'pc-care')])
-  + deskGroup('Earnings', [deskApp('stats', 'Piercing stats', 'pc-stats'), deskApp('stats', 'Day end', 'pc-dayend')])
+  + deskGroup('Earnings', [deskApp('quote', 'Price list', 'pc-prices'), deskApp('stats', 'Piercing stats', 'pc-stats'), deskApp('stats', 'Day end', 'pc-dayend')])
   + deskGroup('Rewards and vouchers', [deskApp('loyalty', 'Loyalty', 'pc-loyalty'), deskApp('voucher', 'Vouchers', 'pc-vouchers')])
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio')]);
 const deskGroup = (label, apps) => `<div class="mgrp">${label}</div><div class="home-apps">${apps.join('')}</div>`;
@@ -1807,7 +1863,7 @@ const VIEWS = {
         <label class="field"><span>Notes</span><textarea class="in" name="notes" rows="2">${esc(b.notes)}</textarea></label>
         </section>
         <section class="fsec b-pc"><h3>Piercing<small>Where, the jewellery and the price</small></h3>
-          <div class="two"><label class="field"><span>Piercing</span><input class="in" name="pc_site" list="b-pcsites" value="${esc(b.pc_site || '')}" placeholder="choose or type"><datalist id="b-pcsites">${PC_SITES.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+          <div class="two"><label class="field"><span>Piercing</span><input class="in" name="pc_site" list="b-pcsites" value="${esc(b.pc_site || '')}" placeholder="choose or type"><datalist id="b-pcsites">${pcpSites().map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
             <label class="field"><span>Price${cur ? ` (${esc(cur)})` : ''}</span><input class="in" name="pc_price" type="number" inputmode="decimal" min="0" step="any" value="${b.quote ?? ''}"></label></div>
           <label class="field"><span>Jewellery ${help('From your piercing stock. Marking the piercing done takes one off the stock and keeps its batch number on the booking; unticking it, picking other jewellery or deleting the booking puts it back.')}</span>
             <select class="in" name="pc_item"><option value="">${pcStock.length ? 'None picked' : 'No piercing stock yet'}</option>${pcStock.map(i => `<option value="${i.id}" data-price="${i.price ?? ''}" ${+b.pc_item === i.id ? 'selected' : ''}>${esc(i.name)} (${fmtQty(i.qty)} left)</option>`).join('')}</select></label>
@@ -1892,6 +1948,8 @@ const VIEWS = {
       };
       showKind();
       /* the jewellery's sell price fills an empty price */
+      f.elements.pc_site?.addEventListener('change', (e) => { const pr = pcpPrice(e.target.value), P = f.elements.pc_price;   /* from the price list; a price typed in is kept, one it filled is replaced */
+        if (pr != null && (!P.value || P.value === f.dataset.pcAuto)) { P.value = pr; f.dataset.pcAuto = String(pr); } });
       f.elements.pc_item?.addEventListener('change', (e) => { const pr = e.target.selectedOptions[0]?.dataset.price; if (pr && !f.elements.pc_price.value) f.elements.pc_price.value = pr; });
       $('#b-kind').onclick = (e) => {
         const x = e.target.closest('button'); if (!x) return;
@@ -2157,6 +2215,11 @@ const VIEWS = {
       $('#pcc-print').onclick = () => { let pa = $('#print-area'); if (!pa) { pa = document.createElement('div'); pa.id = 'print-area'; document.body.appendChild(pa); }
         pa.innerHTML = `<div class="pcc-print">${$('#pcc-sheet').innerHTML}</div>`; document.body.classList.add('printing');
         const done = () => { document.body.classList.remove('printing'); pa.innerHTML = ''; removeEventListener('afterprint', done); }; afterPrint(done); window.print(); }; }
+  },
+  'pc-prices': {
+    title: () => 'Price list',
+    render: () => '<div id="pcp" class="pcp"></div>',
+    mount() { pcpDraw(); }
   },
   'pc-dayend': {
     title: () => 'Day end',
@@ -3791,6 +3854,7 @@ const SETX_GROUPS = [
   ['pay', 'Your pay', 'Commission or chair rent, and how it\u2019s paid.', ['pay_cfg']],
   ['loyalty', 'Loyalty program', 'On or off, the rewards and tiers, the messages, the guide and the card designs.', ['loy_on', 'loy_cfg', 'loy_msg', 'loy_guide', /^loy_design/]],
   ['vouchers', 'Vouchers', 'On or off, the voucher settings, the message, the guide and the card designs.', ['vou_on', 'vou_cfg', 'vou_msg', 'vou_guide', /^vou_design/]],
+  ['pcprices', 'Piercing price list', 'Your piercing prices, pair prices and the note under the list.', ['pc_prices']],
   ['pcloyalty', 'Piercing loyalty', 'The piercing loyalty program: on or off, rewards and tiers, messages, guide and card designs.', ['pcloy_on', 'pcloy_cfg', 'pcloy_msg', 'pcloy_guide', /^pcloy_design/]],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
@@ -3804,7 +3868,7 @@ const setxVal = (k, v) => { if (k !== 'home_apps' || !v) return v; try { return 
 const setxB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
 async function setxExport() {
   const groups = {}, names = new Set();
-  for (const g of SETX_GROUPS) { if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers', 'pcloyalty', 'pcvouchers'].includes(g[0])) continue; const o = {};
+  for (const g of SETX_GROUPS) { if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers', 'pcprices', 'pcloyalty', 'pcvouchers'].includes(g[0])) continue; const o = {};
     for (const k of setxKeys(g)) { const v = setxVal(k, Settings.get(k)); if (v === '' || v == null) continue;
       /* a loyalty or voucher card is a design here, kept by its id: the design itself goes in the file instead */
       if (SETX_CARD.test(k)) { const pk = +v ? await dzPackOne(+v).catch(() => null) : null; if (pk) o[k] = JSON.stringify({ setxCard: pk }); continue; }
@@ -13322,6 +13386,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 604, when: '2026-12-02T22:00', added: [
+    'Piercing price list: Piercing › Price list has every piercing from the guide, by area. Set a price for each, and a lower price for a pair if you like. Blank means not offered and is left off the list. Add your own piercings and a note, and Share the list as text.',
+    'Piercing bookings fill in the price from the list when you pick the piercing, with priced pairs as their own choice (like Earlobe (pair)). A price you type is kept.'],
+    test: ['Open Piercing › Price list, tap Edit prices and set a few, with a pair price for lobes. Then make a piercing booking and pick Earlobe (pair).'] },
   { build: 603, when: '2026-12-02T20:00', added: [
     'Piercing guide: a new starter in Forms › Other forms. Every piercing from head to toe, with where it goes, how it’s done, healing time and the jewellery that suits it, plus a gauge to millimetre chart and safe first jewellery. Print it, share it as a PDF or change it in Design.',
     'Piercing loyalty wording: “got tattooed” now reads “got pierced”.'],
@@ -14236,7 +14304,7 @@ const wsPierce = () => wsMode() === 'piercing';
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'split', 'sizes']);
-const PC_ONLY = new Set(['piercing', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend', 'pc-loyalty', 'pc-loy-new', 'pc-loy-guide', 'pc-vouchers', 'pc-vou-new', 'pc-vou-guide']);
+const PC_ONLY = new Set(['piercing', 'pc-prices', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend', 'pc-loyalty', 'pc-loy-new', 'pc-loy-guide', 'pc-vouchers', 'pc-vou-new', 'pc-vou-guide']);
 /* Stock is kept in two stores that never mix: tattoo (inventory_items) and piercing (pc_items, with jewellery fields).
    The same screens serve both; IVS is the store the open page works on, set by the router from the page (pc-* pages
    are piercing), and by anything working on a store from elsewhere (merge) through ivWith. */
