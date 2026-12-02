@@ -61,7 +61,9 @@ function dzFieldGeom(l, x = ffX, doc) {
     lines.forEach((t, i) => g.label.push({ s: t, x: s * 1.6, y: i * lh + s }));
     g.h = Math.max(s * 1.3, lines.length * lh); return g;
   }
-  if ((l.ft === 'radio' || l.ft === 'check') && l.opos?.length) { g.opts = l.opos.map((p, i) => ({ v: (l.opts || [])[i] ?? String(i + 1), x: p.x, y: p.y, d: p.d, lines: [] })); g.h = l.h; return g; }   /* from a PDF: each option where it was */
+  if ((l.ft === 'radio' || l.ft === 'check') && l.opos?.length && l.opos.length === (l.opts || []).length) {   /* from a PDF: each option where it was, scaled with the box; options added or removed in Design go back to a list */
+    const kx = l.ow ? l.w / l.ow : 1, ky = l.oh ? (l.h || l.oh) / l.oh : 1, kd = Math.min(kx, ky);
+    g.opts = l.opos.map((p, i) => ({ v: l.opts[i], x: p.x * kx, y: p.y * ky, d: p.d * kd, lines: [] })); g.h = l.h; return g; }
   let y = 0;
   if (l.label) { x.font = ffFont(doc, l, 600); for (const t of dzWrap(x, l.label, w)) { g.label.push({ s: t, x: 0, y: y + s, b: 1 }); y += lh; } x.font = ffFont(doc, l, 400); y += s * 0.15; }
   if (l.ft === 'radio' || l.ft === 'check') {
@@ -254,7 +256,7 @@ async function ffPdfFields(pdf, ann, v, ox, oy, i, n, cnt) {
   } catch {} }   /* one odd annotation is skipped, not the page */
   for (const [k, g] of radios) { const x0 = Math.min(...g.map(o => o.B.x)), y0 = Math.min(...g.map(o => o.B.y)), x1 = Math.max(...g.map(o => o.B.x + o.B.w)), y1 = Math.max(...g.map(o => o.B.y + o.B.h)), opts = [], opos = [];
     for (const o of g) { let val = o.v; while (opts.includes(val)) val += ' '; opts.push(val); const d = Math.min(o.B.w, o.B.h); opos.push({ x: o.B.x - x0 + (o.B.w - d) / 2, y: o.B.y - y0 + (o.B.h - d) / 2, d }); }
-    out.push(dzFieldNew('radio', { label: '', x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0), size: Math.max(12, Math.min(...opos.map(p => p.d))), opts, opos, name: k, ...side })); cnt.f++; }
+    const rw = Math.max(1, x1 - x0), rh = Math.max(1, y1 - y0); out.push(dzFieldNew('radio', { label: '', x: x0, y: y0, w: rw, h: rh, ow: rw, oh: rh, size: Math.max(12, Math.min(...opos.map(p => p.d))), opts, opos, name: k, ...side })); cnt.f++; }
   return out; }
 async function ffFromPdf(file) {
   file = file || await xPickFile('.pdf,application/pdf'); if (!file) return;
