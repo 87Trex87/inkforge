@@ -4647,7 +4647,7 @@ function ttStyle() {
 .tt-selbar button { border: 1px solid var(--line); background: rgba(255,255,255,.06); color: var(--ink); font: 700 12px var(--ui); border-radius: 8px; padding: 6px 10px; cursor: pointer; } .tt-selbar button.ok { background: var(--teal); color: #071312; border-color: var(--teal); }
 .tt-mkc { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 6px; max-width: 100%; box-sizing: border-box; } .tt-mkc button { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 2px solid rgba(255,255,255,.2); cursor: pointer; padding: 0; }
 .tt-mkc button.on { outline: 2px solid var(--teal); outline-offset: 2px; } .tt-mkcu { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
-.tt-mkcu input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.tt-mkcu input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }   /* kept to its circle, clear of the eyedropper */
 .tt-letp { max-height: min(70vh, 560px); overflow-y: auto; } .tt-lseg { display: flex; gap: 3px; margin: 4px 6px; } .tt-lseg button { flex: 1; border: 0; border-radius: 7px; background: rgba(255,255,255,.05); color: var(--ink); font: 700 11px var(--ui); padding: 7px 2px; cursor: pointer; }
 .tt-lseg button.on { background: rgba(181,138,232,.28); color: #d6bdf7; } .tt-lseg .tt-tog { flex: 0 0 40px; font-size: 14px; } .tt-selb.let { border-color: #b58ae8; }
 .tt-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 6px; }
@@ -4872,7 +4872,7 @@ function ttStyle() {
 .tt-skins { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; } .tt-skins button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,.2); cursor: pointer; }
 .tt-skins button.on { outline: 2px solid var(--teal); outline-offset: 2px; }
 .tt-skinpick { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; position: relative; background: conic-gradient(#f1d3bd, #4e2f1e, #f1d3bd); }
-.tt-skinpick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.tt-skinpick input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }   /* kept to its swatch */
 @media (max-width: 700px) { .tt-zoom { top: 10px !important; bottom: auto !important; } }`;
   document.head.appendChild(s);
 }

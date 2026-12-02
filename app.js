@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 609;
+const APP_BUILD = 610;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13386,6 +13386,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 610, when: '2026-12-03T14:00', added: [
+    'Tattoo simulator on a phone: the settings and layers sheet now spans the full width of the screen.',
+    'Colour pickers (skin marker, new piece skin and the design studio’s own colour) no longer catch taps meant for the eyedropper or button beside them.'],
+    test: ['In the simulator, open Skin marker and tap the eyedropper: it picks a colour from the skin instead of opening the colour chooser.'] },
   { build: 609, when: '2026-12-03T13:00', added: [
     'Forms: links on a form get a finger-sized tap area when filling in, so thin links from a PDF are easy to tap on a phone.',
     'Open PDF: a PDF’s radio buttons move with their box when it’s resized in Design, and adding or removing an option turns them into a normal list so nothing is lost.'],

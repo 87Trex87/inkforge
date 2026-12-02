@@ -1166,7 +1166,7 @@ html.gv-lock, html.gv-lock body, html.gv-lock #main { overflow: hidden !importan
 .dz-sw .none { background: var(--bg); color: var(--ink2); font-size: 14px; }
 .dz-sw .sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
 .dz-sw .pick { display: grid; place-items: center; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); color: #fff; font-weight: 800; overflow: hidden; }
-.dz-sw .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.dz-sw .pick input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }   /* kept to its swatch */
 .dz-ex { display: grid; gap: 8px; }
 .dz-ex button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; text-align: left; }
 .dz-ex small { color: var(--ink2); }
@@ -2720,6 +2720,7 @@ html[data-os="ios"] canvas, html[data-os="ios"] img { -webkit-user-select: none;
 .dz-side.tt-lp.lm-thumb .dz-lr:not(.dz-lg) { justify-content: center; }
 .dz-side.tt-lp.lm-thumb .dz-lr:not(.dz-lg) > :not(.lt) { display: none; }
 .dz-body > .dz-side.tt-lp.lm-list { width: 292px; } .dz-body > .dz-side.tt-lp.lm-full { width: 360px; }
+@media (max-width: 700px) { .dz-body > .dz-side.tt-lp.lm-list, .dz-body > .dz-side.tt-lp.lm-full { width: auto; } }   /* phone: the simulator's panel is a full-width sheet like the rest */
 /* the fingers switch beside the zoom */
 .tt-zoom .tt-fing { width: 34px; display: grid; place-items: center; padding: 0; border-left: 1px solid var(--line); }
 .tt-zoom .tt-fing svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -3077,7 +3078,7 @@ body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: it
 .pcc-sheet { margin-top: 14px; padding: 16px; border-radius: 12px; background: #fff; color: #1d2326; } .pcc-sheet h2 { margin: 0 0 8px; color: #1d2326; } .pcc-sheet .lbl { color: #14857c; }   /* piercing aftercare sheet */
 .pcc-print { font: 15px/1.5 Inter, system-ui, sans-serif; color: #000; padding: 20px; } .pcc-print h2 { font-size: 22px; }
 .pcde-acts { gap: 8px; margin: 4px 0 16px; flex-wrap: wrap; } .pcde-acts .btn { flex: 1 1 120px; } .pcde .c-sub, .pcde .c-n { white-space: normal; overflow: visible; text-overflow: clip; }   /* the whole jewellery name and batch show */   /* piercing day end */
-:root { --app-build: 609; }
+:root { --app-build: 610; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
