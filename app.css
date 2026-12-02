@@ -3076,7 +3076,7 @@ body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: it
 .pcc-sheet { margin-top: 14px; padding: 16px; border-radius: 12px; background: #fff; color: #1d2326; } .pcc-sheet h2 { margin: 0 0 8px; color: #1d2326; } .pcc-sheet .lbl { color: #14857c; }   /* piercing aftercare sheet */
 .pcc-print { font: 15px/1.5 Inter, system-ui, sans-serif; color: #000; padding: 20px; } .pcc-print h2 { font-size: 22px; }
 .pcde-acts { gap: 8px; margin: 4px 0 16px; flex-wrap: wrap; } .pcde-acts .btn { flex: 1 1 120px; } .pcde .c-sub, .pcde .c-n { white-space: normal; overflow: visible; text-overflow: clip; }   /* the whole jewellery name and batch show */   /* piercing day end */
-:root { --app-build: 607; }
+:root { --app-build: 608; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 607;
+const APP_BUILD = 608;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13386,6 +13386,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 608, when: '2026-12-03T12:00', added: [
+    'Forms › Open PDF: an interactive PDF’s own fill-in boxes and links now come across, ready to use: text and paragraph boxes (with what’s typed in them), tick boxes, radio buttons, drop-downs, signature boxes, website and email links, and links to its other pages. Move or change them in Design like any field.'],
+    test: ['Open a fillable PDF in Forms › Open PDF, then Fill in: type in its boxes, tick, pick from a drop-down and tap a link.'] },
   { build: 607, when: '2026-12-03T11:00', added: [
     'Design on a phone: on a form with more than one page, the zoom box moves to the bottom corner so it no longer covers the page switcher.',
     'Forms › Open PDF: a damaged PDF now gets a plain message saying it can’t be read.'],

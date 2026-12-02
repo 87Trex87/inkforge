@@ -61,6 +61,7 @@ function dzFieldGeom(l, x = ffX, doc) {
     lines.forEach((t, i) => g.label.push({ s: t, x: s * 1.6, y: i * lh + s }));
     g.h = Math.max(s * 1.3, lines.length * lh); return g;
   }
+  if ((l.ft === 'radio' || l.ft === 'check') && l.opos?.length) { g.opts = l.opos.map((p, i) => ({ v: (l.opts || [])[i] ?? String(i + 1), x: p.x, y: p.y, d: p.d, lines: [] })); g.h = l.h; return g; }   /* from a PDF: each option where it was */
   let y = 0;
   if (l.label) { x.font = ffFont(doc, l, 600); for (const t of dzWrap(x, l.label, w)) { g.label.push({ s: t, x: 0, y: y + s, b: 1 }); y += lh; } x.font = ffFont(doc, l, 400); y += s * 0.15; }
   if (l.ft === 'radio' || l.ft === 'check') {
@@ -229,29 +230,58 @@ const ffPdfLoad = () => ffPdfLib || (ffPdfLib = new Promise((res, rej) => { if (
   const s = document.createElement('script'); s.src = 'lib/pdf.min.js';
   s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; res(window.pdfjsLib); };
   s.onerror = () => { ffPdfLib = null; rej(new Error('the PDF reader didn\u2019t load. Check your connection and try again.')); }; document.head.appendChild(s); }));
+/* An interactive PDF's own fields and links, as ours, in the same spots (page i of n, drawn at viewport v moved by
+   ox, oy): text and paragraph boxes (with what's typed in them), tick boxes, radio groups (each option where it sat),
+   drop-downs, signatures, web and email links, and links to its pages. Its scripts (sums, checks) don't come across. */
+async function ffPdfFields(pdf, ann, v, ox, oy, i, n, cnt) {
+  const out = [], side = i > 1 ? { side: 'p' + i } : {}, radios = new Map();
+  const box = (r) => { const [a, b, c, d] = v.convertToViewportRectangle(r); return { x: Math.min(a, c) + ox, y: Math.min(b, d) + oy, w: Math.abs(c - a), h: Math.abs(d - b) }; };
+  for (const a of ann || []) { try {
+    if (a.subtype === 'Link') { let link = '', ltype = '', lval = '';
+      if (a.url) { const u = String(a.url); if (/^mailto:/i.test(u)) { link = u; ltype = 'email'; lval = u.replace(/^mailto:/i, ''); } else { link = dzLinkOK(u) || ''; ltype = 'web'; lval = u; } }
+      else if (a.dest) { const ds = typeof a.dest === 'string' ? await pdf.getDestination(a.dest) : a.dest; const pn = ds ? await pdf.getPageIndex(ds[0]) + 1 : 0; if (pn >= 1 && pn <= n) { link = 'page:' + pn; ltype = 'page'; lval = String(pn); } }
+      const B = box(a.rect); if (link && B.w > 4 && B.h > 4) { out.push({ id: dzId(), t: 'shape', shape: 'rect', fill: 'none', stroke: 'none', sw: 0, ...B, rot: 0, op: 1, name: 'Link', link, ltype, lval, ...side }); cnt.l++; }
+      continue; }
+    if (a.subtype !== 'Widget' || a.hidden) continue; const B = box(a.rect); if (B.w < 6 || B.h < 6) continue;
+    const name = String(a.alternativeText || a.fieldName || '').slice(0, 80), val = typeof a.fieldValue === 'string' && a.fieldValue.trim() ? { v: a.fieldValue } : {};
+    const line = (ft, o = {}) => { const s = Math.max(18, Math.min(60, B.h / 1.7)); out.push(dzFieldNew(ft, { label: '', x: B.x, y: B.y + B.h - s * 1.7, w: B.w, h: s * 1.7, size: s, name, ...o, ...side })); cnt.f++; };
+    if (a.fieldType === 'Tx') { if (a.multiLine) { out.push(dzFieldNew('area', { label: '', x: B.x, y: B.y, w: B.w, h: B.h, size: Math.max(18, Math.min(46, B.h / 3)), name, ...val, ...side })); cnt.f++; } else line('text', val); }
+    else if (a.fieldType === 'Ch') { const opts = (a.options || []).map(o => String(o.displayValue ?? o.exportValue ?? '')).filter(Boolean).slice(0, 500), cv = [a.fieldValue].flat()[0], pick = (a.options || []).find(o => o.exportValue === cv || o.displayValue === cv);
+      line('combo', { opts, ...(pick ? { v: String(pick.displayValue ?? pick.exportValue) } : {}) }); }
+    else if (a.fieldType === 'Sig') { out.push(dzFieldNew('sign', { label: '', x: B.x, y: B.y, w: B.w, h: B.h, size: Math.max(12, Math.min(46, B.h / 3.5)), name, ...side })); cnt.f++; }
+    else if (a.fieldType === 'Btn' && a.checkBox) { const s = Math.min(B.w, B.h); out.push(dzFieldNew('check', { label: '', x: B.x + (B.w - s) / 2, y: B.y + (B.h - s) / 2 - s * 0.12, w: s, h: s * 1.3, size: s, name, ...side })); cnt.f++; }
+    else if (a.fieldType === 'Btn' && a.radioButton) { const k = a.fieldName || name || 'radio' + radios.size, g = radios.get(k) || []; g.push({ B, v: String(a.buttonValue ?? g.length + 1) }); radios.set(k, g); }
+  } catch {} }   /* one odd annotation is skipped, not the page */
+  for (const [k, g] of radios) { const x0 = Math.min(...g.map(o => o.B.x)), y0 = Math.min(...g.map(o => o.B.y)), x1 = Math.max(...g.map(o => o.B.x + o.B.w)), y1 = Math.max(...g.map(o => o.B.y + o.B.h)), opts = [], opos = [];
+    for (const o of g) { let val = o.v; while (opts.includes(val)) val += ' '; opts.push(val); const d = Math.min(o.B.w, o.B.h); opos.push({ x: o.B.x - x0 + (o.B.w - d) / 2, y: o.B.y - y0 + (o.B.h - d) / 2, d }); }
+    out.push(dzFieldNew('radio', { label: '', x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0), size: Math.max(12, Math.min(...opos.map(p => p.d))), opts, opos, name: k, ...side })); cnt.f++; }
+  return out; }
 async function ffFromPdf(file) {
   file = file || await xPickFile('.pdf,application/pdf'); if (!file) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return toast('That isn\u2019t a PDF.');
   let lib, pdf; toast('Opening the PDF\u2026', 20000);
   try { lib = await ffPdfLoad(); pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise; }
   catch (e) { return toast(e?.name === 'PasswordException' ? 'That PDF has a password. Save a copy without one, then open that.' : e?.name === 'InvalidPDFException' ? 'That file isn’t a PDF that can be read: it may be damaged. Try saving it again from where it came from.' : 'Could not open that PDF: ' + (e?.message || e), 5000); }
-  let n = pdf.numPages;
+  let n = pdf.numPages; const cnt = { f: 0, l: 0 };
   if (n > FF_PDF_MAX) { if (!await ask(`That PDF has ${n} pages.\n\nForms take up to ${FF_PDF_MAX}: bring in the first ${FF_PDF_MAX}?`)) { pdf.destroy(); return toast('Nothing brought in.'); } n = FF_PDF_MAX; }
   const K = DZ_KINDS.form, layers = [];
   try { for (let i = 1; i <= n; i++) { toast(`Bringing in page ${i} of ${n}\u2026`, 20000);
       const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 }), k = Math.min(K.w / v1.width, K.h / v1.height), v = pg.getViewport({ scale: k });
       const cv = document.createElement('canvas'); cv.width = K.w; cv.height = K.h; const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, K.w, K.h);
       const ox = Math.round((K.w - v.width) / 2), oy = Math.round((K.h - v.height) / 2);
-      await pg.render({ canvasContext: x, viewport: v, transform: [1, 0, 0, 1, ox, oy], background: '#ffffff' }).promise; pg.cleanup();
+      await pg.render({ canvasContext: x, viewport: v, transform: [1, 0, 0, 1, ox, oy], background: '#ffffff', annotationMode: lib.AnnotationMode.ENABLE_FORMS }).promise;   /* its own form boxes left off: ours go on top */
+      const ann = await pg.getAnnotations().catch(() => []); pg.cleanup();
       const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85)); cv.width = cv.height = 0;
-      layers.push({ id: dzId(), t: 'image', ref: await Media.save(blob, 'jpg'), x: 0, y: 0, w: K.w, h: K.h, op: 1, rot: 0, name: `PDF page ${i}`, lock: 1, ...(i > 1 ? { side: 'p' + i } : {}) }); } }
+      layers.push({ id: dzId(), t: 'image', ref: await Media.save(blob, 'jpg'), x: 0, y: 0, w: K.w, h: K.h, op: 1, rot: 0, name: `PDF page ${i}`, lock: 1, ...(i > 1 ? { side: 'p' + i } : {}) });
+      layers.push(...await ffPdfFields(pdf, ann, v, ox, oy, i, n, cnt)); } }
   catch (e) { pdf.destroy(); return toast('Could not read page ' + (layers.length + 1) + ': ' + (e?.message || e), 5000); }
   pdf.destroy();
   const doc = dzNew('form', null, 'paper'); doc.bg = { c: '#ffffff' }; doc.layers = layers; doc.pages = n; ffSetup(doc, { cat: 'other' });
   const name = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim() || 'PDF form';
   await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [name, 'form', JSON.stringify(doc)]);
   const id = (await DB.one('SELECT last_insert_rowid() AS id')).id; await dzThumb(id, doc).catch(() => {});
-  toast(`${n} page${n === 1 ? '' : 's'} brought in. Add fields on top; each page is locked so taps reach them.`, 4500); location.hash = 'design/' + id; return id; }
+  const got = [cnt.f && `${cnt.f} field${cnt.f === 1 ? '' : 's'}`, cnt.l && `${cnt.l} link${cnt.l === 1 ? '' : 's'}`].filter(Boolean);
+  toast(`${n} page${n === 1 ? '' : 's'} brought in${got.length ? ', with ' + got.join(' and ') + ', ready to fill in' : ''}. Add or change fields on top; each page is locked so taps reach them.`, 5000); location.hash = 'design/' + id; return id; }
 
 /* ---------- The Forms section ---------- */
 const FF = {
