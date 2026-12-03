@@ -118,7 +118,7 @@ textarea.in { padding: 12px 14px; resize: vertical; min-height: 0; display: bloc
 .icon-btn { padding: 0; width: 46px; min-height: 46px; flex: none; }
 
 /* Clients */
-.search-bar { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 4; display: flex; gap: 10px; padding: 4px 0 12px; background: var(--bg); }
+.search-bar { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 4; display: flex; gap: 10px; padding: 4px 0 12px; background: var(--bg); }
 .letter { font: 20px var(--display); color: var(--teal); margin: 10px 4px 6px; }
 .card.list { padding: 4px 0; }
 .c-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; color: inherit; text-decoration: none; min-height: 60px; }
@@ -160,7 +160,7 @@ textarea.in { padding: 12px 14px; resize: vertical; min-height: 0; display: bloc
 /* Entry forms (client, booking, portfolio, stock, rule, stock take): the buttons in a strip at the top, under the
    top bar, Save on the right; on wide screens the sections sit side by side as panels. */
 :has(> .form-foot) { display: flex; flex-direction: column; }
-:has(> .form-foot) > .form-foot { order: -1; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px); bottom: auto; z-index: 4;
+:has(> .form-foot) > .form-foot { order: -1; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px + var(--tb-x, 0px)); bottom: auto; z-index: 4;
   display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin: -16px -16px 14px; padding: 8px 10px;
   background: var(--bg2); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
 #stk > .form-foot { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--radius); }
@@ -184,7 +184,7 @@ form.card:not(.pro):has(> .form-foot) { max-width: 1100px; margin-left: auto; ma
 
 /* Booking / calendar */
 .card.list.flush { background: none; border: 0; padding: 0; margin: 0 -16px -16px; border-top: 1px solid var(--line); border-radius: 0; }
-.cal-bar { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 4; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 4px 0 8px; background: var(--bg); }
+.cal-bar { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 4; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 4px 0 8px; background: var(--bg); }
 .seg { display: flex; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
 .seg button { border: 0; background: none; padding: 0 12px; min-height: 38px; border-radius: 9px; color: var(--ink2); font-weight: 600; cursor: pointer; }
 .seg button.on { background: var(--teal); color: #061211; }
@@ -348,8 +348,8 @@ a.btn.primary { color: #061211; }
 #qz { max-width: 640px; }
 /* Step tabs stay pinned under the top bar; each step's picture (chart, size box, detail) pins under them. */
 .qz-steps { display: flex; gap: 4px; margin: 0 -16px 10px; padding: 6px 16px 8px; overflow-x: auto; scrollbar-width: none;
-  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 6; background: linear-gradient(var(--bg) 85%, transparent); }
-.qz-pin { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 122px); z-index: 4; background: var(--bg2); margin: 0 -16px; padding: 0 16px 8px;
+  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 6; background: linear-gradient(var(--bg) 85%, transparent); }
+.qz-pin { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 122px + var(--tb-x, 0px)); z-index: 4; background: var(--bg2); margin: 0 -16px; padding: 0 16px 8px;
   box-shadow: 0 10px 14px -10px rgba(0,0,0,.8); }
 .qz-card-main h2 { font-size: 26px; }
 .qz-sec { border-top: 1px solid var(--line); padding: 12px 0 4px; }
@@ -445,7 +445,7 @@ a.btn.primary { color: #061211; }
 .reel-ctrl { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 /* Phones: preview stays pinned while the tools scroll underneath, so every change is visible */
 @media (max-width: 899px) {
-  .reel-stage { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 5; padding: 8px; box-shadow: 0 10px 18px -8px rgba(0,0,0,.7); }
+  .reel-stage { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 5; padding: 8px; box-shadow: 0 10px 18px -8px rgba(0,0,0,.7); }
   #reel-cv { height: 36vh; }
   .reel-ctrl { margin-top: 6px; }
 }
@@ -586,7 +586,7 @@ button.pf-tile { border: 0; padding: 0; cursor: pointer; }
 input[type=range] { touch-action: pan-y; accent-color: var(--teal); }   /* every slider in the app's colour */
 /* Phones: the stencil preview stays pinned under the top bar while the sliders scroll beneath it */
 @media (max-width: 899px) {
-  .st-stage { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 5; box-shadow: 0 10px 18px -8px rgba(0,0,0,.7); }
+  .st-stage { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 5; box-shadow: 0 10px 18px -8px rgba(0,0,0,.7); }
   #st-canvas { max-height: 34vh; }
   .st-tools { margin-top: 8px; }
 }
@@ -833,7 +833,7 @@ body.pfit .sheet-aftercare .f-bullet { break-inside: avoid; }
 @media (orientation: landscape) and (min-width: 700px) {
   #qz:has(.qz-place) { max-width: 1100px; }
   .qz-place { display: grid; grid-template-columns: minmax(260px, 45%) 1fr; gap: 18px; align-items: start; }
-  .qz-place .qz-pin { margin: 0; padding: 0; box-shadow: none; background: none; top: calc(env(safe-area-inset-top, 0px) + 122px); }
+  .qz-place .qz-pin { margin: 0; padding: 0; box-shadow: none; background: none; top: calc(env(safe-area-inset-top, 0px) + 122px + var(--tb-x, 0px)); }
   .qz-place .qz-chart img { max-height: calc(100vh - 220px); }
   .qz-picks .qz-legend { margin-top: 0; }
 }
@@ -2014,7 +2014,7 @@ form.pro > .fsec .btn { min-height: 0; height: 38px; padding: 0 14px; border-rad
 /* ---------- Quote calculator, professional look: one panel the same width on every step, a header bar with the
    steps, the running price and Back / Next, calm headings and table-sized controls. ---------- */
 #qz, #qz:has(.qz-place), #qz:has(.qz-res) { max-width: 1100px; margin: 0 auto; }
-.qz-head { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 6; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+.qz-head { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px + var(--tb-x, 0px)); z-index: 6; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 8px 10px; margin-bottom: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 18px -12px rgba(0,0,0,.8); }
 #qz .qz-head .qz-steps { position: static; flex: 1 1 520px; max-width: none; margin: 0; padding: 0; background: none; gap: 2px; }
 .qz-head .qz-steps button { flex: 1 1 0; flex-direction: row; justify-content: center; gap: 6px; height: 36px; padding: 0 6px; border-radius: 8px; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
@@ -2037,7 +2037,7 @@ form.pro > .fsec .btn { min-height: 0; height: 38px; padding: 0 14px; border-rad
 #qz .qz-pctag { margin-bottom: 10px; }
 @media (min-width: 900px) { #qz .qz-pin { position: static; box-shadow: none; margin: 0; padding: 0; background: none; } }
 @media (max-width: 760px) {
-  .qz-head { top: calc(env(safe-area-inset-top, 0px) + 60px); padding: 6px; }
+  .qz-head { top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); padding: 6px; }
   #qz .qz-head .qz-steps { flex-basis: 100%; overflow-x: auto; }
   .qz-head .qz-steps button span { display: none; } .qz-head .qz-steps button.on span { display: inline; }
   .qz-hr { width: 100%; } .qz-hr .btn.primary { flex: 1; }
@@ -2063,7 +2063,7 @@ form.pro > .fsec .btn { min-height: 0; height: 38px; padding: 0 14px; border-rad
 
 /* Calibrate quotes: tabs and the file buttons in one strip; calm headings and table-sized inputs */
 #qc { max-width: 1000px; margin: 0 auto; }
-.qc-strip { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 5; }
+.qc-strip { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px + var(--tb-x, 0px)); z-index: 5; }
 .qc-strip .qc-tabs { position: static; flex: 1 1 auto; margin: 0; background: none; padding: 0; }
 .qc-strip .qc-tabs button { padding: 8px 12px; } .qc-strip .qc-tabs button.on { background: var(--bg3); color: var(--ink); box-shadow: inset 0 0 0 1px var(--teal); }
 .qc-strip .btn { min-height: 0; height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -2080,7 +2080,7 @@ form.pro > .fsec .btn { min-height: 0; height: 38px; padding: 0 14px; border-rad
 
 /* Settings, cleaned up: compact tabs, the quick rows as one list with hairlines, table-sized inputs and buttons */
 #view:has(> .set-tabs) { max-width: 1000px; margin-left: auto; margin-right: auto; }
-#view > .set-tabs { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px); z-index: 5; padding: 4px; background: var(--bg2); border: 1px solid var(--line); }
+#view > .set-tabs { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 70px + var(--tb-x, 0px)); z-index: 5; padding: 4px; background: var(--bg2); border: 1px solid var(--line); }
 #view > .set-tabs button { padding: 8px 12px; border-radius: 8px; } #view > .set-tabs button.on { background: var(--bg3); color: var(--ink); box-shadow: inset 0 0 0 1px var(--teal); }
 #view > .card.su-again { margin: 0; border-radius: 0; border-top-width: 0; padding: 14px 18px; }
 #view > .card.su-again.set-first { border-top-width: 1px; border-radius: 12px 12px 0 0; }
@@ -3188,7 +3188,8 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 .till-pi.none { display: grid; place-items: center; } .till-pi.none .inv-ph-i { background: none; border: 0; width: 40%; height: auto; aspect-ratio: 1; opacity: .5; } .till-pi.none svg { width: 100%; height: 100%; }
 .till-p.ph > span:last-child { margin-top: auto; }
 @media (max-width: 420px) { #topbar.tb-long { flex-wrap: wrap; row-gap: 8px; } body #topbar.tb-long #view-title, html.no-ptr body #topbar.tb-long #view-title { order: 1; flex: 1 0 100%; font-size: 26px; } }   /* a long title on its own row under the icons */
-:root { --app-build: 628; }
+label.field span span { display: inline; margin: 0; }   /* a note inside a field label, e.g. (optional), stays on the label's line */
+:root { --app-build: 629; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
@@ -3238,7 +3239,7 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 @media (min-width: 560px) { .home.ico-l .home-apps { grid-template-columns: repeat(5, 1fr); } }
 .hs-row .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Clients: search and the filter chips pinned together; letters as small labels, like the menus */
-.c-head { display: block !important; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px); z-index: 4; background: var(--bg); padding-bottom: 8px; margin-bottom: 4px; box-shadow: 0 8px 10px -8px rgba(0,0,0,.6); }
+.c-head { display: block !important; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 4; background: var(--bg); padding-bottom: 8px; margin-bottom: 4px; box-shadow: 0 8px 10px -8px rgba(0,0,0,.6); }
 .c-head .search-bar { position: static; padding-bottom: 8px; }
 .c-head .c-cats { margin: 0; padding: 2px 0; justify-content: flex-start; }
 .c-head .c-cats:empty { display: none; }

@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 628;
+const APP_BUILD = 629;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13496,6 +13496,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 629, when: '2026-12-04T07:30', added: [
+    'On a phone, Save and Cancel (and other bars that stay at the top) no longer slip under the top bar on pages whose title has its own row.',
+    'Field labels with “(optional)” now stay on one line instead of breaking in two.'],
+    test: 'On your phone, open a POS product and scroll down: Save and Cancel should stay just under the title. Category (optional) should read on one line.' },
   { build: 628, when: '2026-12-04T07:00', added: [
     'On a phone, a page title too long for the top bar (like Till settings or Point of sale) now sits on its own row under the icons and reads in full, instead of being cut short.'],
     test: 'On your phone, open POS › Till settings: the whole title should show under the top bar icons. Clients should look as before.' },
@@ -14497,7 +14501,9 @@ addEventListener('beforeunload', e => { if (Dirty.on) e.preventDefault(); });
 /* On a phone, a page title too long to sit beside the top bar icons gets a row of its own under them (class tb-long),
    so it reads in full; short titles keep the one-row bar. Titles are set in several places, so this watches the title. */
 const tbFit = () => { const h = document.getElementById('view-title'), t = document.getElementById('topbar'); if (!h || !t) return;
-  t.classList.remove('tb-long'); if (innerWidth <= 420 && h.scrollWidth > h.clientWidth + 1) t.classList.add('tb-long'); };
+  t.classList.remove('tb-long'); if (innerWidth <= 420 && h.scrollWidth > h.clientWidth + 1) t.classList.add('tb-long');
+  /* bars that stick under the top bar move down by the title row's height (--tb-x) */
+  document.documentElement.style.setProperty('--tb-x', t.classList.contains('tb-long') ? Math.ceil(h.getBoundingClientRect().height + 8) + 'px' : '0px'); };
 { const h = document.getElementById('view-title'); if (h) new MutationObserver(tbFit).observe(h, { childList: true, characterData: true, subtree: true });
   addEventListener('resize', tbFit); document.fonts?.ready.then(tbFit); }
 
