@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 638;
+const APP_BUILD = 639;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -4031,9 +4031,10 @@ const SETX_GROUPS = [
   ['pay', 'Your pay', 'Commission or chair rent, and how it\u2019s paid.', ['pay_cfg']],
   ['loyalty', 'Loyalty program', 'On or off, the rewards and tiers, the messages, the guide and the card designs.', ['loy_on', 'loy_cfg', 'loy_msg', 'loy_guide', /^loy_design/]],
   ['vouchers', 'Vouchers', 'On or off, the voucher settings, the message, the guide and the card designs.', ['vou_on', 'vou_cfg', 'vou_msg', 'vou_guide', /^vou_design/]],
-  ['pcprices', 'Piercing price list', 'Your piercing prices, pair prices and the note under the list.', ['pc_prices']],
+  ['pcprices', 'Piercing price list and pay', 'Your piercing prices, pair prices, the note under the list and your piercing pay.', ['pc_prices', 'pc_pay']],
   ['pcloyalty', 'Piercing loyalty', 'The piercing loyalty program: on or off, rewards and tiers, messages, guide and card designs.', ['pcloy_on', 'pcloy_cfg', 'pcloy_msg', 'pcloy_guide', /^pcloy_design/]],
   ['pos', 'Point of sale', 'Whether the point of sale is on, VAT, payment methods, void reasons, the day end log and the made-up count order.', ['pos_on', 'pos_vat', 'pos_vat_incl', 'pos_voids', 'pos_methods', 'pos_de_at', 'pos_de_log', 'pos_inv_order']],
+  ['counts', 'Stock count order', 'The order your tattoo and piercing stock takes walk through.', ['inv_order', 'pc_inv_order']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
@@ -4641,7 +4642,8 @@ const MERGE_TABLES = {
   app_meta: { section: null }, gcal_deletes: { section: null }, gcal_busy: { section: null }
 };
 const MERGE_ORDER = ['clients', 'bookings', 'booking_photos', 'form_templates', 'signed_forms', 'signed_form_pages', 'portfolio_items',
-  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'pc_items', 'pc_takes', 'pc_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers', 'pc_loyalty_rewards', 'pc_vouchers'];
+  'portfolio_photos', 'inventory_items', 'stock_takes', 'stock_take_lines', 'pc_items', 'pc_takes', 'pc_take_lines', 'rules', 'quotes', 'designs', 'design_assets', 'ref_images', 'assets', 'stencils', 'tattoo_pieces', 'reels', 'loyalty_rewards', 'vouchers', 'pc_loyalty_rewards', 'pc_vouchers',
+  'pos_products', 'pos_parts', 'pos_sales', 'pos_sale_lines', 'pos_moves', 'pos_voids', 'pos_takes', 'pos_take_lines', 'pos_makeups'];
 // Settings never copied: this device's own sync state, accounts and bookkeeping.
 const MERGE_SETTING_SKIP = /^(gcal_|last_backup$|home_apps$|bk_since$|bk_snooze$|tt_dev|reel_templates$|reel_style$|forms_|lib_|ws_pass$|ws_mode$|dz_refs_)/;   /* lib_: folders and favourites are kept by id, which a merge changes */
 const MERGE_META_COLS = new Set(['id', 'created_at', 'updated_at', 'sort']);
@@ -13570,6 +13572,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 639, when: '2026-12-04T16:00', added: [
+    'Merging a backup into a workspace now brings the point of sale across: products, recipes, sales, voids, made-up counts and make-ups.',
+    'Settings files now include your piercing pay and the order your tattoo and piercing stock takes walk through.'],
+    test: 'Save a settings file, then load it: Piercing price list and pay and Stock count order should be in the list. Merge a backup with Point of sale ticked into another workspace: its products should appear.' },
   { build: 638, when: '2026-12-04T14:00', added: [
     'Calculator on phones and tablets: it fits shorter screens, its buttons are easier to tap, and the converter uses its own keypad, so the phone keyboard no longer covers it.',
     'Dragging the calculator always leaves its top bar clear of the bottom bar, so you can grab it again.'],
