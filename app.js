@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 634;
+const APP_BUILD = 635;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2937,6 +2937,7 @@ const VIEWS = {
     render: () => '<form id="stk" class="card pro" autocomplete="off"></form>',
     async mount() {
       let items = await DB.all(`SELECT * FROM ${IVS.t} WHERE active = 1${IVS.w || ''}`);
+      if (IVS.pos) { const th = new Map((await posProducts()).map(p => [p.id, p.thumb])); for (const i of items) i.photo_ref = th.get(i.id) || null; }   /* made-up products: their photo, or their first stock item's */
       const el = $('#stk');
       if (!items.length) { el.innerHTML = `<p class="muted" style="padding:16px 20px;margin:0">${IVS.none || 'Add some inventory items first.'}</p>`; return; }
       /* In the count order: by category, a section each; any other order, one list top to bottom. Counts typed so far
@@ -9574,7 +9575,7 @@ async function invArrange(after) {
   /* The window is built once; only the rows redraw, so the list keeps its scroll while you drag and move things. */
   o.innerHTML = `<div class="card inv-arr"><h2 style="margin-top:0">Count order</h2>
       <p class="muted" style="margin-top:0;font-size:13px">Drag \u283f to put items in the order you walk the shop (hold it near the top or bottom and the list scrolls). Or use \u2912 \u2191 \u2193 \u2913, or tap a number to send that item to a place. Swipe anywhere else to scroll.</p>
-      <div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><span class="muted" style="font-size:12px">Start from:</span>${INV_ORDERS.filter(x => x[0] !== 'custom').map(([v, l]) => `<button class="btn small" data-ias="${v}">${l}</button>`).join('')}
+      <div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><span class="muted" style="font-size:12px">Start from:</span>${INV_ORDERS.filter(x => x[0] !== 'custom' && !(IVS.pos && x[0] === 'supplier')).map(([v, l]) => `<button class="btn small" data-ias="${v}">${l}</button>`).join('')}
         <button class="btn small" data-iagrp data-tip="Keeps your order, but puts each category's items together (in the order the categories first come)">Keep categories together</button></div>
       <label class="inv-arr-find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input class="in" type="search" placeholder="Find an item (jumps to it)" data-iafind autocomplete="off"></label>
       <div class="inv-arr-l" id="inv-arr-l"></div>
@@ -13569,6 +13570,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 635, when: '2026-12-04T12:00', added: [
+    'Count made-up: a product without its own photo shows its first stock item’s, as in the till, and Arrange no longer offers Supplier.',
+    'Products list: “0 made up” shows in grey rather than green.'],
+    test: 'POS › Count made-up on your phone: products should show a photo where their stock has one, and Arrange should start from Category, Name or Lowest first.' },
   { build: 634, when: '2026-12-04T11:30', added: [
     'Made-up products: tick Keep some made up on a POS product, then Make up takes its recipe items off stock and adds to the made-up count. Break up puts them back.',
     'The till sells made-up kits first, and only takes the loose recipe items once none are left. A void puts back exactly what went.',
@@ -14709,7 +14714,7 @@ async function posList() {
     <div class="seg pos-seg" id="pos-f">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, n]) => `<button data-pf="${k}" class="${POSV.f === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${rows.length ? `<div class="pos-list">${rows.map(p => { const m = posMargin(+p.price, p.cost);
       return `<a class="card pos-row ${p.active ? '' : 'off'}" href="#pos-edit/${p.id}">${ivThumb(p.thumb)}<div class="pos-rm"><b>${esc(p.name)}</b><span class="muted">${p.parts.length ? p.parts.map(x => `${+x.qty !== 1 ? (+x.qty) + ' \u00d7 ' : ''}${esc(x.live_name || x.name)}`).join(', ') : 'No items yet'}</span>
-        ${p.active ? '' : '<span class="pos-badge">Costing only</span>'}${p.active && p.made ? `<span class="pos-badge ${+p.min_qty > 0 && +p.qty <= +p.min_qty ? 'warn' : 'ok'}">${fmtQty(+p.qty)} made up</span>` : ''}${p.noCost ? '<span class="pos-badge warn">Some items have no cost</span>' : ''}</div>
+        ${p.active ? '' : '<span class="pos-badge">Costing only</span>'}${p.active && p.made ? `<span class="pos-badge ${+p.min_qty > 0 && +p.qty <= +p.min_qty ? 'warn' : +p.qty > 0 ? 'ok' : ''}">${fmtQty(+p.qty)} made up</span>` : ''}${p.noCost ? '<span class="pos-badge warn">Some items have no cost</span>' : ''}</div>
         <div class="pos-rn"><b>${posMoney(p.price)}</b><span class="muted">cost ${posMoney(p.cost)}${m != null ? ` \u00b7 ${m}%` : ''}</span></div></a>`; }).join('')}</div>`
     : `<div class="card muted" style="text-align:center;padding:24px">${all.length ? 'Nothing matches.' : 'No products yet. Tap + to make one: pick the stock items that go into it, and InkForge works out what it costs you.'}</div>`}`;
   const qi = $('#pos-q'); qi.oninput = () => { POSV.q = qi.value; clearTimeout(posList.t); posList.t = setTimeout(() => posList().then(() => { const n = $('#pos-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 250); };
