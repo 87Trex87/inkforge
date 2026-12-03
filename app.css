@@ -3176,6 +3176,7 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 #posde .stat > span:first-child, #poss .stat > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .pos-stw { display: grid; gap: 12px; margin-top: 12px; } @media (min-width: 900px) { .pos-stw { grid-template-columns: 1fr 1fr; align-items: start; } }
 #poss .loy-use > div, #pos-sl .loy-use > div { flex: 1 1 120px; }   /* POS summary boxes share the width */
+#pos-sl .loy-use { grid-template-columns: repeat(3, minmax(0, 1fr)); } @media (max-width: 420px) { #pos-sl .loy-use b { font-size: 17px; } }   /* the day's three figures on one row, phone too */
 @media (min-width: 600px) { .pos-bar { grid-template-columns: minmax(0, 14em) 1fr auto !important; } }
 .pos-bar { display: grid; grid-template-columns: minmax(0, 7em) 1fr auto; gap: 8px; align-items: center; font-size: 13px; margin: 5px 0; } .pos-bn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pos-bt { height: 8px; border-radius: 99px; background: var(--bg3); overflow: hidden; } .pos-bt i { display: block; height: 100%; background: var(--teal); border-radius: 99px; }
@@ -3186,7 +3187,7 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 .till-p.ph { padding-top: 8px; align-content: start; } .till-pi { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--bg3) center / cover no-repeat; margin-bottom: 4px; }   /* square, as the photo is cropped */
 .till-pi.none { display: grid; place-items: center; } .till-pi.none .inv-ph-i { background: none; border: 0; width: 40%; height: auto; aspect-ratio: 1; opacity: .5; } .till-pi.none svg { width: 100%; height: 100%; }
 .till-p.ph > span:last-child { margin-top: auto; }
-:root { --app-build: 625; }
+:root { --app-build: 626; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
