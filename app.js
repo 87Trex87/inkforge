@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 636;
+const APP_BUILD = 637;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13570,6 +13570,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 637, when: '2026-12-04T13:30', added: [
+    'Calculator: the new button at the top, beside full screen, opens a small calculator you can drag anywhere, from any page.',
+    'Its Convert tab turns lengths, areas, volumes (ml and fl oz), weights, times and temperatures from one unit to another, and prices excluding VAT to including (using your till’s VAT rate, or 15%).'],
+    test: ['Tap the calculator button, try a sum, then drag it by its top bar.', 'Convert › Volume: 4 fl oz should come to about 118 ml.'] },
   { build: 636, when: '2026-12-04T12:30', added: [
     'Practice studio: piercing is on, with jewellery and supplies in piercing stock, a price list, piercing pay, piercings done with their jewellery and batch, a check-up, and more booked.'],
     test: 'Start the practice studio fresh and open Piercing: stock, the price list, Piercing stats and Book should all have piercings in.' },
@@ -15430,6 +15434,98 @@ async function tagDraw(kind) {
         if (await ask(`Open ${TAG_KINDS[t.k].what} from this tag?`)) { sessionStorage.setItem('tag_pending', u.slice(i + 3)); tagPending(true); } };
       setTimeout(() => ac.abort(), 30000); } }; }
 document.getElementById('scan-btn')?.addEventListener('click', () => tagScan());
+/* ---------- Mini calculator ----------
+   Ported from FORMA: a small floating calculator with a Convert tab (length, area, volume, weight, time, VAT,
+   temperature), opened from the calculator button in the top bar, beside full screen. It can be dragged by its
+   header, keeps its place while open, and works from the keyboard (digits, + - * / % . Enter, Backspace, C, Esc).
+   VAT uses the till's VAT rate (pos_vat), or 15% when none is set. */
+const MC = { tab: 'calc', buf: '0', op: '', prev: null, fresh: true, expr: '', cat: 'length', from: 'mm', to: 'in', a: '', b: '', focus: 'a' };
+const MC_UNITS = {
+  length: { mm: 1, cm: 10, m: 1000, km: 1e6, in: 25.4, ft: 304.8, yd: 914.4 },
+  area: { 'mm²': 1, 'cm²': 100, 'm²': 1e6, 'in²': 645.16, 'ft²': 92903.04 },
+  volume: { ml: 1, L: 1000, 'fl oz': 29.5735, 'US gal': 3785.41 },
+  weight: { g: 1, kg: 1000, oz: 28.3495, lb: 453.592 },
+  time: { ms: 1, s: 1000, min: 60000, h: 3600000 } };
+const MC_CATS = [['length', 'Length'], ['area', 'Area'], ['volume', 'Volume'], ['weight', 'Weight'], ['time', 'Time'], ['vat', 'VAT'], ['temp', 'Temp']];
+const MC_SYM = { '/': '÷', '*': '×', '-': '−', '+': '+' };
+const mcVat = () => { const n = +Settings.get('pos_vat'); return n > 0 ? n : 15; };
+const mcUnits = (c) => c === 'vat' ? ['Excl', 'Incl'] : c === 'temp' ? ['°C', '°F'] : Object.keys(MC_UNITS[c] || {});
+function mcConvert(v, c, f, t) { if (f === t) return v;
+  if (c === 'vat') { const r = mcVat() / 100; return f === 'Excl' ? v * (1 + r) : v / (1 + r); }
+  if (c === 'temp') return f === '°C' ? v * 9 / 5 + 32 : (v - 32) * 5 / 9;
+  const u = MC_UNITS[c]; return u?.[f] && u?.[t] ? v * u[f] / u[t] : v; }
+const mcFmt = (n) => String(parseFloat((+n).toFixed(8)));
+function mcBody() {
+  if (MC.tab === 'calc') return `<div class="mc-disp"><div class="mc-expr">${esc(MC.expr) || '&nbsp;'}</div><div class="mc-num">${esc(MC.buf || '0')}</div></div>`;
+  const u = mcUnits(MC.cat); if (!u.includes(MC.from)) MC.from = u[0]; if (!u.includes(MC.to)) MC.to = u[1] || u[0];
+  const sel = (id, v) => `<select class="in" id="${id}">${u.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const r = mcVat(), a = parseFloat(MC.a), vat = MC.cat === 'vat' && a ? Math.abs(a * (r / 100) / (MC.from === 'Excl' ? 1 : 1 + r / 100)) : 0;
+  return `<div class="mc-conv"><div class="mc-cats">${MC_CATS.map(([k, l]) => `<button class="chip ${MC.cat === k ? 'on' : ''}" data-mcc="${k}">${l}</button>`).join('')}</div>
+    <div class="mc-row"><input class="in" id="mc-a" type="text" inputmode="decimal" autocomplete="off" value="${esc(MC.a)}" placeholder="0">${sel('mc-from', MC.from)}</div>
+    <button class="mc-swap" data-mcs aria-label="Swap" data-tip="Swap the units">⇅</button>
+    <div class="mc-row"><input class="in" id="mc-b" type="text" inputmode="decimal" autocomplete="off" value="${esc(MC.b)}" placeholder="0">${sel('mc-to', MC.to)}</div>
+    ${MC.cat === 'vat' ? `<div class="mc-note">Rate ${r}%${vat ? ` · VAT <b>${esc(Settings.get('currency') || '')}${vat.toFixed(2)}</b>` : ''}${Settings.get('pos_vat') ? '' : ' (set yours in POS › Till settings)'}</div>` : ''}
+    <button class="btn small mc-copy" data-mccopy>Copy result</button></div>`; }
+function mcDraw() { const el = $('#minicalc'); if (!el) return;
+  el.querySelector('.mc-body').innerHTML = mcBody();
+  el.querySelectorAll('[data-mct]').forEach(b => b.classList.toggle('on', b.dataset.mct === MC.tab)); }
+function mcShowNum() { const el = $('#minicalc'); if (!el || MC.tab !== 'calc') return; el.querySelector('.mc-expr').innerHTML = esc(MC.expr) || '&nbsp;'; el.querySelector('.mc-num').textContent = MC.buf || '0'; }
+function mcEval() { if (MC.prev === null) return; const a = MC.prev, b = parseFloat(MC.buf || 0);
+  const r = MC.op === '/' ? (b !== 0 ? a / b : NaN) : MC.op === '*' ? a * b : MC.op === '-' ? a - b : MC.op === '+' ? a + b : null; if (r === null) return;
+  MC.expr = `${a} ${MC_SYM[MC.op]} ${b} =`; MC.buf = isNaN(r) ? 'Error' : mcFmt(r); MC.op = ''; MC.prev = null; MC.fresh = true; mcShowNum(); }
+function mcConv(src) { const raw = (src === 'a' ? MC.a : MC.b).trim(); if (raw === '' || raw === '-' || raw.endsWith('.')) return;
+  const v = parseFloat(raw) || 0, out = mcFmt(src === 'a' ? mcConvert(v, MC.cat, MC.from, MC.to) : mcConvert(v, MC.cat, MC.to, MC.from));
+  if (src === 'a') { MC.b = out; const e = $('#mc-b'); if (e) e.value = out; } else { MC.a = out; const e = $('#mc-a'); if (e) e.value = out; }
+  if (MC.cat === 'vat') { const f = document.activeElement?.id, at = document.activeElement?.selectionStart; mcDraw(); const back = f && $('#' + f); if (back) { back.focus(); try { back.setSelectionRange(at, at); } catch {} } } }
+function mcKey(k) {
+  if (MC.tab === 'conv') { const i = $('#mc-' + MC.focus); if (!i) return;
+    if (k === 'C') i.value = ''; else if (k === 'back') i.value = i.value.slice(0, -1); else if (/^[0-9.]$/.test(k) && !(k === '.' && i.value.includes('.'))) i.value += k; else return;
+    MC[MC.focus] = i.value; return mcConv(MC.focus); }
+  if (k === 'C') Object.assign(MC, { buf: '0', op: '', prev: null, fresh: true, expr: '' });
+  else if (k === 'back') MC.buf = MC.buf.length > 1 && MC.buf !== 'Error' ? MC.buf.slice(0, -1) : '0';
+  else if (k === '+/-') MC.buf = MC.buf === '0' ? '0' : MC.buf.startsWith('-') ? MC.buf.slice(1) : '-' + MC.buf;
+  else if (k === '%') MC.buf = mcFmt(parseFloat(MC.buf || 0) / 100);
+  else if (MC_SYM[k]) { if (MC.prev !== null && !MC.fresh) mcEval(); MC.prev = parseFloat(MC.buf || 0); MC.op = k; MC.fresh = true; MC.expr = `${MC.buf} ${MC_SYM[k]}`; }
+  else if (k === '=') return mcEval();
+  else if (k === '.') { if (MC.fresh) { MC.buf = '0.'; MC.fresh = false; } else if (!MC.buf.includes('.')) MC.buf += '.'; }
+  else { MC.buf = MC.fresh || MC.buf === '0' || MC.buf === 'Error' ? k : MC.buf + k; MC.fresh = false; }
+  mcShowNum(); }
+function mcKeys(e) { const el = $('#minicalc'); if (!el || el.hidden) return; if (e.key === 'Escape') return mcToggle(false);
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !el.contains(document.activeElement)) return;
+  if (el.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;   /* typing in the converter's own boxes */
+  const k = { Enter: '=', '=': '=', Backspace: 'back', c: 'C', C: 'C', Delete: 'C' }[e.key] || (/^[0-9.+\-*/%]$/.test(e.key) ? e.key : null); if (!k) return;
+  e.preventDefault(); mcKey(k); }
+function mcToggle(show) { let el = $('#minicalc'); show ??= !el || el.hidden;
+  if (el) { el.hidden = !show; } else if (show) {
+    el = document.createElement('div'); el.id = 'minicalc'; el.className = 'minicalc'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Calculator');
+    el.innerHTML = `<div class="mc-hd"><span>Calculator</span><button class="mc-x" data-mcx aria-label="Close calculator">×</button></div>
+      <div class="mc-tabs"><button data-mct="calc">Calc</button><button data-mct="conv">Convert</button></div><div class="mc-body"></div>
+      <div class="mc-keys">${[['C', 'C', 'fn'], ['+/-', '±', 'fn'], ['%', '%', 'fn'], ['/', '÷', 'op'], ['7', '7'], ['8', '8'], ['9', '9'], ['*', '×', 'op'], ['4', '4'], ['5', '5'], ['6', '6'], ['-', '−', 'op'],
+        ['1', '1'], ['2', '2'], ['3', '3'], ['+', '+', 'op'], ['0', '0', 'wide'], ['.', '.'], ['=', '=', 'eq']].map(([k, s, c = '']) => `<button class="mck ${c}" data-mck="${k}">${s}</button>`).join('')}</div>`;
+    document.body.appendChild(el); mcDraw();
+    el.addEventListener('pointerdown', (e) => { if (e.target.closest('.mck, [data-mct], [data-mcc], [data-mcs], [data-mccopy]')) e.preventDefault(); });   /* keeps the converter box focused while tapping keys */
+    el.addEventListener('click', (e) => { const t = e.target;
+      const k = t.closest('[data-mck]'); if (k) return mcKey(k.dataset.mck);
+      if (t.closest('[data-mcx]')) return mcToggle(false);
+      const tb = t.closest('[data-mct]'); if (tb) { MC.tab = tb.dataset.mct; return mcDraw(); }
+      const c = t.closest('[data-mcc]'); if (c) { MC.cat = c.dataset.mcc; const u = mcUnits(MC.cat); Object.assign(MC, { from: u[0], to: u[1] || u[0], a: '', b: '', focus: 'a' }); return mcDraw(); }
+      if (t.closest('[data-mcs]')) { [MC.from, MC.to, MC.a, MC.b] = [MC.to, MC.from, MC.b, MC.a]; return mcDraw(); }
+      if (t.closest('[data-mccopy]')) { const v = MC.b; if (!v) return toast('Nothing to copy yet.'); navigator.clipboard?.writeText(v).then(() => toast('Copied: ' + v)).catch(() => toast(v)); } });
+    el.addEventListener('focusin', (e) => { if (e.target.id === 'mc-a' || e.target.id === 'mc-b') MC.focus = e.target.id.slice(3); });
+    el.addEventListener('input', (e) => { const id = e.target.id; if (id === 'mc-a' || id === 'mc-b') { MC[id.slice(3)] = e.target.value; mcConv(id.slice(3)); } });
+    el.addEventListener('change', (e) => { if (e.target.id === 'mc-from') MC.from = e.target.value; else if (e.target.id === 'mc-to') MC.to = e.target.value; else return; mcConv('a'); });
+    /* dragged by its header, kept on screen */
+    const hd = el.querySelector('.mc-hd');
+    hd.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; const r = el.getBoundingClientRect(), sx = e.clientX, sy = e.clientY; hd.setPointerCapture(e.pointerId);
+      const mv = (ev) => { const x = Math.min(innerWidth - 60, Math.max(-r.width + 60, r.left + ev.clientX - sx)), y = Math.min(innerHeight - 40, Math.max(0, r.top + ev.clientY - sy));
+        Object.assign(el.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' }); };
+      const up = () => { hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); };
+      hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up); });
+    document.addEventListener('keydown', mcKeys); }
+  if (show && !el.style.top) { const n = $('#nav')?.getBoundingClientRect(), atFoot = n && n.top > innerHeight / 2 && n.width > innerWidth / 2;   /* above the bottom bar on phones and tablets, until it's dragged */
+    el.style.bottom = (atFoot ? Math.round(innerHeight - n.top + 12) : 20) + 'px'; }
+  $('#calc-btn')?.classList.toggle('on', !!show); }
+document.getElementById('calc-btn')?.addEventListener('click', () => mcToggle());
 let currentHash = location.hash;
 function render() {
   if (location.hash !== currentHash && !Dirty.ok()) { history.replaceState(null, '', currentHash || '#'); return; }

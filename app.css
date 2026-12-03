@@ -3210,7 +3210,29 @@ a.bkt-btn { text-decoration: none; }
 .pos-badge.ok { color: var(--teal); border-color: var(--teal2); }
 .pos-cnt { margin: 0 0 10px; } .pos-made-n { display: block; font-size: 26px; line-height: 42px; } .pos-made-n.low { color: var(--amber, #e0a030); }
 @media (max-width: 600px) { #pt .c-made { grid-area: 5 / 1 / auto / -1; } #pt .c-made::before { content: attr(data-l) ' '; color: var(--ink2); font-size: 12px; } }
-:root { --app-build: 636; }
+/* mini calculator (from FORMA): floating, draggable by its header */
+#calc-btn.on { color: var(--teal); border-color: var(--teal2); }
+.minicalc { position: fixed; right: 20px; bottom: 20px; z-index: 95; width: 292px; max-width: calc(100vw - 24px); background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 48px rgba(0,0,0,.6); overflow: hidden; touch-action: manipulation; }
+.minicalc[hidden] { display: none; }
+@media (max-width: 760px) { .minicalc { right: 12px; } }
+.mc-hd { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; background: var(--bg3); cursor: move; user-select: none; touch-action: none; }
+.mc-hd span { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--teal); }
+.mc-x { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--ink2); font-size: 20px; line-height: 1; cursor: pointer; }
+.mc-tabs { display: flex; border-bottom: 1px solid var(--line); } .mc-tabs button { flex: 1; padding: 8px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink2); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.mc-tabs button.on { color: var(--teal); border-bottom-color: var(--teal); }
+.mc-disp { padding: 8px 14px; text-align: right; background: var(--bg); border-bottom: 1px solid var(--line); }
+.mc-expr { min-height: 15px; font-size: 12px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.mc-num { min-height: 38px; font-size: 30px; line-height: 1.25; font-weight: 300; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.mc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px; }
+.mck { padding: 12px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg3); color: var(--ink); font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1; cursor: pointer; }
+.mck:active { background: var(--teal); color: #fff; } .mck.op { color: var(--teal); font-weight: 700; } .mck.fn { color: var(--ink2); font-size: 15px; }
+.mck.eq { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 700; } .mck.wide { grid-column: span 2; }
+.mc-conv { padding: 10px 10px 4px; } .mc-cats { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; } .mc-cats .chip { font-size: 12px; padding: 4px 9px; }
+.mc-row { display: flex; gap: 6px; } .mc-row .in { min-width: 0; height: 40px; } .mc-row input { flex: 1; text-align: right; font-variant-numeric: tabular-nums; } .mc-row select { flex: none; width: 88px; padding: 0 6px; }
+.mc-swap { display: grid; place-items: center; width: 32px; height: 32px; margin: 4px auto; border: 1px solid var(--line); border-radius: 50%; background: var(--bg3); color: var(--ink2); font-size: 16px; cursor: pointer; }
+.mc-note { margin-top: 6px; font-size: 12px; color: var(--ink2); text-align: right; } .mc-note b { color: var(--teal); } .mc-copy { width: 100%; margin-top: 8px; }
+@media print { .minicalc { display: none !important; } }
+:root { --app-build: 637; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
