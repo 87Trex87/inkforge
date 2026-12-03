@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 631;
+const APP_BUILD = 632;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2639,6 +2639,20 @@ const VIEWS = {
     title: () => 'Products and recipes',
     render: () => '<div id="posp"></div>',
     mount() { posList(); }
+  },
+  'pos-table': {
+    title: () => 'Products table',
+    render: () => `<div class="bkt-page"><div class="bkt-top">
+        <label class="bkt-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="pt-q" placeholder="Search products and stock items" value="${esc(POST.q)}" aria-label="Search products"></label>
+        <div class="bkt-acts">
+          <button class="bkt-btn" id="pt-csv" data-tip="Spreadsheet of the products shown, a row for each recipe item; opens in Excel"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 19h14"/></svg><span>CSV</span></button>
+          <button class="bkt-btn" id="pt-print" data-tip="Print the recipes shown, or choose Save as PDF in the print window"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg><span>Print / PDF</span></button>
+          <button class="bkt-btn" id="pt-img" data-tip="The same recipe pages as pictures, saved to this device"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg><span>Save image</span></button>
+          <button class="bkt-btn" id="pt-exp" data-tip="Save products and their recipes to a file another workspace can import"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg><span>Export</span></button>
+          <button class="bkt-btn" id="pt-imp" data-tip="Load products from another workspace's file: preview first"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 13v7h14v-7"/></svg><span>Import</span></button>
+          <a class="bkt-btn pri" href="#pos-edit/new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New product</span></a></div></div>
+      <div class="bkt-panel"><div id="pt-f"></div><div id="pt"></div></div></div>`,
+    mount() { posTable(); }
   },
   'pos-till': {
     title: () => 'Till',
@@ -13525,6 +13539,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 632, when: '2026-12-04T10:00', added: [
+    'POS products table: the table button in Products and recipes lists every product with its recipe, cost, price and margin, to search and filter.',
+    'Print or save your recipes: Print / PDF and Save image make A4 recipe pages, and CSV gives a spreadsheet with a row for each recipe item.',
+    'Export and Import products: move products and their recipes to another workspace. Recipe items match its stock by name, and any it doesn’t have can be added at 0.'],
+    test: ['Products and recipes › table button: try Print / PDF and Save image.', 'Export your products, then Import the file into another workspace (or a duplicate): check the recipes come in linked to its stock.'] },
   { build: 631, when: '2026-12-04T09:00', added: [
     'Scanning a code: a button in the corner of the camera switches between the front and back camera, and the scanner remembers which you used last.'],
     test: 'Tap the scan button, then the round camera button in the corner: it should switch to the front camera (mirrored) and back again.' },
@@ -14561,7 +14580,7 @@ const wsDesign = () => wsMode() === 'design';
    portfolio stay. The Piercing button in the main strip holds everything piercing. */
 const wsPierce = () => wsMode() === 'piercing';
 const posOn = () => !wsDesign() && Settings.get('pos_on') === '1';
-const POS_ONLY = new Set(['pos', 'pos-products', 'pos-edit', 'pos-till', 'pos-sales', 'pos-set', 'pos-stats', 'pos-dayend']);
+const POS_ONLY = new Set(['pos', 'pos-products', 'pos-table', 'pos-edit', 'pos-till', 'pos-sales', 'pos-set', 'pos-stats', 'pos-dayend']);
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'cup', 'split', 'sizes']);
@@ -14612,7 +14631,7 @@ const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'client
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more', tags: 'more',
-  'pos-products': 'pos', 'pos-edit': 'pos', 'pos-till': 'pos', 'pos-sales': 'pos', 'pos-set': 'pos', 'pos-stats': 'pos', 'pos-dayend': 'pos',
+  'pos-products': 'pos', 'pos-table': 'pos', 'pos-edit': 'pos', 'pos-till': 'pos', 'pos-sales': 'pos', 'pos-set': 'pos', 'pos-stats': 'pos', 'pos-dayend': 'pos',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
@@ -14632,7 +14651,7 @@ const posMoney = (v) => v == null || v === '' || isNaN(v) ? '\u2014' : (Settings
 // Every product with its parts' costs from stock (a part whose stock item is gone counts as no cost).
 async function posProducts() {
   const ps = await DB.all('SELECT * FROM pos_products ORDER BY active DESC, coalesce(sort, 1e9), name COLLATE NOCASE');
-  const parts = await DB.all(`SELECT p.*, coalesce(i.cost, c.cost) AS cost, coalesce(i.name, c.name) AS live_name, coalesce(i.photo_ref, c.photo_ref) AS photo, coalesce(i.unit, c.unit) AS unit, (p.inv_id IS NOT NULL AND i.id IS NULL) OR (p.pc_id IS NOT NULL AND c.id IS NULL) OR (p.inv_id IS NULL AND p.pc_id IS NULL) AS gone
+  const parts = await DB.all(`SELECT p.*, coalesce(i.cost, c.cost) AS cost, coalesce(i.name, c.name) AS live_name, coalesce(i.photo_ref, c.photo_ref) AS photo, coalesce(i.unit, c.unit) AS unit, coalesce(i.category, c.category) AS category, (p.inv_id IS NOT NULL AND i.id IS NULL) OR (p.pc_id IS NOT NULL AND c.id IS NULL) OR (p.inv_id IS NULL AND p.pc_id IS NULL) AS gone
     FROM pos_parts p LEFT JOIN inventory_items i ON i.id = p.inv_id LEFT JOIN pc_items c ON c.id = p.pc_id ORDER BY coalesce(p.sort, p.id)`);
   for (const p of ps) { p.parts = parts.filter(x => x.product_id === p.id); p.cost = p.parts.reduce((t, x) => t + (+x.cost || 0) * (+x.qty || 0), 0); p.noCost = p.parts.some(x => x.cost == null || x.gone); p.stockPhoto = p.parts.find(x => x.photo)?.photo || null; p.thumb = p.photo_ref || p.stockPhoto; }
   return ps; }
@@ -14641,7 +14660,7 @@ async function posList() {
   const el = $('#posp'); if (!el) return; const all = await posProducts(), q = POSV.q.trim().toLowerCase();
   const rows = all.filter(p => (POSV.f === 'all' || (POSV.f === 'sale' ? p.active : !p.active)) && (!q || [p.name, p.category, ...p.parts.map(x => x.live_name || x.name)].some(s => String(s || '').toLowerCase().includes(q))));
   el.innerHTML = `<div class="search-bar"><input class="in" id="pos-q" type="search" placeholder="Search products\u2026" value="${esc(POSV.q)}" autocomplete="off">
-      ${tagBtn('posprod')}<a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
+      ${tagBtn('posprod')}<a class="btn icon-btn" href="#pos-table" data-tip="All products and their recipes as a table: print, PDF, picture, CSV, export and import" aria-label="Products table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a><a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
     <div class="seg pos-seg" id="pos-f">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, n]) => `<button data-pf="${k}" class="${POSV.f === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${rows.length ? `<div class="pos-list">${rows.map(p => { const m = posMargin(+p.price, p.cost);
       return `<a class="card pos-row ${p.active ? '' : 'off'}" href="#pos-edit/${p.id}">${ivThumb(p.thumb)}<div class="pos-rm"><b>${esc(p.name)}</b><span class="muted">${p.parts.length ? p.parts.map(x => `${+x.qty !== 1 ? (+x.qty) + ' \u00d7 ' : ''}${esc(x.live_name || x.name)}`).join(', ') : 'No items yet'}</span>
@@ -14651,6 +14670,114 @@ async function posList() {
   const qi = $('#pos-q'); qi.oninput = () => { POSV.q = qi.value; clearTimeout(posList.t); posList.t = setTimeout(() => posList().then(() => { const n = $('#pos-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 250); };
   ivThumbs(el);
   el.querySelector('#pos-f').onclick = (e) => { const b = e.target.closest('[data-pf]'); if (b) { POSV.f = b.dataset.pf; posList(); } }; }
+/* ---------- Point of sale: the products table ----------
+   Every product with its recipe, searchable and filtered like the list (POSV.f). Print / PDF and Save image draw the
+   recipes as A4 pages (docCanvas); the CSV has a row for each recipe item. Export and Import move products and their
+   recipes between workspaces (a .inkpos file): recipe items are matched to stock by name, and missing ones can be added. */
+const POST = { q: '' };
+const posLine = (x) => `${+x.qty !== 1 ? fmtQty(+x.qty) + (x.unit ? ' ' + x.unit : '') + ' × ' : ''}${x.live_name || x.name}`;
+async function posTableRows() { const all = await posProducts(), q = POST.q.trim().toLowerCase();
+  return all.filter(p => (POSV.f === 'all' || (POSV.f === 'sale' ? p.active : !p.active)) && (!q || [p.name, p.category, p.notes, ...p.parts.map(x => x.live_name || x.name)].some(s => String(s || '').toLowerCase().includes(q)))); }
+async function posTable() {
+  const el = $('#pt'); if (!el) return; let rows = [];
+  const draw = async () => { rows = await posTableRows();
+    $('#pt-f').innerHTML = `<div class="bkt-filters"><div class="bkt-seg">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, l]) => `<button data-ptf="${k}" class="${POSV.f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <span style="flex:1"></span><span class="muted" style="font-size:13px">${rows.length} product${rows.length === 1 ? '' : 's'}</span></div>`;
+    el.innerHTML = rows.length ? `<div class="bkt-scroll"><table class="bkt"><thead><tr><th>Product</th><th>Category</th><th>Recipe</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Margin</th><th>Till</th></tr></thead><tbody>${rows.map(p => { const m = posMargin(+p.price, p.cost);
+        return `<tr><td><a href="#pos-edit/${p.id}">${esc(p.name)}</a></td><td>${esc(p.category || '')}</td>
+          <td><div class="pt-rec">${p.parts.length ? p.parts.map(x => `<span>${esc(posLine(x))}<i>${x.gone ? 'not in stock' : x.cost == null ? 'no cost' : posMoney((+x.cost || 0) * (+x.qty || 0))}</i></span>`).join('') : '<span class="muted">No items yet</span>'}</div></td>
+          <td class="num">${posMoney(p.cost)}${p.noCost ? ' *' : ''}</td><td class="num">${p.price != null ? posMoney(p.price) : '—'}</td><td class="num">${m != null ? m + '%' : '—'}</td><td>${p.active ? 'For sale' : 'Costing only'}</td></tr>`; }).join('')}</tbody></table></div>
+      ${rows.some(p => p.noCost) ? '<p class="muted" style="font-size:12px;margin:8px 2px 0">* Some of its items have no cost set, or are no longer in stock.</p>' : ''}`
+      : `<div class="card muted" style="text-align:center;padding:24px">${POST.q.trim() || POSV.f !== 'all' ? 'Nothing matches.' : 'No products yet.'}</div>`;
+    for (const b of ['#pt-csv', '#pt-print', '#pt-img']) $(b).disabled = !rows.length; };
+  await draw();
+  let t; $('#pt-q').oninput = (e) => { POST.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 200); };
+  $('#pt-f').onclick = (e) => { const b = e.target.closest('[data-ptf]'); if (b) { POSV.f = b.dataset.ptf; draw(); } };
+  $('#pt-csv').onclick = () => saveCsv(`InkForge-products-${ymd(new Date())}.csv`, ['Product', 'Category', 'Price', 'Product cost', 'Margin %', 'Till', 'Item', 'Quantity', 'Unit', 'Cost each', 'Item cost'],
+    rows.flatMap(p => { const head = [p.name, p.category || '', p.price ?? '', +p.cost.toFixed(2), posMargin(+p.price, p.cost) ?? '', p.active ? 'For sale' : 'Costing only'];
+      return p.parts.length ? p.parts.map(x => [...head, x.live_name || x.name, +x.qty, x.unit || '', x.cost ?? '', x.cost != null ? +((+x.cost) * (+x.qty)).toFixed(2) : '']) : [[...head, '', '', '', '', '']]; }));
+  $('#pt-print').onclick = async () => { toast('Preparing…', 1200); printCanvas(...(await posDoc(rows)).map(p => p.cv)); };
+  $('#pt-img').onclick = async () => { toast('Preparing…', 1200); const pages = await posDoc(rows);
+    saveFiles(await Promise.all(pages.map((p, i) => canvasFile(p.cv, `Products-and-recipes${pages.length > 1 ? '-' + (i + 1) : ''}.png`)))); };
+  $('#pt-exp').onclick = () => posExport(rows);
+  $('#pt-imp').onclick = () => posImport().then(n => { if (n) draw(); }); }
+// The recipes as A4 pages: each product a block with its price, cost and margin over a table of what goes into it.
+async function posDoc(rows) {
+  const { W, H, M, teal, ink, soft } = DOC, CW = W - 2 * M, BOT = H - 100, pages = []; let P = null, y = 0;
+  const page = async (first) => { P = await docCanvas(); pages.push(P); if (first) await P.header(); y = first ? 300 : 100; };
+  const fit = (s, f, w) => { P.x.font = f; s = String(s ?? ''); if (P.x.measureText(s).width <= w) return s; while (s.length > 1 && P.x.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; };
+  const X = [M, M + CW * 0.5, M + CW * 0.66, M + CW * 0.83, M + CW], RH = 30;   /* item | quantity | each | cost */
+  await page(true);
+  P.text('Products and recipes', M, y + 50, P.font(64, 400, true), ink);
+  P.text(`${rows.length} product${rows.length === 1 ? '' : 's'} · ${fmtDay(ymd(new Date()))}`, W - M, y + 44, P.font(18), soft, 'right'); y += 110;
+  for (const p of rows) { const n = Math.max(1, p.parts.length), need = 92 + RH * (n + 2);
+    if (y + Math.min(need, 92 + RH * 3) > BOT) await page(false);
+    const m = posMargin(+p.price, p.cost);
+    P.x.fillStyle = teal; P.x.fillRect(M, y - 26, 6, 34);
+    P.text(fit(p.name, P.font(28, 700), CW * 0.62), M + 18, y, P.font(28, 700), ink);
+    P.text(p.price != null ? posMoney(p.price) : 'No price', W - M, y, P.font(28, 700), p.active ? teal : soft, 'right');
+    P.text(fit([p.category, p.active ? '' : 'Costing only', `Cost ${posMoney(p.cost)}${p.noCost ? ' (incomplete)' : ''}`, m != null ? `Margin ${m}%` : ''].filter(Boolean).join(' · '), P.font(17), CW), M + 18, y + 30, P.font(17), soft); y += 52;
+    const hdr = () => { P.x.fillStyle = '#e4efec'; P.x.fillRect(M, y, CW, RH); P.text('ITEM', X[0] + 10, y + 21, P.font(13, 700), soft); [['QUANTITY', 2], ['EACH', 3], ['COST', 4]].forEach(([h, i]) => P.text(h, X[i] - 10, y + 21, P.font(13, 700), soft, 'right')); y += RH; };
+    hdr();
+    if (!p.parts.length) { P.text('No items yet', X[0] + 10, y + 21, P.font(16), soft); y += RH; }
+    for (const [k, x] of p.parts.entries()) { if (y + RH > BOT) { await page(false); hdr(); }
+      if (k % 2) { P.x.fillStyle = '#f7f7f5'; P.x.fillRect(M, y, CW, RH); }
+      P.text(fit(x.live_name || x.name, P.font(16), X[1] - X[0] - 20) , X[0] + 10, y + 21, P.font(16), x.gone ? soft : ink);
+      P.text(fit(`${fmtQty(+x.qty)}${x.unit ? ' ' + x.unit : ''}`, P.font(16), X[2] - X[1] - 20), X[2] - 10, y + 21, P.font(16), ink, 'right');
+      P.text(fit(x.gone ? 'not in stock' : x.cost == null ? 'no cost' : posMoney(x.cost), P.font(16), X[3] - X[2] - 20), X[3] - 10, y + 21, P.font(16), soft, 'right');
+      P.text(x.cost != null && !x.gone ? posMoney((+x.cost) * (+x.qty)) : '—', X[4] - 10, y + 21, P.font(16), ink, 'right'); y += RH; }
+    P.x.fillStyle = ink; P.x.fillRect(M, y, CW, 2); y += 2;
+    P.text('Cost of one', X[0] + 10, y + 22, P.font(16, 700), ink); P.text(posMoney(p.cost), X[4] - 10, y + 22, P.font(16, 700), ink, 'right'); y += RH + 64; }
+  return pages; }
+
+/* Export and import: a .inkpos file. Each recipe item carries its stock item's name, unit, cost and category, so the
+   other workspace can match it to its own stock by name, or add it. The product photo travels in the file. */
+const POSX_V = 1;
+async function posExport(shown) {
+  const all = await posProducts(), vis = shown || all;
+  const pick = await xChoose('Export products', 'Products and their recipes, as a file to load into another workspace. Recipe items are matched to its stock by name.', vis.length, all.length, 'Every product'); if (!pick) return;
+  const list = pick === 'all' ? all : all.filter(p => vis.some(v => v.id === p.id)), uid = await wsUid();
+  const out = { inkforge: 'pos-products', v: POSX_V, ws: { uid, name: xWsName(XS_LOCAL) }, at: new Date().toISOString(),
+    items: list.map(p => ({ uid: uid + ':' + p.id, name: p.name, category: p.category || null, price: p.price ?? null, markup: p.markup ?? null, active: p.active ? 1 : 0, notes: p.notes || null, code: p.code || null, photo_ref: p.photo_ref || null,
+      parts: p.parts.map(x => ({ name: x.live_name || x.name, qty: +x.qty, src: x.pc_id ? 'pc' : 'inv', unit: x.unit || null, cost: x.cost ?? null, category: x.category || null })) })),
+    media: await xPackMedia(list.map(p => p.photo_ref || '').join(' ')) };
+  await xSave(new File([JSON.stringify(out)], `products-${out.ws.name.replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inkpos`, { type: 'application/json' }), 'Products', `Saved ${list.length} product${list.length === 1 ? '' : 's'}.`); }
+async function posImport(P0) {
+  const L = await xLoad(P0, '.inkpos,application/json', 'pos-products', 'items', POSX_V, 'products'); if (!L) return 0; const { P } = L;
+  const nm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const have = new Map((await DB.all('SELECT id, name FROM pos_products')).map(r => [nm(r.name), r]));
+  const stock = { inv: new Map((await DB.all('SELECT id, name FROM inventory_items')).map(r => [nm(r.name), r.id])), pc: new Map((await DB.all('SELECT id, name FROM pc_items')).map(r => [nm(r.name), r.id])) };
+  const items = P.items.filter(x => nm(x.name)).map(x => ({ x, h: have.get(nm(x.name)) || null, miss: (x.parts || []).filter(r => !stock[r.src === 'pc' ? 'pc' : 'inv'].get(nm(r.name))) }));
+  const st = { skip: new Set(items.filter(i => i.h).map(i => i.x.uid)), add: true };   /* ones already here start unticked */
+  const ok = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    const draw = () => { const n = items.filter(i => !st.skip.has(i.x.uid)), miss = new Set(n.flatMap(i => i.miss.map(r => nm(r.name))));
+      o.innerHTML = `<div class="card bix-card"><h2>Import products</h2>
+        <p class="muted" style="margin-top:0">From <b>${esc(P.ws?.name || 'another workspace')}</b>, saved ${esc(fmtDay(String(P.at || '').slice(0, 10)))}. ${P.items.length} product${P.items.length === 1 ? '' : 's'} in the file.</p>
+        <div class="bkt-scroll" style="max-height:44vh"><table class="bkt"><thead><tr><th class="c-done"></th><th>What</th><th>Product</th><th>Recipe</th></tr></thead><tbody>${items.map(i => `<tr>
+          <td class="c-done"><input type="checkbox" data-pik="${esc(i.x.uid)}" ${st.skip.has(i.x.uid) ? '' : 'checked'}></td>
+          <td class="nw">${i.h ? '<span class="bix chg">Already here</span>' : '<span class="bix new">New</span>'}</td>
+          <td>${esc(i.x.name)}${i.x.price != null ? `<div class="muted">${posMoney(i.x.price)}${i.x.active ? '' : ' · costing only'}</div>` : ''}${i.h ? '<div class="muted">Ticked: replaces yours, recipe and price</div>' : ''}</td>
+          <td>${(i.x.parts || []).map(r => `<div>${esc((+r.qty !== 1 ? fmtQty(+r.qty) + ' × ' : '') + r.name)}${i.miss.includes(r) ? ' <span class="muted">(not in your stock)</span>' : ''}</div>`).join('') || '<span class="muted">No items</span>'}</td></tr>`).join('')}</tbody></table></div>
+        ${miss.size ? `<label class="toggle" style="margin-top:10px"><input type="checkbox" data-piadd ${st.add ? 'checked' : ''}><span>Add the ${miss.size} stock item${miss.size === 1 ? '' : 's'} you don’t have, at 0 in stock</span></label>
+          <p class="muted" style="font-size:12px;margin:2px 0 0">Off: those recipe items come in unlinked, to pick from your stock later.</p>` : ''}
+        <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end"><span class="muted" style="margin-right:auto;font-size:12px">${n.filter(i => !i.h).length} new · ${n.filter(i => i.h).length} replaced</span>
+          <button class="btn" data-pii="">Cancel</button><button class="btn primary" data-pii="go" ${n.length ? '' : 'disabled'}>Import</button></div></div>`; };
+    o.addEventListener('click', (e) => { const b = e.target.closest('[data-pii]'); if (b || e.target === o) { o.remove(); res(b?.dataset.pii === 'go'); } });
+    o.addEventListener('change', (e) => { const t = e.target; if (t.dataset.pik) { t.checked ? st.skip.delete(t.dataset.pik) : st.skip.add(t.dataset.pik); draw(); } if (t.hasAttribute('data-piadd')) st.add = t.checked; });
+    document.body.appendChild(o); draw(); });
+  if (!ok) return 0;
+  const go = items.filter(i => !st.skip.has(i.x.uid));
+  if (go.some(i => i.h) && !await ask(`Replace ${go.filter(i => i.h).length} of your products with the ones in the file?\n\nTheir recipe, price and details are replaced. Past sales are kept.`)) return 0;
+  const photos = {}; for (const [ref, d] of Object.entries(P.media || {})) { try { photos[ref] = await xUnpackMedia({ [ref]: d }, ref); } catch {} }
+  for (const { x, h } of go) {
+    const vals = [String(x.name).trim(), x.category || null, x.price == null ? null : +x.price, x.markup == null ? null : +x.markup, x.active ? 1 : 0, x.notes || null, x.code || null, (x.photo_ref && photos[x.photo_ref]) || null];
+    let pid;
+    if (h) { await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, photo_ref = coalesce(?, photo_ref), updated_at = datetime('now') WHERE id = ?", [...vals, h.id]); await DB.run('DELETE FROM pos_parts WHERE product_id = ?', [h.id]); pid = h.id; }
+    else { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code, photo_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', vals); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
+    for (const [k, r] of (x.parts || []).entries()) { const src = r.src === 'pc' ? 'pc' : 'inv', T = src === 'pc' ? 'pc_items' : 'inventory_items'; let sid = stock[src].get(nm(r.name)) || null;
+      if (!sid && st.add) { await DB.run(`INSERT INTO ${T} (name, category, unit, qty, min_qty, cost) VALUES (?, ?, ?, 0, 0, ?)`, [String(r.name).trim(), r.category || null, r.unit || null, r.cost == null ? null : +r.cost]); sid = (await DB.one('SELECT last_insert_rowid() AS id')).id; stock[src].set(nm(r.name), sid); }
+      await DB.run('INSERT INTO pos_parts (product_id, inv_id, pc_id, name, qty, sort) VALUES (?, ?, ?, ?, ?, ?)', [pid, src === 'inv' ? sid : null, src === 'pc' ? sid : null, String(r.name).trim(), +r.qty || 1, k]); } }
+  toast(`Imported ${go.length} product${go.length === 1 ? '' : 's'}.`, 3000); return go.length; }
 /* Choosing stock items: tattoo stock and (with piercing on) piercing stock, searchable, each with its cost per unit. */
 function posPick() { return new Promise(async (res) => {
   const t = await DB.all('SELECT id, name, category, unit, cost, qty FROM inventory_items WHERE coalesce(active, 1) = 1 ORDER BY name COLLATE NOCASE'), c = pcOn() || wsPierce() ? await DB.all('SELECT id, name, category, unit, cost, qty FROM pc_items WHERE coalesce(active, 1) = 1 ORDER BY name COLLATE NOCASE') : [];
