@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 614;
+const APP_BUILD = 615;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2561,6 +2561,11 @@ const VIEWS = {
     render: () => '<div id="bt"></div>',
     mount() { BT.mount(); }
   },
+  tags: {
+    title: () => 'Tag settings',
+    render: () => '<div id="tags"></div>',
+    mount() { tagSetDraw(); }
+  },
   tag: {
     title: () => 'NFC and QR',
     render: () => '<div id="tag"></div>',
@@ -3626,6 +3631,8 @@ const VIEWS = {
           ${Practice.get() ? '<button class="btn small" id="s-pfresh" data-tip="Replace it with a new one, full of fresh made-up data">Start fresh</button><button class="btn small danger" id="s-pdel">Delete</button>' : ''}</span></div>
       <div class="card su-again"><div><b>Workspace password</b><span class="muted">${WsPass.on() ? 'On: asked each time this workspace opens.' : 'Off. Add one so others can\'t open this workspace.'}</span></div>
         <button class="btn small" id="s-pass">${WsPass.on() ? 'Change' : 'Set'}</button></div>
+      <div class="card su-again"><div><b>NFC tags and QR codes</b><span class="muted">${[TagSet.pw() ? 'Tag password set' : 'No tag password', TagSet.only() ? 'only this workspace\u2019s tags' : '', TagSet.ask() ? 'asks before opening' : ''].filter(Boolean).join(', ')}. Clear or lock tags, and scan.</span></div>
+        <a class="btn small" href="#tags">Open</a></div>
       <div class="card su-again" data-biz data-tat><div><b>Quote calibration</b><span class="muted">Your rates, speeds, pain, styles and more, used by every quote. Export it or load one here too.</span></div>
         <a class="btn small" href="#quote-cal">Open</a></div>
       <div class="card su-again"><div><b>Take a tour</b><span class="muted">A guided look around with examples; all removed afterwards.</span></div>
@@ -3871,6 +3878,7 @@ const SETX_GROUPS = [
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
   ['sim', 'Tattoo simulator', 'Feel and look sliders, skin, body area, challenge skin, ink palettes, the marker and panels. Not pressure, tilt or tune-in.', ['tt_feel', 'tt_thin', 'tt_tex', 'tt_skin', 'tt_area', 'tt_chskin', 'tt_pals', 'tt_mk', 'tt_magflip', 'tt_panels', 'tt_cheat_prefs']],
+  ['tags', 'NFC tags and QR codes', 'The tag password, workspace-only tags and asking before a tag opens.', ['tag_pw', 'tag_wsonly', 'tag_ask', 'tag_ws']],
   ['dev', 'Dev controls', 'Whether they\u2019re unlocked and on, and every dev slider.', ['tt_devseen', 'tt_devmode', 'tt_dev']]];
 const SETX_CARD = /^(pc)?(loy|vou)_design/;
 const setxKeys = (g) => Object.keys(Settings.cache).filter(k => g[3].some(m => m instanceof RegExp ? m.test(k) : m === k));
@@ -13397,6 +13405,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 615, when: '2026-12-03T23:30', added: [
+    'Scan button beside full screen: opens the camera to read an InkForge QR code (Chrome on Android), and on Android an NFC tag held to the phone works too. On an iPad it explains to use the Camera app.',
+    'Settings › NFC tags and QR codes: a tag password (tags marked as needing it ask before they open), only opening tags made in this workspace, and asking before a tag opens a screen.',
+    'Tag tools on Android: check what’s on a tag, clear it to write again, or lock it for good.'],
+    test: 'Set a tag password in Settings › NFC tags and QR codes, write a tag with “Needs the tag password” ticked, then tap the scan button and scan it: it should ask for the password first. Try Check a tag and Clear a tag too.' },
   { build: 614, when: '2026-12-03T22:00', added: [
     'NFC tags and QR codes now in Clients, Book, Rules, Vouchers and Loyalty too (piercing ones included): the tag button beside the table or + button makes a shortcut to a new client, booking, rule, voucher or reward with details already filled in.',
     'Client tags remind you to fill in only what every new client shares, such as how they found you, never their own details.',
@@ -14403,7 +14416,7 @@ const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; c
 const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'clients', 'clients-table': 'clients', 'booking-edit': 'book', bookings: 'book',
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
-  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more',
+  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more', tags: 'more',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
@@ -14428,32 +14441,109 @@ const TAG_KINDS = {
   reward: { name: 'Loyalty reward', route: 'loy-new', form: '#ln-form', back: 'loyalty', what: 'the new reward screen', ph: 'e.g. Birthday gift' },
   pcreward: { name: 'Piercing loyalty reward', route: 'pc-loy-new', form: '#ln-form', back: 'pc-loyalty', what: 'the new piercing reward screen', ph: 'e.g. Birthday gift' } };
 const TAG_QZ = ['title', 'job', 'jobLvl', 'place', 'side', 'w', 'h', 'sized', 'colour', 'detail', 'detailSet', 'style', 'styleSet', 'lettering', 'text', 'letter'];   /* what a quote tag keeps */
-const TAGP = { kind: null, name: '', v: null, lbl: {} };   /* the tag being programmed */
+const TAGP = { kind: null, name: '', v: null, lbl: {}, p: false };   /* the tag being programmed */
 let TAGM = null, TAG_FILL = null;   /* TAGM: choosing what a tag fills in, on the real screen; TAG_FILL: a scanned tag waiting for its screen */
 const tagEnc = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /* The short form, to fit the smallest stickers (an NTAG213 holds about 137 bytes): #t/<kind letter>?field=value&...,
    with _n the tag's name. The longer base64 form (build 612) is still read. */
 const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q', client: 'c', booking: 'b', rule: 'r', voucher: 'v', pcvoucher: 'w', reward: 'l', pcreward: 'm' };
-const tagShort = (o) => '#t/' + TAG_K1[o.k] + (o.n || Object.keys(o.v || {}).length ? '?' + new URLSearchParams([...(o.n ? [['_n', o.n]] : []), ...Object.entries(o.v || {}).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, v]) => [k, v === true ? '1' : v === false ? '0' : String(v)])]).toString().replace(/\+/g, '%20') : '');
+const tagShort = (o) => '#t/' + TAG_K1[o.k] + (o.n || o.p || o.w || Object.keys(o.v || {}).length ? '?' + new URLSearchParams([...(o.n ? [['_n', o.n]] : []), ...(o.p ? [['_p', '1']] : []), ...(o.w ? [['_w', o.w]] : []), ...Object.entries(o.v || {}).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, v]) => [k, v === true ? '1' : v === false ? '0' : String(v)])]).toString().replace(/\+/g, '%20') : '');
 const tagDec = (s) => { const m = /^([spqcbrvwlm])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
-    for (const [a, b] of new URLSearchParams(m[2] || '')) { if (a === '_n') { n = b; continue; } v[a] = k !== 'quote' ? b : a === 'lettering' ? b === '1' : /^-?\d+(\.\d+)?$/.test(b) && a !== 'title' && a !== 'text' ? +b : b; }
+    let p = 0, w = ''; for (const [a, b] of new URLSearchParams(m[2] || '')) { if (a === '_n') { n = b; continue; } if (a === '_p') { p = 1; continue; } if (a === '_w') { w = b; continue; } v[a] = k !== 'quote' ? b : a === 'lettering' ? b === '1' : /^-?\d+(\.\d+)?$/.test(b) && a !== 'title' && a !== 'text' ? +b : b; }
     if (k === 'quote') { if (v.w || v.h) v.sized = true; if (v.detail !== undefined) v.detailSet = true; if (v.style) v.styleSet = true; }
-    return { k, ...(n ? { n } : {}), v }; }
+    return { k, ...(n ? { n } : {}), ...(p ? { p } : {}), ...(w ? { w } : {}), v }; }
   try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch { return null; } };
 const tagUrl = (o) => location.origin + location.pathname + tagShort(o);
 const tagNfc = () => 'NDEFReader' in window;
-const tagDev = () => Settings.get('tag_dev') || (/Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|iPad/i.test(navigator.userAgent) ? 'ios' : 'pc');
+const tagDev = () => ({ windows: 'pc' }[DevOS.get()] || DevOS.get()); const tagDevOld = () => (/Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|iPad/i.test(navigator.userAgent) ? 'ios' : 'pc');
 // The icon button beside each section's table button.
 const tagBtn = (kind, cls = 'btn icon-btn') => `<a class="${cls}" href="#tag/${kind}" data-tip="NFC tag or QR code: a shortcut that opens ${TAG_KINDS[kind].what} with details already filled in" aria-label="NFC tag or QR code"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9.5 9.5a3.5 3.5 0 0 1 0 5M12 8a6 6 0 0 1 0 8M14.5 6.5a8 8 0 0 1 0 11"/></svg></a>`;
 /* A scanned tag: kept until a workspace is open, then its screen opens and is filled in. */
-function tagPending() {
+function tagPending(asked) {
   if (location.hash.startsWith('#t/')) { sessionStorage.setItem('tag_pending', location.hash.slice(3)); history.replaceState(null, '', location.pathname + '#'); }
   const s = sessionStorage.getItem('tag_pending'); if (!s) return false; sessionStorage.removeItem('tag_pending');
   const t = tagDec(s), K = t && TAG_KINDS[t.k]; if (!K) { toast('That tag isn\u2019t one InkForge can read.'); return false; }
   if (wsHidden(K.route)) { toast(`That tag opens ${K.what}, which isn\u2019t in this workspace.`, 4000); return false; }
+  tagOpen(t, K, asked); return true; }
+/* Scan: the header button. The camera reads a QR code where the browser can (BarcodeDetector: Chrome on Android
+   and Mac); on Android an NFC tag held to the phone works at the same time. Elsewhere it says how to scan instead. */
+async function tagScan() {
+  if ($('#scan-dlg')) return; const bd = 'BarcodeDetector' in window, nfc = DevOS.get() === 'android' && tagNfc(), os = DevOS.get();
+  const o = document.createElement('div'); o.id = 'scan-dlg'; o.className = 'scan-dlg';
+  o.innerHTML = `<div class="card scan-card"><div class="row" style="align-items:center;gap:8px"><h2 style="margin:0;flex:1">Scan a code</h2><button class="btn small" data-sx>Close</button></div>
+    ${bd ? '<div class="scan-vid"><video playsinline muted></video><i class="scan-frame"></i></div>' : ''}
+    <p class="muted tag-note" id="scan-msg">${bd ? 'Point the camera at an InkForge QR code.' : os === 'ios' ? 'Safari can\u2019t read QR codes inside a web app. Open the <b>Camera</b> app, point it at the code and tap the link that appears: InkForge opens it.' : 'This browser can\u2019t read QR codes. Scan the code with a phone instead.'}</p>
+    ${nfc ? '<p class="tag-note scan-nfc">Or hold an NFC tag to the back of the phone.</p>' : ''}</div>`;
+  document.body.appendChild(o); let stream = null, stop = false; const ac = new AbortController(), msg = (t) => { const m = $('#scan-msg'); if (m) m.textContent = t; };
+  const close = () => { stop = true; ac.abort(); stream?.getTracks().forEach(t => t.stop()); o.remove(); };
+  o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-sx]')) close(); });
+  const got = (text) => { const i = text.indexOf('#t/'); if (i < 0) { msg('Not an InkForge code' + (text ? ': ' + text.slice(0, 80) : '.')); return false; }
+    close(); sessionStorage.setItem('tag_pending', text.slice(i + 3)); tagPending(true); return true; };
+  if (nfc) try { const r = new NDEFReader(); await r.scan({ signal: ac.signal });
+    r.onreading = (ev) => { const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'); got(rec ? new TextDecoder().decode(rec.data) : ''); }; } catch {}
+  if (!bd) return;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
+  catch { return msg('The camera isn\u2019t allowed. Allow it for this site in the browser\u2019s settings, then try again.'); }
+  if (stop) return stream.getTracks().forEach(t => t.stop());
+  const v = o.querySelector('video'); v.srcObject = stream; try { await v.play(); } catch {}
+  const det = new BarcodeDetector({ formats: ['qr_code'] }); let last = '';
+  const loop = async () => { if (stop) return; try { const c = await det.detect(v); if (c[0] && c[0].rawValue !== last) { last = c[0].rawValue; if (got(last)) return; } } catch {} setTimeout(loop, 200); };
+  loop(); }
+// The settings page for tags.
+function tagSetDraw() {
+  const el = $('#tags'); if (!el) return; const pw = !!TagSet.pw(), nfc = DevOS.get() === 'android' && tagNfc();
+  el.innerHTML = `<div class="tag-page">
+    <div class="card"><h2 style="margin-top:0">Tag password ${help('A web app can\u2019t set the password inside the chip itself, so this is InkForge\u2019s own: a tag marked as needing it asks for it before it fills anything in. Anyone can still read the link on the tag.')}</h2>
+      <p class="muted tag-note" style="margin-top:0">${pw ? 'Set. Tags written with \u201cNeeds the tag password\u201d ticked ask for it when scanned.' : 'None set. Set one, then tick \u201cNeeds the tag password\u201d when you write a tag.'}</p>
+      <div class="row" style="gap:6px;margin-top:8px"><button class="btn small" data-ts="pw">${pw ? 'Change' : 'Set a password'}</button>${pw ? '<button class="btn small danger" data-ts="pwx">Remove</button>' : ''}</div></div>
+    <div class="card">
+      <label class="toggle"><input type="checkbox" data-tst="tag_wsonly" ${TagSet.only() ? 'checked' : ''}><span>Only open tags made in this workspace</span></label>
+      <p class="muted tag-note">Tags carry this workspace\u2019s code (${esc(TagSet.code())}), and others are refused. Tags written before this was on don\u2019t have it: write them again.</p>
+      <label class="toggle" style="margin-top:10px"><input type="checkbox" data-tst="tag_ask" ${TagSet.ask() ? 'checked' : ''}><span>Ask before a tag opens a screen</span></label>
+      <p class="muted tag-note">Off: a scanned tag opens its screen straight away.</p></div>
+    <div class="card"><h2 style="margin-top:0">Tag tools</h2>
+      <p class="muted tag-note" style="margin-top:0">${nfc ? 'Hold the tag to the back of the phone after pressing a button.' : DevOS.get() === 'android' ? 'This browser can’t use NFC: open InkForge in Chrome on this phone, and switch NFC on in its settings.' : 'These need Chrome on an Android phone with NFC on (this device is set as ' + esc((OS_LIST.find(x => x[0] === DevOS.get()) || [, ''])[1]) + ' in Settings \u203a This device).'}</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn small" data-ts="read" ${nfc ? '' : 'disabled'}>Check a tag</button><button class="btn small" data-ts="erase" ${nfc ? '' : 'disabled'}>Clear a tag</button><button class="btn small danger" data-ts="lock" ${nfc ? '' : 'disabled'}>Lock a tag for good</button></div>
+      <p class="muted tag-note" id="tags-msg">Clear empties a tag so it can be written again. Lock makes it read-only forever: it can never be changed or cleared.</p></div>
+    <div class="card"><h2 style="margin-top:0">Scanning</h2><p class="muted tag-note" style="margin-top:0">The scan button at the top of every page opens the camera to read a QR code${DevOS.get() === 'android' ? ', or an NFC tag held to the phone' : ''}. On an iPad, use the Camera app instead.</p>
+      <button class="btn small" data-ts="scan" style="margin-top:8px">Scan now</button></div></div>`;
+  const msg = (t) => { const m = $('#tags-msg'); if (m) m.textContent = t; };
+  const nfcDo = async (what, fn) => { const ac = new AbortController(); msg('Hold the tag to the back of the phone\u2026'); setTimeout(() => ac.abort(), 30000);
+    try { await fn(new NDEFReader(), ac.signal); msg(what); toast(what); } catch (err) { msg(err.name === 'AbortError' ? 'Stopped: no tag was held to the phone.' : /IO|lost/i.test(err.message || '') ? 'It didn\u2019t finish: hold the tag flat and still for about 2 seconds, and try again.' : 'Couldn\u2019t do it: ' + (err.message || err)); } };
+  el.onchange = (e) => { const k = e.target.dataset.tst; if (!k) return; Settings.set(k, e.target.checked ? '1' : '0'); if (k === 'tag_wsonly') TagSet.code(); };
+  el.onclick = async (e) => { const b = e.target.closest('[data-ts]'); if (!b) return; const a = b.dataset.ts;
+    if (a === 'scan') return tagScan();
+    if (a === 'pw') { tagPwIn(); const p1 = await ask('New tag password\n\nAt least 4 characters. Anyone scanning a protected tag needs it.', ''); if (p1 == null) return; if (p1.length < 4) return toast('At least 4 characters.');
+      tagPwIn(); const p2 = await ask('Type it again', ''); if (p2 !== p1) return toast('They didn\u2019t match. Nothing changed.'); Settings.set('tag_pw', await TagSet.hash(p1)); toast('Tag password set.'); return tagSetDraw(); }
+    if (a === 'pwx') { if (!await ask('Remove the tag password?\n\nTags that need it can\u2019t be opened until a password is set again (the same one).')) return; Settings.set('tag_pw', ''); toast('Tag password removed.'); return tagSetDraw(); }
+    if (a === 'erase') { if (!await ask('Clear a tag?\n\nWhatever is on the next tag you hold to the phone is wiped.')) return; return nfcDo('Tag cleared.', (r, signal) => r.write({ records: [{ recordType: 'empty' }] }, { signal })); }
+    if (a === 'lock') { if (!await ask('Lock a tag for good?\n\nThe next tag you hold to the phone becomes read-only forever. It can never be changed, cleared or unlocked, by InkForge or anything else.')) return;
+      return nfcDo('Tag locked: it can\u2019t be changed now.', (r, signal) => r.makeReadOnly({ signal })); }
+    if (a === 'read') { const ac = new AbortController(), r = new NDEFReader(); msg('Hold a tag to the back of the phone\u2026'); setTimeout(() => ac.abort(), 30000);
+      try { await r.scan({ signal: ac.signal }); } catch (err) { return msg('Couldn\u2019t start reading: ' + (err.message || err)); }
+      r.onreading = (ev) => { ac.abort(); const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'), u = rec ? new TextDecoder().decode(rec.data) : '', i = u.indexOf('#t/'), t = i >= 0 ? tagDec(u.slice(i + 3)) : null;
+        msg(!ev.message.records.length || ev.message.records.every(x => x.recordType === 'empty') ? 'That tag is empty: ready to write.' : !t || !TAG_KINDS[t.k] ? 'Not an InkForge tag' + (u ? ': ' + u.slice(0, 80) : '.') :
+          `InkForge tag: ${TAG_KINDS[t.k].name}${t.n ? ', \u201c' + t.n + '\u201d' : ''}${t.p ? ', needs the tag password' : ''}${t.w ? (t.w === TagSet.code() ? ', from this workspace' : ', from another workspace') : ''}.`); }; } }; }
+/* Tag settings (More > Settings > NFC tags and QR codes): a tag password (InkForge's own: a web app can't set the
+   chip's password, so the link carries _p and InkForge asks before filling anything), workspace-only tags (_w, this
+   workspace's code), and asking before a tag opens a screen. */
+const TagSet = { pw: () => Settings.get('tag_pw') || '', only: () => Settings.get('tag_wsonly') === '1', ask: () => Settings.get('tag_ask') === '1',
+  code() { let c = Settings.get('tag_ws'); if (!c) { c = Math.random().toString(36).slice(2, 7); Settings.set('tag_ws', c); } return c; },
+  async hash(p) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('inkforge-tag:' + p)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); } };
+/* After a dialog closes it steps history back by itself (Back closes windows), so moving on waits for that to land. */
+const tagGo = async (h) => { for (let i = 0; i < 40 && (history.state?.dlg || modalTop()); i++) await new Promise(r => setTimeout(r, 25));
+  if (location.hash === '#' + h) render(); else location.hash = h; };
+const tagPwIn = () => setTimeout(() => { const i = $('#ask-in'); if (i) i.type = 'password'; });   /* the next text prompt hides what's typed */
+async function tagOpen(t, K, asked) {
+  const home = () => tagGo(currentHash && currentHash !== '#' && !currentHash.startsWith('#t/') ? currentHash.slice(1) : 'home');
+  if (TagSet.only() && t.w !== TagSet.code()) { toast('That tag wasn\u2019t made in this workspace, so it isn\u2019t opened. (Settings \u203a NFC tags and QR codes)', 5000); return home(); }
+  if (t.p) { if (!TagSet.pw()) { toast('That tag needs a tag password, but this workspace has none set.', 4500); return home(); }
+    tagPwIn(); const a = await ask('This tag needs the tag password.\n\nType it to open ' + K.what + '.', ''); if (a == null) return home();
+    if (await TagSet.hash(a) !== TagSet.pw()) { toast('Wrong tag password.'); return home(); } }
+  else if (!asked && TagSet.ask() && !await ask(`Open ${K.what} from this tag${t.n ? ' (\u201c' + t.n + '\u201d)' : ''}?`)) return home();
   if (K.quote) { const v = {}; for (const k of TAG_QZ) if (t.v?.[k] !== undefined) v[k] = t.v[k];   /* a fresh quote with the tag's choices */
     for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, JSON.parse(JSON.stringify(QZ_RESET)), v, { seen: QZ_STEPS.length - 1 }); }
-  TAG_FILL = t; TAGM = null; if (location.hash === '#' + K.route) { render(); return true; } location.hash = K.route; return true; }
+  TAG_FILL = t; TAGM = null; tagGo(K.route); }
 // After a screen mounts: fill in a scanned tag's details, or show the bar while choosing what a tag fills in.
 function tagAfterMount(key) {
   const full = location.hash.slice(1);
@@ -14498,7 +14588,7 @@ async function tagDraw(kind) {
   const el = $('#tag'); if (!el) return; const K = TAG_KINDS[kind]; if (!K) { location.hash = 'home'; return; }
   if (TAGP.kind !== kind) { TAGP.kind = kind; TAGP.v = null; TAGP.name = ''; }
   const dev = tagDev(), nfcOk = dev === 'android' && tagNfc(), v = TAGP.v, has = v && Object.keys(v).length;
-  const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 6;   /* the URL record and its headers */
+  const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), ...(TAGP.p && TagSet.pw() ? { p: 1 } : {}), ...(TagSet.only() ? { w: TagSet.code() } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 6;   /* the URL record and its headers */
   const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/^\.\w+-/, '').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
   el.innerHTML = `<div class="tag-page">
     <div class="card tag-what">
@@ -14521,6 +14611,7 @@ async function tagDraw(kind) {
       <button class="btn${has ? '' : ' primary'}" data-tag="pick">${has ? 'Change what it fills in' : 'Choose what it fills in'}</button>
       ${has ? '<button class="btn" data-tag="clear">Clear</button>' : ''}
       <p class="muted tag-note">Opens ${K.what}: fill in what should be ready, then press Done. Nothing is saved there.</p>
+      ${TagSet.pw() ? `<label class="toggle" style="margin-top:8px"><input type="checkbox" id="tag-pw" ${TAGP.p ? 'checked' : ''}><span>Needs the tag password to open</span></label>` : '<p class="muted tag-note">To protect a tag with a password, set one in <a href="#tags">Settings \u203a NFC tags and QR codes</a>.</p>'}
     </div>
     <div class="tag-out">
       <div class="card tag-nfc ${nfcOk ? '' : 'off'}">
@@ -14537,9 +14628,10 @@ async function tagDraw(kind) {
     </div>
     <p class="muted tag-note">Anyone can scan a tag, so keep client names, phone numbers and prices off them.${kind === 'client' ? ' For a client tag, fill in only what every new client shares (how they found you, say), not their details.' : ''}</p></div>`;
   const qc = tagQrCanvas(url, TAGP.name || K.name, 6), cv = $('#tag-qrc'); if (qc) { cv.width = qc.width; cv.height = qc.height; cv.getContext('2d').drawImage(qc, 0, 0); } else cv.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Too much for a QR code: fill in less.' }));
+  $('#tag-pw')?.addEventListener('change', (e) => { TAGP.p = e.target.checked; tagDraw(kind); });
   $('#tag-name').oninput = (e) => { TAGP.name = e.target.value.trim(); clearTimeout(tagDraw.t); tagDraw.t = setTimeout(() => { const p2 = $('#tag-name'), at = p2.selectionStart; tagDraw(kind).then(() => { const n2 = $('#tag-name'); n2.focus(); n2.setSelectionRange(at, at); }); }, 500); };
   const msg = (t) => { const m = $('#tag-nfcmsg'); if (m) m.textContent = t; };
-  el.onclick = async (e) => { const d = e.target.closest('[data-tdev]'); if (d) { Settings.set('tag_dev', d.dataset.tdev); return tagDraw(kind); }
+  el.onclick = async (e) => { const d = e.target.closest('[data-tdev]'); if (d) { DevOS.set(d.dataset.tdev === 'pc' ? 'windows' : d.dataset.tdev); return tagDraw(kind); }
     const b = e.target.closest('[data-tag]'); if (!b) return; const a = b.dataset.tag;
     if (a === 'pick') return tagStart(kind);
     if (a === 'clear') { TAGP.v = null; return tagDraw(kind); }
@@ -14558,8 +14650,9 @@ async function tagDraw(kind) {
       r.onreading = async (ev) => { ac.abort(); const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'), u = rec ? new TextDecoder().decode(rec.data) : '', i = u.indexOf('#t/'), t = i >= 0 ? tagDec(u.slice(i + 3)) : null;
         if (!t || !TAG_KINDS[t.k]) return msg(ev.message.records.length ? 'Not an InkForge tag' + (u ? ': ' + u.slice(0, 80) : '.') : 'That tag is empty.');
         msg(`InkForge tag: ${TAG_KINDS[t.k].name}${t.n ? ', \u201c' + t.n + '\u201d' : ''}, ${Object.keys(t.v || {}).length} detail${Object.keys(t.v || {}).length === 1 ? '' : 's'}.`);
-        if (await ask(`Open ${TAG_KINDS[t.k].what} from this tag?`)) { sessionStorage.setItem('tag_pending', u.slice(i + 3)); tagPending(); } };
+        if (await ask(`Open ${TAG_KINDS[t.k].what} from this tag?`)) { sessionStorage.setItem('tag_pending', u.slice(i + 3)); tagPending(true); } };
       setTimeout(() => ac.abort(), 30000); } }; }
+document.getElementById('scan-btn')?.addEventListener('click', () => tagScan());
 let currentHash = location.hash;
 function render() {
   if (location.hash !== currentHash && !Dirty.ok()) { history.replaceState(null, '', currentHash || '#'); return; }
