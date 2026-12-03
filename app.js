@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 632;
+const APP_BUILD = 633;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13539,6 +13539,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 633, when: '2026-12-04T10:30', added: [
+    'POS products table on a phone: each product is a card with its price, recipe, cost and margin, instead of a table you had to scroll sideways.',
+    'On a tablet, the products table fits without scrolling and “Costing only” stays on one line.'],
+    test: 'On your phone, open Products and recipes › table button: each product should be a card with the price at the top right and cost and margin at the bottom.' },
   { build: 632, when: '2026-12-04T10:00', added: [
     'POS products table: the table button in Products and recipes lists every product with its recipe, cost, price and margin, to search and filter.',
     'Print or save your recipes: Print / PDF and Save image make A4 recipe pages, and CSV gives a spreadsheet with a row for each recipe item.',
@@ -14684,9 +14688,9 @@ async function posTable() {
     $('#pt-f').innerHTML = `<div class="bkt-filters"><div class="bkt-seg">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, l]) => `<button data-ptf="${k}" class="${POSV.f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span style="flex:1"></span><span class="muted" style="font-size:13px">${rows.length} product${rows.length === 1 ? '' : 's'}</span></div>`;
     el.innerHTML = rows.length ? `<div class="bkt-scroll"><table class="bkt"><thead><tr><th>Product</th><th>Category</th><th>Recipe</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Margin</th><th>Till</th></tr></thead><tbody>${rows.map(p => { const m = posMargin(+p.price, p.cost);
-        return `<tr><td><a href="#pos-edit/${p.id}">${esc(p.name)}</a></td><td>${esc(p.category || '')}</td>
-          <td><div class="pt-rec">${p.parts.length ? p.parts.map(x => `<span>${esc(posLine(x))}<i>${x.gone ? 'not in stock' : x.cost == null ? 'no cost' : posMoney((+x.cost || 0) * (+x.qty || 0))}</i></span>`).join('') : '<span class="muted">No items yet</span>'}</div></td>
-          <td class="num">${posMoney(p.cost)}${p.noCost ? ' *' : ''}</td><td class="num">${p.price != null ? posMoney(p.price) : '—'}</td><td class="num">${m != null ? m + '%' : '—'}</td><td>${p.active ? 'For sale' : 'Costing only'}</td></tr>`; }).join('')}</tbody></table></div>
+        return `<tr><td class="pt-n"><a href="#pos-edit/${p.id}">${esc(p.name)}</a></td><td class="c-cat">${esc(p.category || '')}</td>
+          <td class="c-rec"><div class="pt-rec">${p.parts.length ? p.parts.map(x => `<span>${esc(posLine(x))}<i>${x.gone ? 'not in stock' : x.cost == null ? 'no cost' : posMoney((+x.cost || 0) * (+x.qty || 0))}</i></span>`).join('') : '<span class="muted">No items yet</span>'}</div></td>
+          <td class="num c-cost" data-l="Cost">${posMoney(p.cost)}${p.noCost ? ' *' : ''}</td><td class="num c-price">${p.price != null ? posMoney(p.price) : '—'}</td><td class="num c-mar" data-l="Margin">${m != null ? m + '%' : '—'}</td><td class="c-till">${p.active ? 'For sale' : 'Costing only'}</td></tr>`; }).join('')}</tbody></table></div>
       ${rows.some(p => p.noCost) ? '<p class="muted" style="font-size:12px;margin:8px 2px 0">* Some of its items have no cost set, or are no longer in stock.</p>' : ''}`
       : `<div class="card muted" style="text-align:center;padding:24px">${POST.q.trim() || POSV.f !== 'all' ? 'Nothing matches.' : 'No products yet.'}</div>`;
     for (const b of ['#pt-csv', '#pt-print', '#pt-img']) $(b).disabled = !rows.length; };

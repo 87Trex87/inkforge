@@ -3195,7 +3195,19 @@ label.field span span { display: inline; margin: 0; }   /* a note inside a field
 .pt-rec { display: grid; gap: 2px; min-width: 220px; } .pt-rec span { display: flex; gap: 10px; justify-content: space-between; } .pt-rec span i { font-style: normal; color: var(--ink2); white-space: nowrap; }
 #pt td.num, #pt th.num { text-align: right; white-space: nowrap; } #pt td { vertical-align: top; } #pt td a { color: var(--ink); font-weight: 600; text-decoration: none; }
 a.bkt-btn { text-decoration: none; }
-:root { --app-build: 632; }
+@media (min-width: 601px) { #pt .pt-n { min-width: 130px; } #pt .c-till { white-space: nowrap; } #pt .pt-rec { min-width: 170px; } }
+/* products table on phones: each product a card (name and price, category and till, the recipe, cost and margin) */
+@media (max-width: 600px) {
+  #pt table, #pt tbody { display: block; } #pt thead { display: none; }
+  #pt tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  #pt td { padding: 0; border: 0; text-align: left; }
+  #pt .pt-n { grid-area: 1 / 1; font-size: 15px; overflow-wrap: anywhere; } #pt .c-price { grid-area: 1 / 2; font-weight: 700; font-size: 15px; text-align: right; }
+  #pt .c-cat { grid-area: 2 / 1; color: var(--ink2); font-size: 12.5px; overflow-wrap: anywhere; } #pt .c-till { grid-area: 2 / 2; color: var(--ink2); font-size: 12.5px; text-align: right; }
+  #pt .c-rec { grid-column: 1 / -1; padding: 6px 0 2px; } #pt .pt-rec { min-width: 0; } #pt .pt-rec span { overflow-wrap: anywhere; }
+  #pt td.c-cost { grid-area: 4 / 1; text-align: left; } #pt .c-mar { grid-area: 4 / 2; text-align: right; }
+  #pt .c-cost::before, #pt .c-mar::before { content: attr(data-l) ' '; color: var(--ink2); font-size: 12px; }
+}
+:root { --app-build: 633; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
