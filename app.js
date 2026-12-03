@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 626;
+const APP_BUILD = 627;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13496,6 +13496,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 627, when: '2026-12-04T06:30', added: [
+    'Till settings: leaving with unsaved changes to VAT, payment methods or void reasons now asks first instead of losing them.'],
+    test: 'Open POS › Till settings, change a payment method, then tap Home without saving: it should ask before leaving.' },
   { build: 626, when: '2026-12-04T06:00', added: [
     'POS Sales on a phone: the day’s takings, number of sales and voids now sit on one row.'],
     test: 'Open POS › Sales on your phone: the three figures at the top should sit side by side.' },
@@ -14822,8 +14825,9 @@ function posSetDraw() {
   $('#ps-save').onclick = async () => { const r = +$('#ps-vat').value; if (r < 0 || r > 50) return toast('VAT between 0 and 50%.');
     await Settings.set('pos_vat', r > 0 ? String(r) : ''); await Settings.set('pos_vat_incl', $('#ps-incl').checked ? '1' : '0');
     const ms = list($('#ps-meth').value), vs = list($('#ps-void').value); await Settings.set('pos_methods', ms.length ? JSON.stringify(ms) : ''); await Settings.set('pos_voids', vs.length ? JSON.stringify(vs) : '');
-    toast('Till settings saved.'); posSetDraw(); };
-  $('#ps-reset').onclick = async () => { if (!await ask('Reset payment methods and void reasons to the defaults?\n\nVAT stays as it is.')) return; await Settings.set('pos_methods', ''); await Settings.set('pos_voids', ''); posSetDraw(); }; }
+    Dirty.set(false); toast('Till settings saved.'); posSetDraw(); };
+  $('#ps-reset').onclick = async () => { if (!await ask('Reset payment methods and void reasons to the defaults?\n\nVAT stays as it is.')) return; await Settings.set('pos_methods', ''); await Settings.set('pos_voids', ''); Dirty.set(false); posSetDraw(); };
+  Dirty.set(false); el.oninput = () => Dirty.set(true);   /* leaving with unsaved edits asks first, as the product editor does */ }
 
 /* ---------- Point of sale (phase 3: stats and day end) ----------
    Only paid sales count; voided ones and voids are shown apart. Takings are what clients paid (VAT included);
