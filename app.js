@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 630;
+const APP_BUILD = 631;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13525,6 +13525,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 631, when: '2026-12-04T09:00', added: [
+    'Scanning a code: a button in the corner of the camera switches between the front and back camera, and the scanner remembers which you used last.'],
+    test: 'Tap the scan button, then the round camera button in the corner: it should switch to the front camera (mirrored) and back again.' },
   { build: 630, when: '2026-12-04T08:30', added: [
     'Duplicate a workspace: in Settings, or the ⋯ beside it on the choose workspace screen. The copy takes everything (clients, bookings, settings, designs and photos) under a new name.',
     'Making a new workspace: tick Point of sale too and it starts with the till switched on.',
@@ -15017,13 +15020,13 @@ async function tagScan() {
   if ($('#scan-dlg')) return; const bd = 'BarcodeDetector' in window, nfc = DevOS.get() === 'android' && tagNfc(), os = DevOS.get();
   const o = document.createElement('div'); o.id = 'scan-dlg'; o.className = 'scan-dlg';
   o.innerHTML = `<div class="card scan-card"><div class="row" style="align-items:center;gap:8px"><h2 style="margin:0;flex:1">Scan a code</h2><button class="btn small" data-sx>Close</button></div>
-    ${bd ? '<div class="scan-vid"><video playsinline muted></video><i class="scan-frame"></i></div>' : ''}
+    ${bd ? '<div class="scan-vid"><video playsinline muted></video><i class="scan-frame"></i><button class="scan-flip" data-sflip hidden aria-label="Switch camera" data-tip="Switch between the front and back camera"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14.5 9v2h-2M9.5 17v-2h2"/></svg></button></div>' : ''}
     <p class="muted tag-note" id="scan-msg">${bd ? 'Point the camera at an InkForge QR code.' : os === 'ios' ? 'Safari can\u2019t read QR codes inside a web app. Open the <b>Camera</b> app, point it at the code and tap the link that appears: InkForge opens it.' : 'This browser can\u2019t read QR codes. Scan the code with a phone instead.'}</p>
     ${nfc ? '<p class="tag-note scan-nfc">Or hold an NFC tag to the back of the phone.</p>' : ''}</div>`;
   document.body.appendChild(o); let stream = null, stop = false; const ac = new AbortController(), msg = (t) => { const m = $('#scan-msg'); if (m) m.textContent = t; };
   const close = () => { if (stop) return; stop = true; ac.abort(); stream?.getTracks().forEach(t => t.stop()); o.remove(); removeEventListener('hashchange', close); };
   addEventListener('hashchange', close);   /* leaving the page turns the camera off too */
-  o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-sx]')) close(); });
+  o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-sx]')) close(); if (e.target.closest('[data-sflip]')) flip(); });
   const got = (text) => { const i = text.indexOf('#t/');
     if (i < 0 && posOn() && /^[\w-]{3,40}$/.test(text.trim())) { close(); posRing(0, text.trim()).then(ok => { if (ok) tagGo('pos-till'); }); return true; }   /* a product's barcode */
     if (i < 0) { msg('Not an InkForge code' + (text ? ': ' + text.slice(0, 80) : '.')); return false; }
@@ -15031,10 +15034,16 @@ async function tagScan() {
   if (nfc) try { const r = new NDEFReader(); await r.scan({ signal: ac.signal });
     r.onreading = (ev) => { const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'); got(rec ? new TextDecoder().decode(rec.data) : ''); }; } catch {}
   if (!bd) return;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
-  catch { return msg('The camera isn\u2019t allowed. Allow it for this site in the browser\u2019s settings, then try again.'); }
-  if (stop) return stream.getTracks().forEach(t => t.stop());
-  const v = o.querySelector('video'); v.srcObject = stream; try { await v.play(); } catch {}
+  /* front or back camera: the flip button switches, and the choice is remembered (scan_face); the front one shows mirrored, like a selfie */
+  const v = o.querySelector('video'); let face = 'environment'; try { if (localStorage.getItem('scan_face') === 'user') face = 'user'; } catch {}
+  const cam = async () => { stream?.getTracks().forEach(t => t.stop()); stream = null;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: face }, audio: false }); }
+    catch { msg('The camera isn’t allowed. Allow it for this site in the browser’s settings, then try again.'); return false; }
+    if (stop) { stream.getTracks().forEach(t => t.stop()); return false; }
+    v.srcObject = stream; v.classList.toggle('mirror', face === 'user'); try { await v.play(); } catch {} return true; };
+  const flip = async () => { face = face === 'user' ? 'environment' : 'user'; try { localStorage.setItem('scan_face', face); } catch {} await cam(); };
+  if (!(await cam())) return;
+  try { if ((await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length > 1) o.querySelector('[data-sflip]').hidden = false; } catch {}
   let fm = ['qr_code']; if (posOn()) try { fm = (await BarcodeDetector.getSupportedFormats()).filter(x => /^(qr_code|ean_13|ean_8|upc_a|upc_e|code_128|code_39)$/.test(x)); } catch {}   /* with the POS on, shop barcodes too */
   const det = new BarcodeDetector({ formats: fm.length ? fm : ['qr_code'] }); let last = '';
   const loop = async () => { if (stop) return; try { const c = await det.detect(v); if (c[0] && c[0].rawValue !== last) { last = c[0].rawValue; if (got(last)) return; } } catch {} setTimeout(loop, 200); };

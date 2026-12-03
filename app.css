@@ -3189,7 +3189,10 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 .till-p.ph > span:last-child { margin-top: auto; }
 @media (max-width: 420px) { #topbar.tb-long { flex-wrap: wrap; row-gap: 8px; } body #topbar.tb-long #view-title, html.no-ptr body #topbar.tb-long #view-title { order: 1; flex: 1 0 100%; font-size: 26px; } }   /* a long title on its own row under the icons */
 label.field span span { display: inline; margin: 0; }   /* a note inside a field label, e.g. (optional), stays on the label's line */
-:root { --app-build: 630; }
+.scan-vid video.mirror { transform: scaleX(-1); }
+.scan-flip { position: absolute; right: 10px; bottom: 10px; z-index: 2; width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.scan-flip[hidden] { display: none; } .scan-flip svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+:root { --app-build: 631; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
