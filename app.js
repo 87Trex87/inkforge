@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 627;
+const APP_BUILD = 628;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13496,6 +13496,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 628, when: '2026-12-04T07:00', added: [
+    'On a phone, a page title too long for the top bar (like Till settings or Point of sale) now sits on its own row under the icons and reads in full, instead of being cut short.'],
+    test: 'On your phone, open POS › Till settings: the whole title should show under the top bar icons. Clients should look as before.' },
   { build: 627, when: '2026-12-04T06:30', added: [
     'Till settings: leaving with unsaved changes to VAT, payment methods or void reasons now asks first instead of losing them.'],
     test: 'Open POS › Till settings, change a payment method, then tap Home without saving: it should ask before leaving.' },
@@ -14491,6 +14494,12 @@ const Dirty = {
   ok() { return !this.on || window.confirm('Discard unsaved changes?'); }
 };
 addEventListener('beforeunload', e => { if (Dirty.on) e.preventDefault(); });
+/* On a phone, a page title too long to sit beside the top bar icons gets a row of its own under them (class tb-long),
+   so it reads in full; short titles keep the one-row bar. Titles are set in several places, so this watches the title. */
+const tbFit = () => { const h = document.getElementById('view-title'), t = document.getElementById('topbar'); if (!h || !t) return;
+  t.classList.remove('tb-long'); if (innerWidth <= 420 && h.scrollWidth > h.clientWidth + 1) t.classList.add('tb-long'); };
+{ const h = document.getElementById('view-title'); if (h) new MutationObserver(tbFit).observe(h, { childList: true, characterData: true, subtree: true });
+  addEventListener('resize', tbFit); document.fonts?.ready.then(tbFit); }
 
 /* ---------- Design workspaces ----------
    A workspace made only for design: the Studio's tools (design studio, stencil maker, bend tool, simulator, split,
