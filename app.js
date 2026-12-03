@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 617;
+const APP_BUILD = 618;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1178,7 +1178,7 @@ const Lib = {
 /* While a pop-up is open the page behind it is off limits: its keyboard shortcuts are held back (the pop-up's own
    keys still work), Escape closes the top pop-up, and Android's back button closes it rather than leaving the
    page (a history step is added while one is open). */
-const MODAL_SEL = '.ask-dlg, #merge-dlg, #reel-rec, #reel-pick, #img-viewer, #stk-solo';
+const MODAL_SEL = '.ask-dlg, #scan-dlg, #merge-dlg, #reel-rec, #reel-pick, #img-viewer, #stk-solo';
 const modalTop = () => { const all = document.querySelectorAll(MODAL_SEL); return all[all.length - 1] || null; };
 function modalClose(o) {
   if (o.classList.contains('ask-dlg')) return o.querySelector('[data-ask="0"]')?.click();
@@ -13405,6 +13405,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 618, when: '2026-12-04T01:30', added: [
+    'Scan: the phone’s Back button now closes the scan window and turns the camera off, and leaving the page does too.',
+    'Scan with the phone on its side: the camera view now fits the screen.'],
+    test: 'On your phone, tap the scan button, then press Back: the window should close and the camera turn off. Turn the phone sideways and open it again: it should all fit.' },
   { build: 617, when: '2026-12-04T01:00', added: [
     'Quote calculator on a phone: the Which side? buttons now fit the screen, with the label above and Left, Centre, Right and Unspecified across the full width.'],
     test: 'On your phone, open the quote calculator: all four side buttons should show without scrolling sideways.' },
@@ -14482,7 +14486,8 @@ async function tagScan() {
     <p class="muted tag-note" id="scan-msg">${bd ? 'Point the camera at an InkForge QR code.' : os === 'ios' ? 'Safari can\u2019t read QR codes inside a web app. Open the <b>Camera</b> app, point it at the code and tap the link that appears: InkForge opens it.' : 'This browser can\u2019t read QR codes. Scan the code with a phone instead.'}</p>
     ${nfc ? '<p class="tag-note scan-nfc">Or hold an NFC tag to the back of the phone.</p>' : ''}</div>`;
   document.body.appendChild(o); let stream = null, stop = false; const ac = new AbortController(), msg = (t) => { const m = $('#scan-msg'); if (m) m.textContent = t; };
-  const close = () => { stop = true; ac.abort(); stream?.getTracks().forEach(t => t.stop()); o.remove(); };
+  const close = () => { if (stop) return; stop = true; ac.abort(); stream?.getTracks().forEach(t => t.stop()); o.remove(); removeEventListener('hashchange', close); };
+  addEventListener('hashchange', close);   /* leaving the page turns the camera off too */
   o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-sx]')) close(); });
   const got = (text) => { const i = text.indexOf('#t/'); if (i < 0) { msg('Not an InkForge code' + (text ? ': ' + text.slice(0, 80) : '.')); return false; }
     close(); sessionStorage.setItem('tag_pending', text.slice(i + 3)); tagPending(true); return true; };
