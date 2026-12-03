@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 639;
+const APP_BUILD = 640;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -4046,15 +4046,30 @@ const setxKeys = (g) => Object.keys(Settings.cache).filter(k => g[3].some(m => m
 /* home shortcuts: only the ones to an app; one to a client, design or booking means nothing in another workspace */
 const setxVal = (k, v) => { if (k !== 'home_apps' || !v) return v; try { return JSON.stringify(JSON.parse(v).filter(a => a && !String(a.go).includes('/'))); } catch { return v; } };
 const setxB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
+/* Tick which settings groups to use: resolves the ticked group keys, or null when cancelled. */
+const setxPick = (have, title, intro, ok) => new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card"><h2>${esc(title)}</h2><p class="muted" style="margin-top:0">${intro}</p>
+    <div class="setx-list">${have.map(g => `<label class="setx-row"><input type="checkbox" data-g="${g[0]}" checked><span><b>${esc(g[1])}</b><small class="muted">${esc(g[2])}</small></span></label>`).join('')}</div>
+    <div class="row" style="gap:8px;margin-top:12px"><button class="btn small" data-all="1">All</button><button class="btn small" data-all="0">None</button><span style="flex:1"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>${esc(ok)}</button></div></div>`;
+  const okB = o.querySelector('[data-ok]'), upd = () => okB.disabled = !o.querySelector('[data-g]:checked');
+  o.onchange = upd;
+  o.onclick = (e) => { const a = e.target.closest('[data-all]'); if (a) { o.querySelectorAll('[data-g]').forEach(c => c.checked = a.dataset.all === '1'); upd(); return; }
+    if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
+    if (e.target.closest('[data-ok]')) { const g = [...o.querySelectorAll('[data-g]:checked')].map(c => c.dataset.g); o.remove(); res(g); } };
+  document.body.appendChild(o); });
 async function setxExport() {
-  const groups = {}, names = new Set();
-  for (const g of SETX_GROUPS) { if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers', 'pcprices', 'pcloyalty', 'pcvouchers'].includes(g[0])) continue; const o = {};
+  const groups = {}, gNames = {};
+  for (const g of SETX_GROUPS) { const names = gNames[g[0]] = new Set(); if (wsDesign() && ['week', 'quote', 'pay', 'loyalty', 'vouchers', 'pcprices', 'pcloyalty', 'pcvouchers'].includes(g[0])) continue; const o = {};
     for (const k of setxKeys(g)) { const v = setxVal(k, Settings.get(k)); if (v === '' || v == null) continue;
       /* a loyalty or voucher card is a design here, kept by its id: the design itself goes in the file instead */
       if (SETX_CARD.test(k)) { const pk = +v ? await dzPackOne(+v).catch(() => null) : null; if (pk) o[k] = JSON.stringify({ setxCard: pk }); continue; }
       o[k] = v; for (const n of String(v).match(DZ_MEDIA_RE) || []) names.add(n); }
     if (Object.keys(o).length) groups[g[0]] = o; }
   if (!Object.keys(groups).length) return toast('Nothing set up yet to save.');
+  const pick = await setxPick(SETX_GROUPS.filter(g => groups[g[0]]), 'Save settings file', 'Tick what to put in the file. Loading it in another workspace lets you choose again from these.', 'Save the file');
+  if (!pick?.length) return;
+  for (const k of Object.keys(groups)) if (!pick.includes(k)) delete groups[k];
+  const names = new Set(pick.flatMap(k => [...gNames[k]]));
   toast('Preparing\u2026'); const media = {}, dir = await Media.dir();
   for (const n of names) { try { media[n] = await setxB64(await (await dir.getFileHandle(n)).getFile()); } catch {} }   /* a picture that's gone is just left out */
   const from = Settings.get('studio_name') || Settings.get('artist_name') || 'studio', nm = `settings-${from.replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inksettings`;
@@ -4071,14 +4086,7 @@ async function setxImport(file) {   /* file: one already in hand, or pick one. A
   if (!P || P.kind !== 'settings' || !P.groups) { toast('That isn\u2019t an InkForge settings file or backup.', 3000); return false; }
   const have = SETX_GROUPS.filter(g => P.groups[g[0]] && Object.keys(P.groups[g[0]]).length);
   if (!have.length) { toast('There are no settings in that file.'); return false; }
-  const pick = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
-    o.innerHTML = `<div class="card"><h2>Load settings</h2><p class="muted" style="margin-top:0">From ${esc(P.from || 'another workspace')}${P.at ? ', saved ' + esc(new Date(P.at).toLocaleDateString()) : ''}. Tick what to use here: each replaces what this workspace has for it. Your clients, bookings and work aren\u2019t touched.</p>
-      <div class="setx-list">${have.map(g => `<label class="setx-row"><input type="checkbox" data-g="${g[0]}" checked><span><b>${esc(g[1])}</b><small class="muted">${esc(g[2])}</small></span></label>`).join('')}</div>
-      <div class="row" style="gap:8px;margin-top:12px"><button class="btn small" data-all="1">All</button><button class="btn small" data-all="0">None</button><span style="flex:1"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Use these</button></div></div>`;
-    o.onclick = (e) => { const a = e.target.closest('[data-all]'); if (a) { o.querySelectorAll('[data-g]').forEach(c => c.checked = a.dataset.all === '1'); return; }
-      if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
-      if (e.target.closest('[data-ok]')) { const g = [...o.querySelectorAll('[data-g]:checked')].map(c => c.dataset.g); o.remove(); res(g); } };
-    document.body.appendChild(o); });
+  const pick = await setxPick(have, 'Load settings', `From ${esc(P.from || 'another workspace')}${P.at ? ', saved ' + esc(new Date(P.at).toLocaleDateString()) : ''}. Tick what to use here: each replaces what this workspace has for it. Your clients, bookings and work aren’t touched.`, 'Use these');
   if (!pick?.length) return false;
   const keys = pick.flatMap(g => Object.entries(P.groups[g])), need = new Set(keys.filter(([k]) => !SETX_CARD.test(k)).flatMap(([, v]) => String(v).match(DZ_MEDIA_RE) || []));
   for (const n of need) { try { let u = P.mediaBytes?.get(n); if (!u) { const b = P.media?.[n]; if (!b) continue; const bin = atob(b); u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); }
@@ -13572,6 +13580,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 640, when: '2026-12-04T17:00', added: [
+    'Save settings file now lets you tick which groups go in the file, the same way Load does.'],
+    test: 'Settings › Backup › Save settings file: untick a group, save, then load the file: that group shouldn’t be offered.' },
   { build: 639, when: '2026-12-04T16:00', added: [
     'Merging a backup into a workspace now brings the point of sale across: products, recipes, sales, voids, made-up counts and make-ups.',
     'Settings files now include your piercing pay and the order your tattoo and piercing stock takes walk through.'],
