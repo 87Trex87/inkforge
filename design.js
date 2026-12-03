@@ -26,7 +26,9 @@ const DZ_KINDS = {
   sketch: { label: 'Sketch pad', sub: 'Notes, plans, sketches and mind maps', w: 7016, h: 4967, per: 0, sketch: 1 },   /* A0 landscape at 150 dpi; it grows from there */
   /* the loyalty reward card: one per workspace, made and opened from Loyalty (never in the design list) */
   loycard: { label: 'Reward card', sub: '1080 × 1350 (4:5)', w: 1080, h: 1350, per: 0, loycard: 1 },
-  voucard: { label: 'Voucher card', sub: 'DL, 210 × 99 mm', w: 2480, h: 1169, per: 2, voucard: 1 }
+  voucard: { label: 'Voucher card', sub: 'DL, 210 × 99 mm', w: 2480, h: 1169, per: 2, voucard: 1 },
+  /* a point of sale product's recipe: its picture, name and items with their quantities (filled from the product) */
+  recipe: { label: 'Recipe card', sub: 'A5, 148 × 210 mm', w: 1748, h: 2480, per: 2, recipe: 1 }
 };
 /* The types Convert to moves between. */
 const DZ_CONV = ['page', 'form', 'flyer', 'card', 'voucher', 'post', 'portrait', 'story'];
@@ -49,7 +51,7 @@ function dzDragOrder(root, attr, move, done, start, handle) { let d = null, raf 
     e.preventDefault(); over(); if (!raf) raf = requestAnimationFrame(loop); });
   addEventListener('pointerup', (e) => { if (!d || e.pointerId !== d.id) return; cancelAnimationFrame(raf); raf = 0; const m = d.moved; d = null; if (m) { const eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; root.addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => root.removeEventListener('click', eat, true), 350); done?.(); } });
   addEventListener('pointercancel', (e) => { if (d && e.pointerId === d.id) { cancelAnimationFrame(raf); raf = 0; d = null; } }); }   /* only the drag's own click is eaten, not the next tap */
-const DZ_KIND_IC = { note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/>', form: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', page: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/>',
+const DZ_KIND_IC = { recipe: '<path d="M6 3h12v18H6z"/><path d="M9 7h6M9 11h6M9 15h4"/>', note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/>', form: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', page: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/>',
   pattern: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1" stroke-dasharray="2 1.5"/><rect x="3" y="13" width="8" height="8" rx="1" stroke-dasharray="2 1.5"/>',
   challenge: '<path d="M6 3h12v5a6 6 0 0 1-12 0z"/><path d="M12 14v4M8 21h8"/>', fold: '<path d="M3 5l6 2 6-2 6 2v12l-6-2-6 2-6-2z"/><path d="M9 7v12M15 5v12"/>', voucher: '<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M8 7v10" stroke-dasharray="2 2"/><path d="M13 12h5"/>',
   card: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h6M7 14h4"/>', flyer: '<rect x="6" y="2" width="12" height="20" rx="1"/><path d="M9 7h6M9 11h6M9 15h4"/>', post: '<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="12" r="3.5"/>',
@@ -153,7 +155,9 @@ const DZ_LOY_TPL = {
 // {field}: label, where it comes from.
 const DZ_FIELDS = [['page', 'Page number'], ['pages', 'Page count'], ['studio', 'Studio'], ['artist', 'Artist'], ['phone', 'Phone'], ['instagram', 'Instagram'], ['facebook', 'Facebook'], ['tiktok', 'TikTok'],
   ['amount', 'Amount'], ['to', 'For'], ['from', 'From'], ['code', 'Code'], ['expires', 'Valid until'],
-  ['title', 'Title'], ['placement', 'Placement'], ['tags', 'Hashtags'], ['date', 'Date']];
+  ['title', 'Title'], ['placement', 'Placement'], ['tags', 'Hashtags'], ['date', 'Date'],
+  ['recipe', 'Recipe name'], ['category', 'Category'], ['ingredients', 'What goes in'], ['method', 'Recipe notes']];
+const DZ_RECIPE_FIELDS = /\{(recipe|category|ingredients|method)\}/;
 const DZ_PIECE_FIELDS = /\{(title|placement|tags|date)\}/;
 const DZ_PALETTE = ['#000000', '#ffffff', '#1fb6a6', '#c9a24a', '#a8322b', '#e0605a', '#3b5bdb', '#7b4fa0', '#2e7d32', '#f0b860', '#8c9593'];
 
@@ -565,7 +569,8 @@ function dzFill(doc, s) {
     title: v.title || '', placement: v.placement || '',
     // Tags become hashtags: "fine line, floral" -> "#fineline #floral"
     tags: String(v.tags || '').split(',').map(t => t.trim().replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean).map(t => '#' + t.toLowerCase()).join(' '),
-    date: v.date ? new Date(v.date + 'T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '' };
+    date: v.date ? new Date(v.date + 'T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '',
+    recipe: v.recipe || '', category: v.category || '', ingredients: v.ingredients || '', method: v.method || '' };
   { const P = typeof dzPageFaces === 'function' ? dzPageFaces(doc) : ['f'], fc = dzFill.face || 'f'; map.page = fc === 'm' ? '#' : String(Math.max(1, P.indexOf(fc) + 1)); map.pages = String(P.length); }   /* the page being drawn (dzDraw sets it) */
   { const L = dzFill.loy || (doc.kind === 'loycard' && typeof loySampleFields === 'function' ? loySampleFields(doc.loyk) : null); if (L) Object.assign(map, L); }
   { const V = dzFill.vou || (doc.kind === 'voucard' && typeof vouSampleFields === 'function' ? vouSampleFields(doc.vouk) : null); if (V) Object.assign(map, V); }   /* a voucher card: that voucher (or a sample) */   /* a reward card: that reward (or a sample while designing) */
@@ -1846,6 +1851,34 @@ const dzTb = (x, y, w, rows, o = {}) => { const { rh = 60, cols, ral, ...st } = 
   return t; };
 const dzBurst = (x, y, d, o = {}) => dzS('star', x, y, d, d, { n: 18, inner: 0.84, ...o });   // a starburst sticker
 const DZ_TEMPLATES = {
+  recipe: [
+    ['Photo on top', (W, H) => { const m = W * 0.08, ph = H * 0.34;
+      return [dzPh(0, m, m, W - 2 * m, ph, { r: W * 0.025 }),
+        dzT('{category}', m, m + ph + H * 0.03, W - 2 * m, H * 0.017, { c: '@accent', b: 1, caps: 'upper', ls: 3 }),
+        dzT('{recipe}', m, m + ph + H * 0.055, W - 2 * m, H * 0.042, { font: '@1', fit: 1 }),
+        dzS('rect', m, m + ph + H * 0.12, W * 0.14, 6),
+        dzT('WHAT GOES IN', m, m + ph + H * 0.14, W - 2 * m, H * 0.014, { c: '@soft', b: 1, ls: 3 }),
+        { ...dzT('{ingredients}', m, m + ph + H * 0.165, W - 2 * m, H * 0.023, { lh: 1.55, fit: 1 }), frame: true, h: H * 0.25, pad: 0 },
+        { ...dzT('{method}', m, H * 0.86, W - 2 * m, H * 0.015, { c: '@soft', lh: 1.4, fit: 1 }), frame: true, h: H * 0.07, pad: 0 },
+        dzT('{studio}', m, H - m * 0.9, W - 2 * m, H * 0.013, { c: '@soft', al: 'right' })]; }],
+    ['Photo beside', (W, H) => { const m = W * 0.08, cw = (W - 3 * m) / 2;
+      return [dzT('{category}', m, m, W - 2 * m, H * 0.017, { c: '@accent', b: 1, caps: 'upper', ls: 3 }),
+        dzT('{recipe}', m, m + H * 0.028, W - 2 * m, H * 0.045, { font: '@1', fit: 1 }),
+        dzPh(0, m, m + H * 0.11, cw, cw * 1.25, { r: W * 0.02 }),
+        dzT('WHAT GOES IN', 2 * m + cw, m + H * 0.11, cw, H * 0.014, { c: '@soft', b: 1, ls: 3 }),
+        { ...dzT('{ingredients}', 2 * m + cw, m + H * 0.135, cw, H * 0.019, { lh: 1.55, fit: 1 }), frame: true, h: cw * 1.25 - H * 0.025, pad: 0 },
+        dzS('rect', m, m + H * 0.13 + cw * 1.25, W - 2 * m, 3, { fill: '@soft' }),
+        dzT('NOTES', m, m + H * 0.15 + cw * 1.25, W - 2 * m, H * 0.014, { c: '@soft', b: 1, ls: 3 }),
+        { ...dzT('{method}', m, m + H * 0.175 + cw * 1.25, W - 2 * m, H * 0.017, { lh: 1.45, fit: 1 }), frame: true, h: H * 0.2, pad: 0 },
+        dzLogo(W - m - W * 0.18, H - m - W * 0.1, W * 0.18, W * 0.1, { op: 0.85 })]; }],
+    ['List only', (W, H) => { const m = W * 0.1;
+      return [dzT('{recipe}', m, m, W - 2 * m, H * 0.05, { font: '@1', al: 'center', fit: 1 }),
+        dzT('{category}', m, m + H * 0.07, W - 2 * m, H * 0.017, { c: '@accent', b: 1, caps: 'upper', ls: 3, al: 'center' }),
+        dzS('rect', W * 0.43, m + H * 0.1, W * 0.14, 6),
+        { ...dzT('{ingredients}', m, m + H * 0.13, W - 2 * m, H * 0.024, { lh: 1.6, fit: 1 }), frame: true, h: H * 0.5, pad: 0 },
+        { ...dzT('{method}', m, H * 0.75, W - 2 * m, H * 0.017, { c: '@soft', lh: 1.45, fit: 1 }), frame: true, h: H * 0.15, pad: 0 },
+        dzT('{studio}', m, H - m * 0.8, W - 2 * m, H * 0.013, { c: '@soft', al: 'center' })]; }]
+  ],
   voucher: [
     ['Classic', (W, H) => [dzS('rect', 0, 0, W * 0.36, H), dzLogo(W * 0.07, H * 0.12, W * 0.22, H * 0.4),
       dzT('{studio}', W * 0.03, H * 0.6, W * 0.3, H * 0.075, { font: '@1', c: '@bg', al: 'center', fit: 1 }),
@@ -2212,6 +2245,26 @@ function dzFillSlots(doc, piece) {
   const fh = doc.layers.some(l => l.t === 'text' && l.text === 'Healed'), ba = doc.layers.some(l => l.t === 'text' && l.text === 'After');   /* fresh & healed, or before & after */
   for (const l of doc.layers.filter(l => l.slot != null).sort((a, b) => a.slot - b.slot)) l.ref = pick(fh ? (l.slot === 0 ? 'fresh' : l.slot === 1 ? 'healed' : '') : ba ? (l.slot === 0 ? 'before' : l.slot === 1 ? 'after' : '') : '') || l.ref || null;
 }
+/* A point of sale product as recipe card fields: its picture (its own, else its first item's) and each item with
+   its quantity and unit, one to a line. Costs stay in the products table's prints. */
+async function dzRecipe(pid) {
+  const p = (await posProducts()).find(x => x.id === +pid); if (!p) return null;
+  const q = (x) => { const n = fmtQty(+x.qty || 0), u = (x.unit || '').trim(); return u ? `${n} ${u}` : `${n} \u00d7`; };
+  return { id: p.id, photo: p.thumb || null, vals: { recipe: p.name || '', category: p.category || '', method: p.notes || '',
+    ingredients: p.parts.length ? p.parts.map(x => `\u2022  ${q(x)}  ${x.live_name || x.name}`).join('\n') : 'No items yet' } };
+}
+function dzFillRecipe(doc, r) {
+  if (!r) return; doc.vals = { ...doc.vals, ...r.vals, rec: r.id };
+  for (const l of doc.layers) if (l.slot != null) l.ref = l.slot === 0 ? r.photo : l.ref;
+}
+/* Pick a point of sale product. Resolves its id, or null. */
+function dzRecipePick() { return new Promise(async (res) => { const ps = (await posProducts()).filter(p => p.parts.length);
+  if (!ps.length) { toast('No products with a recipe yet: add some in POS \u203a Products and recipes.', 4000); return res(null); }
+  const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card"><h2>Fill from a product</h2><div class="setx-list">${ps.map(p => `<button class="setx-row rec-pick" data-rp="${p.id}">${ivThumb(p.thumb)}<span><b>${esc(p.name)}</b><small class="muted">${esc([p.category, `${p.parts.length} item${p.parts.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 '))}</small></span></button>`).join('')}</div>
+    <button class="btn" data-x style="width:100%;margin-top:12px">Cancel</button></div>`;
+  o.onclick = (e) => { const b = e.target.closest('[data-rp]'); if (b) { o.remove(); return res(+b.dataset.rp); } if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); } };
+  document.body.appendChild(o); if (typeof ivThumbs === 'function') ivThumbs(o); }); }
 function dzNew(kind, opt, theme, piece, size, sides) {
   const k = DZ_KINDS[kind], code = Math.random().toString(36).slice(2, 8).toUpperCase(), exp = new Date(); exp.setFullYear(exp.getFullYear() + 1);
   let doc;
@@ -2543,7 +2596,7 @@ async function dzPicker(opts = {}) {
     return dzPaper(w, h, p ? p[0] : 'Custom');
   };
   const o = document.createElement('div'); o.id = 'merge-dlg';
-  const kinds = Object.entries(DZ_KINDS).filter(([, v]) => (!st.piece || v.social) && !v.sketch && !v.loycard && !v.voucard);
+  const kinds = Object.entries(DZ_KINDS).filter(([, v]) => (!st.piece || v.social) && !v.sketch && !v.loycard && !v.voucard && !v.recipe);
   o.addEventListener('change', (e) => { if (!e.target.matches('[data-patwi]')) return; const v = parseFloat(e.target.value); if (v > 0) { st.pat.w = Math.min(1000, Math.max(5, v)); draw(); } });
   const draw = async () => {
     if (!st.kind) {
@@ -2554,7 +2607,9 @@ async function dzPicker(opts = {}) {
         ${!st.piece && typeof LOY_SLOTS !== 'undefined' && !wsDesign() ? `<div class="np-sec">Loyalty <span>a reward card, for one kind of reward</span></div>
           <div class="np-kinds">${kb(['loycard', DZ_KINDS.loycard])}</div>` : ''}
         ${!st.piece && typeof VOU_KINDS !== 'undefined' && !wsDesign() ? `<div class="np-sec">Vouchers <span>a voucher card, for one kind of voucher</span></div>
-          <div class="np-kinds">${kb(['voucard', DZ_KINDS.voucard])}</div>` : ''}</div>`;
+          <div class="np-kinds">${kb(['voucard', DZ_KINDS.voucard])}</div>` : ''}
+        ${!st.piece && typeof posOn === 'function' && posOn() ? `<div class="np-sec">Point of sale <span>a product\u2019s recipe, to print or keep in a book</span></div>
+          <div class="np-kinds">${kb(['recipe', DZ_KINDS.recipe])}</div>` : ''}</div>`;
       return;
     }
     if (st.kind === 'voucard') {   /* the kind first, then a template; its details stay where the template puts them */
@@ -3497,7 +3552,8 @@ DZ.edit = async (id) => {
   const drawDoc = () => {
     {
       const kinds = doc.kind === 'voucher' || doc.layers.some(x => /\{(amount|to|from|code|expires)\}/.test(x.text || ''));
-      const post = DZ_KINDS[doc.kind].social || doc.layers.some(x => x.slot != null || DZ_PIECE_FIELDS.test(x.text || ''));
+      const rec = doc.kind === 'recipe' || doc.layers.some(x => DZ_RECIPE_FIELDS.test(x.text || ''));
+      const post = DZ_KINDS[doc.kind].social || (!rec && doc.layers.some(x => x.slot != null || DZ_PIECE_FIELDS.test(x.text || '')));
       side.innerHTML = `<div class="dz-lh"><b>Page</b>${dzIB('data-rail="close"', 'close', 'Close')}</div>
         ${kinds ? fsec('Voucher details', `<div class="two">
             <label class="field"><span>Amount</span><input class="in" data-v="amount" inputmode="decimal" value="${esc(doc.vals?.amount ?? '')}" placeholder="e.g. 1000"></label>
@@ -3506,6 +3562,12 @@ DZ.edit = async (id) => {
             <label class="field"><span>From</span><input class="in" data-v="from" value="${esc(doc.vals?.from ?? '')}"></label></div>
             <div class="row" style="flex-wrap:nowrap"><label class="field" style="flex:1;margin:0"><span>Code</span><input class="in" data-v="code" value="${esc(doc.vals?.code ?? '')}"></label>
             <button class="btn small" id="dz-code" style="align-self:flex-end">New code</button></div>`) : ''}
+        ${rec ? fsec('Recipe', `
+            <button class="btn small" id="dz-rec" style="margin-bottom:10px">${doc.vals?.rec ? 'Use another product' : 'Fill from a product'}</button>
+            <label class="field"><span>Recipe name</span><input class="in" data-v="recipe" value="${esc(doc.vals?.recipe ?? '')}"></label>
+            <label class="field"><span>Category</span><input class="in" data-v="category" value="${esc(doc.vals?.category ?? '')}"></label>
+            <label class="field"><span>What goes in ${help('One item to a line, with its quantity and unit. Filled from the product; change it here for this card only.')}</span><textarea class="in" data-v="ingredients" rows="5">${esc(doc.vals?.ingredients ?? '')}</textarea></label>
+            <label class="field"><span>Notes</span><textarea class="in" data-v="method" rows="3">${esc(doc.vals?.method ?? '')}</textarea></label>`) : ''}
         ${post ? fsec('Post details', `
             <button class="btn small" id="dz-piece" style="margin-bottom:10px">${doc.vals?.piece ? 'Use another portfolio piece' : 'Fill from a portfolio piece'}</button>
             <label class="field"><span>Title</span><input class="in" data-v="title" value="${esc(doc.vals?.title ?? '')}"></label>
@@ -5995,6 +6057,7 @@ DZ.edit = async (id) => {
     if (t.closest('#dz-code')) { doc.vals.code = Math.random().toString(36).slice(2, 8).toUpperCase(); changed(true); return drawSide(); }
     if (t.closest('#dz-bgrm')) { const b = bgLayer(); if (b) { dropped.add(b.ref); doc.layers = doc.layers.filter(x => x !== b); } doc.bg.img = null; changed(true); return drawSide(); }
     if (t.closest('[data-bgedit]')) { let b = bgLayer(); if (!b && doc.bg?.img) { b = bgPic(doc.bg.img, doc.bg.op ?? 1); doc.bg.img = null; changed(true); } if (b) bgEdit(b); return; }
+    if (t.closest('#dz-rec')) { const pid = await dzRecipePick(); if (!pid) return; dzFillRecipe(doc, await dzRecipe(pid)); changed(true); return drawSide(); }
     if (t.closest('#dz-piece')) { const pid = await dzPortfolioPick(false); if (!pid) return;
       const pc = await dzPiece(pid); for (const ly of doc.layers) if (ly.slot != null) ly.ref = null; dzFillSlots(doc, pc); changed(true); return drawSide(); }
     if (d('pic')) {

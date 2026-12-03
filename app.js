@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 640;
+const APP_BUILD = 641;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13580,6 +13580,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 641, when: '2026-12-04T19:00', added: [
+    'Recipe cards: make one from a product (its editor › Make a recipe card) and it opens in Design Studio with its picture, items with their quantities and units, and notes. Three layouts, and it’s kept with your designs.',
+    'Recipe book: the book button in Products and recipes prints every recipe you tick, one to a page, in one look. Costs stay in the table’s prints.'],
+    test: 'Open a product › Make a recipe card, pick Photo on top: the card should show its picture and items. Then Products and recipes › book button › Next › pick a look: it should print one page per recipe.' },
   { build: 640, when: '2026-12-04T17:00', added: [
     'Save settings file now lets you tick which groups go in the file, the same way Load does.'],
     test: 'Settings › Backup › Save settings file: untick a group, save, then load the file: that group shouldn’t be offered.' },
@@ -14737,7 +14741,7 @@ async function posList() {
   const el = $('#posp'); if (!el) return; const all = await posProducts(), q = POSV.q.trim().toLowerCase();
   const rows = all.filter(p => (POSV.f === 'all' || (POSV.f === 'sale' ? p.active : !p.active)) && (!q || [p.name, p.category, ...p.parts.map(x => x.live_name || x.name)].some(s => String(s || '').toLowerCase().includes(q))));
   el.innerHTML = `<div class="search-bar"><input class="in" id="pos-q" type="search" placeholder="Search products\u2026" value="${esc(POSV.q)}" autocomplete="off">
-      ${tagBtn('posprod')}<a class="btn icon-btn" href="#pos-table" data-tip="All products and their recipes as a table: print, PDF, picture, CSV, export and import" aria-label="Products table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a><a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
+      ${tagBtn('posprod')}<button class="btn icon-btn" id="pos-book" data-tip="Recipe book: one recipe card per product, laid out in Design Studio, to print or save as a PDF" aria-label="Recipe book"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h5"/></svg></button><a class="btn icon-btn" href="#pos-table" data-tip="All products and their recipes as a table: print, PDF, picture, CSV, export and import" aria-label="Products table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a><a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
     ${all.some(p => p.made && p.active) ? '<a class="btn small pos-cnt" href="#pos-take">Count made-up products</a>' : ''}
     <div class="seg pos-seg" id="pos-f">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, n]) => `<button data-pf="${k}" class="${POSV.f === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${rows.length ? `<div class="pos-list">${rows.map(p => { const m = posMargin(+p.price, p.cost);
@@ -14747,7 +14751,8 @@ async function posList() {
     : `<div class="card muted" style="text-align:center;padding:24px">${all.length ? 'Nothing matches.' : 'No products yet. Tap + to make one: pick the stock items that go into it, and InkForge works out what it costs you.'}</div>`}`;
   const qi = $('#pos-q'); qi.oninput = () => { POSV.q = qi.value; clearTimeout(posList.t); posList.t = setTimeout(() => posList().then(() => { const n = $('#pos-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 250); };
   ivThumbs(el);
-  el.querySelector('#pos-f').onclick = (e) => { const b = e.target.closest('[data-pf]'); if (b) { POSV.f = b.dataset.pf; posList(); } }; }
+  el.querySelector('#pos-f').onclick = (e) => { const b = e.target.closest('[data-pf]'); if (b) { POSV.f = b.dataset.pf; posList(); } };
+  el.querySelector('#pos-book').onclick = () => posRecipeBook(); }
 /* ---------- Point of sale: the products table ----------
    Every product with its recipe, searchable and filtered like the list (POSV.f). Print / PDF and Save image draw the
    recipes as A4 pages (docCanvas); the CSV has a row for each recipe item. Export and Import move products and their
@@ -14780,6 +14785,44 @@ async function posTable() {
   $('#pt-exp').onclick = () => posExport(rows);
   $('#pt-imp').onclick = () => posImport().then(n => { if (n) draw(); }); }
 // The recipes as A4 pages: each product a block with its price, cost and margin over a table of what goes into it.
+/* Recipe cards and the recipe book: a recipe card layout (a built-in one, or a recipe card design of your own) filled
+   from each product by dzRecipe. Resolves { doc, name } for the picked layout, or null. */
+async function posRecipeLayout(title, intro) {
+  const own = await DB.all("SELECT id, name, doc FROM designs WHERE kind = 'recipe' ORDER BY updated_at DESC");
+  const built = dzLayouts('recipe').filter(l => l.make || l.custom);
+  return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    o.innerHTML = `<div class="card"><h2>${esc(title)}</h2><p class="muted" style="margin-top:0">${intro}</p><div class="setx-list">
+      ${own.length ? '<div class="lbl">Your recipe cards</div>' + own.map(r => `<button class="setx-row" data-rl="d${r.id}"><span><b>${esc(r.name)}</b><small class="muted">Its look, filled with each product</small></span></button>`).join('') : ''}
+      <div class="lbl">Layouts</div>${built.map((l, i) => `<button class="setx-row" data-rl="b${i}"><span><b>${esc(l.name)}</b><small class="muted">${l.custom ? 'Your saved layout' : 'Built in, on light paper'}</small></span></button>`).join('')}</div>
+      <button class="btn" data-x style="width:100%;margin-top:12px">Cancel</button></div>`;
+    o.onclick = (e) => { const b = e.target.closest('[data-rl]'); if (e.target.closest('[data-x]') || e.target === o) { o.remove(); return res(null); } if (!b) return; o.remove(); const k = b.dataset.rl;
+      if (k[0] === 'd') { const r = own.find(x => x.id === +k.slice(1)); return res({ doc: JSON.parse(r.doc), name: r.name }); }
+      const l = built[+k.slice(1)]; res({ doc: dzNew('recipe', l, 'paper'), name: l.name }); };
+    document.body.appendChild(o); }); }
+async function posRecipeCard(pid) {
+  const L = await posRecipeLayout('Make a recipe card', 'Pick its look. It opens in Design Studio, filled from this product.'); if (!L) return;
+  const doc = L.doc, r = await dzRecipe(pid); dzFillRecipe(doc, r);
+  await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [`${r.vals.recipe || 'Recipe'} recipe card`, 'recipe', JSON.stringify(doc)]);
+  const did = (await DB.one('SELECT last_insert_rowid() AS id')).id; await dzThumb(did, doc); location.hash = 'design/' + did; }
+async function posRecipeBook() {
+  const ps = (await posProducts()).filter(p => p.parts.length);
+  if (!ps.length) return toast('No products with a recipe yet.', 3000);
+  const pick = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    o.innerHTML = `<div class="card"><h2>Recipe book</h2><p class="muted" style="margin-top:0">Tick the recipes to print, one to a page. Next you pick the card\u2019s look.</p>
+      <div class="setx-list">${ps.map(p => `<label class="setx-row"><input type="checkbox" data-bk="${p.id}" ${p.active ? 'checked' : ''}><span><b>${esc(p.name)}</b><small class="muted">${esc([p.category, p.active ? '' : 'Costing only', `${p.parts.length} item${p.parts.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 '))}</small></span></label>`).join('')}</div>
+      <div class="row" style="gap:8px;margin-top:12px"><button class="btn small" data-all="1">All</button><button class="btn small" data-all="0">None</button><span style="flex:1"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Next</button></div></div>`;
+    const ok = o.querySelector('[data-ok]'), upd = () => ok.disabled = !o.querySelector('[data-bk]:checked'); o.onchange = upd;
+    o.onclick = (e) => { const a = e.target.closest('[data-all]'); if (a) { o.querySelectorAll('[data-bk]').forEach(c => c.checked = a.dataset.all === '1'); return upd(); }
+      if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); }
+      if (e.target.closest('[data-ok]')) { const g = [...o.querySelectorAll('[data-bk]:checked')].map(c => +c.dataset.bk); o.remove(); res(g); } };
+    document.body.appendChild(o); upd(); });
+  if (!pick?.length) return;
+  const L = await posRecipeLayout('Recipe book look', `Every recipe is laid out like this, ${pick.length} page${pick.length === 1 ? '' : 's'}.`); if (!L) return;
+  toast('Preparing\u2026', 2000); const pages = [];
+  for (const pid of ps.map(p => p.id).filter(i => pick.includes(i))) { const doc = JSON.parse(JSON.stringify(L.doc)); dzFillRecipe(doc, await dzRecipe(pid));
+    for (const l of doc.layers) if ((l.slot != null && !l.ref) || (l.logo && !l.ref && !Settings.get('studio_logo_ref'))) l.hide = true;   /* no picture: leave the space, not a grey box */
+    pages.push(await dzCanvas(doc)); }
+  printCanvas(...pages); }
 async function posDoc(rows) {
   const { W, H, M, teal, ink, soft } = DOC, CW = W - 2 * M, BOT = H - 100, pages = []; let P = null, y = 0;
   const page = async (first) => { P = await docCanvas(); pages.push(P); if (first) await P.header(); y = first ? 300 : 100; };
@@ -14906,7 +14949,8 @@ async function posEdit(id) {
         <label class="field"><span>Sell price</span><input class="in" name="price" type="number" inputmode="decimal" min="0" step="any" value="${S.price ?? ''}" placeholder="${sug != null ? sug : ''}"></label></div>
         ${sug != null && +S.price !== sug ? `<button type="button" class="btn small" id="pos-sug">Use ${posMoney(sug)} (cost + ${+S.markup}%)</button>` : ''}
         <div class="pos-tot"><span>Profit on one</span><b>${S.price > 0 ? posMoney(+S.price - c) + (m != null ? ` (${m}% margin)` : '') : '\u2014'}</b></div>`)}
-      ${fsec('Notes<small>Optional</small>', `<textarea class="in" name="notes" rows="2" placeholder="e.g. Bag, sticker and the stud, packed together">${esc(S.notes || '')}</textarea>`, { fold: true, open: !!S.notes })}`;
+      ${fsec('Notes<small>Optional</small>', `<textarea class="in" name="notes" rows="2" placeholder="e.g. Bag, sticker and the stud, packed together">${esc(S.notes || '')}</textarea>`, { fold: true, open: !!S.notes })}
+      ${isNew ? '' : fsec('Recipe card<small>Its picture, items and notes, laid out to print</small>', `<button type="button" class="btn small" id="pos-card">Make a recipe card\u2026</button><p class="muted tag-note">Opens in Design Studio, kept with your designs. Costs stay in the products table\u2019s prints.</p>`)}`;
     Dirty.set(true); ivThumbs(f); };
   const keep = () => { const d = new FormData(f); S.name = d.get('name') || ''; S.category = d.get('category') || ''; S.active = d.get('active') ? 1 : 0; S.notes = d.get('notes') || ''; S.code = (d.get('code') || '').trim(); S.price = d.get('price') === '' ? null : +d.get('price'); S.markup = d.get('markup') === '' ? null : +d.get('markup'); S.made = d.get('made') ? 1 : 0; if (f.elements.min_qty) S.min_qty = Math.max(0, +d.get('min_qty') || 0); };
   draw(); Dirty.set(false); ivThumbs(f);
@@ -14921,6 +14965,7 @@ async function posEdit(id) {
     if (e.target.closest('#pos-ph-add, #pos-ph')) { keep(); const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
       try { const cut = await photoCrop(file, { out: 600, title: 'Fit the product' }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
     if (e.target.closest('#pos-tag')) { if (Dirty.on && !await ask('Leave without saving?\n\nChanges to this product aren\u2019t saved yet.')) return; Dirty.set(false); Object.assign(TAGP, { kind: 'posprod', v: { i: +id }, name: S.name.slice(0, 40), lbl: {}, p: false }); location.hash = 'tag/posprod'; return; }
+    if (e.target.closest('#pos-card')) { if (Dirty.on) return toast('Save your changes first, then make its card.', 3000); return posRecipeCard(+id); }
     const mk = e.target.closest('#pos-make, #pos-brk'); if (mk) { if (Dirty.on) return toast('Save your changes first, then make some up.', 3000);
       if (await posMakeAsk(+id, mk.id === 'pos-brk')) { const fresh = await DB.one('SELECT qty FROM pos_products WHERE id = ?', [+id]); S.qty = fresh?.qty ?? S.qty; draw(); Dirty.set(false); } return; }
     if (e.target.closest('#pos-sug')) { keep(); S.price = Math.round(cost() * (1 + +S.markup / 100) * 100) / 100; return draw(); }

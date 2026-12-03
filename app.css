@@ -3235,7 +3235,10 @@ a.bkt-btn { text-decoration: none; }
 .minicalc { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .mc-row input.on { border-color: var(--teal); }
 @media (pointer: coarse) { .mc-x { width: 40px; height: 40px; } .mc-tabs button { padding: 12px 8px; } .mc-cats .chip { padding: 7px 11px; font-size: 13px; } .mc-swap { width: 38px; height: 38px; } }
-:root { --app-build: 640; }
+button.setx-row { background: none; color: inherit; font: inherit; text-align: left; width: 100%; align-items: center; }
+button.setx-row:hover { border-color: var(--teal2); }
+.rec-pick .inv-ph, .rec-pick .inv-ph-i { width: 44px; height: 44px; flex: none; border-radius: 8px; }
+:root { --app-build: 641; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
