@@ -7928,8 +7928,8 @@ CU.mount = () => {
     </div></div>`;
   const cv = $('#cu-cv'), stage = el.querySelector('.cu-stage'), cb = $('#cu-crop'), cbar = $('#cu-cropbar'); let q = 0, crop = null, pk = '', pc = null;
   const prepped = () => { const k = JSON.stringify(CU.e) + (crop ? 'c' : ''); if (k !== pk) { pk = k; pc = btPrep(CU.src, CU.e, 1100, !!crop); } return pc; };
-  const view = () => { const z = crop ? 1 : CU.z; if (z <= 1) CU.px = CU.py = 0; cv.style.transform = `translate(${CU.px}px, ${CU.py}px) scale(${z})`; $('#cu-zl').textContent = Math.round(z * 100) + '%'; };
-  const show = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; const p = prepped(), b = crop ? p : cuWarp(p, CU, Math.round(760 * Math.min(2.5, Math.max(1, CU.z)))), r = stage.getBoundingClientRect(), s = Math.min((r.width - 24) / b.width, (r.height - (crop ? 70 : 24)) / b.height);
+  const view = () => { if (!$('#cu-zl')) return; const z = crop ? 1 : CU.z; if (z <= 1) CU.px = CU.py = 0; cv.style.transform = `translate(${CU.px}px, ${CU.py}px) scale(${z})`; $('#cu-zl').textContent = Math.round(z * 100) + '%'; };
+  const show = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; if (!cv.isConnected) return; const p = prepped(), b = crop ? p : cuWarp(p, CU, Math.round(760 * Math.min(2.5, Math.max(1, CU.z)))), r = stage.getBoundingClientRect(), s = Math.min((r.width - 24) / b.width, (r.height - (crop ? 70 : 24)) / b.height);
     cv.width = b.width; cv.height = b.height; cv.getContext('2d').drawImage(b, 0, 0); cv.style.width = Math.round(b.width * s) + 'px'; cv.style.height = Math.round(b.height * s) + 'px'; view();
     if (crop) placeCrop();
     $('#cu-info').textContent = `Cups about ${(cuDepth(CU) * 10).toFixed(1)} cm deep for every 10 cm across. The design is about ${Math.round((1 - CU.m / 100) * 100)}% as wide round the ${CU.shape === 'cone' ? 'cone' : 'rim'} once taped.`;

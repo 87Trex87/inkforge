@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 611;
+const APP_BUILD = 612;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -2561,6 +2561,11 @@ const VIEWS = {
     render: () => '<div id="bt"></div>',
     mount() { BT.mount(); }
   },
+  tag: {
+    title: () => 'NFC and QR',
+    render: () => '<div id="tag"></div>',
+    mount(kind) { tagDraw(kind); }
+  },
   cup: {
     title: () => 'Cup tool',
     render: () => '<div id="cu"></div>',
@@ -2639,7 +2644,7 @@ const VIEWS = {
       <div class="search-bar">
         <input class="in" id="inv-q" type="search" placeholder="Search stock…" value="${esc(INV.q)}" autocomplete="off">
         <button class="btn icon-btn" id="inv-print" data-tip="Print a blank stock sheet, or your current stock" aria-label="Print stock"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg></button>
-        <a class="btn icon-btn" href="#${IVS.r.table}" data-tip="All stock as a table: search, filter, adjust, export and print" aria-label="Inventory table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+        ${tagBtn(IVS.pc ? 'pcstock' : 'stock')}<a class="btn icon-btn" href="#${IVS.r.table}" data-tip="All stock as a table: search, filter, adjust, export and print" aria-label="Inventory table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
         <button class="btn primary icon-btn" id="inv-add" data-tip="Add item" aria-label="Add item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div class="row" style="margin-bottom:12px">
@@ -6277,7 +6282,7 @@ function qzDraw() {
       <i class="st-sep"></i>
       <button class="btn primary" id="qz-book" data-tip="Make a booking with this quote">${qzMulti() ? 'Book all' : 'Book it'}</button></div>` : ''}
     ${flag}${tag}<div class="card qz-card-main">${body}</div>
-    ${s === 0 ? '<div class="row qz-links"><a class="btn small" href="#quotes">Saved quotes</a><a class="btn small" href="#quote-cal">Calibrate</a></div>' : ''}`;
+    ${s === 0 ? '<div class="row qz-links"><a class="btn small" href="#quotes">Saved quotes</a><a class="btn small" href="#quote-cal">Calibrate</a>' + (TAGM ? '' : tagBtn('quote', 'btn small icon-btn')) + '</div>' : ''}`;
   qzBind(el);
   if (QZ.withAvail && s === 6) qzAvPanel();
   if (s === 6) qzPerks();
@@ -6578,7 +6583,7 @@ async function qlDraw() {
     <div class="row" style="gap:8px;margin-bottom:12px">
       <div class="seg" id="ql-f">${[['open', 'Open'], ['done', 'Completed'], ['all', 'All']].map(([k, l]) =>
         `<button data-f="${k}" class="${QL.f === k ? 'on' : ''}">${l} (${n[k]})</button>`).join('')}</div>
-      <a class="btn small icon-btn" href="#quotes-table" style="margin-left:auto" data-tip="All quotes as a table: search, filter, export and print" aria-label="Quotes table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+      <span style="margin-left:auto"></span>${tagBtn('quote', 'btn small icon-btn')}<a class="btn small icon-btn" href="#quotes-table" data-tip="All quotes as a table: search, filter, export and print" aria-label="Quotes table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
       <button class="btn small" id="ql-brief" data-tip="Eight quick questions for a quote, as a fill-in link or a printable sheet">Client brief</button>
       <button class="btn small" id="ql-reply" data-tip="Read the reply a client sent from a quote link or a brief">Paste client reply</button>
       <button class="btn small primary" id="ql-new">New quote</button></div>
@@ -13392,6 +13397,12 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 612, when: '2026-12-03T20:00', added: [
+    'NFC tags and QR codes: a new tag button beside the table button in Stock, Piercing stock and Quotes. It makes a shortcut that opens the new item screen or the quote calculator with details already filled in.',
+    'Choose what it fills in on the real screen, then write it to an NFC sticker (Chrome on Android) or print its QR code (any phone). Scan it, add the rest and save.',
+    'The page explains what NFC is and how to switch it on in Android settings. On iPhone, iPad and computers it offers the QR code instead.',
+    'Cup tool: fixed a hidden error after leaving the page.'],
+    test: 'In Stock, tap the tag button, choose what it fills in (say a name and category), press Done, then scan the QR code with your phone camera: New item should open filled in. On Android in Chrome, try Write to tag with an NTAG215 sticker.' },
   { build: 611, when: '2026-12-03T18:00', added: [
     'New in Studio › Create: the Cup tool. It adds darts (wedges to cut out) into a design, so once they’re cut and taped the printed stencil cups over a knee, shoulder, elbow or breast instead of creasing.',
     'Dome gives curved darts that round the paper like the top of a ball; Cone gives straight wedges to a point. Choose 1 to 8 darts, how deep it cups, and turn the darts to fall through simple parts.',
@@ -14382,16 +14393,151 @@ const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; c
 const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'clients', 'clients-table': 'clients', 'booking-edit': 'book', bookings: 'book',
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
-  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio',
+  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
 Object.assign(VIEWS, { 'pc-loyalty': VIEWS.loyalty, 'pc-loy-new': VIEWS['loy-new'], 'pc-loy-guide': VIEWS['loy-guide'] });   /* piercing loyalty: the same screens on its own program (LYS) */
 Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory-table'], 'pc-edit': VIEWS['inv-edit'], 'pc-take': VIEWS.stocktake });   /* piercing stock: the same screens on its own store (IVS) */
+/* ---------- Tags: NFC and QR shortcuts ----------
+   A tag (an NFC sticker or a printed QR code) holds a link back into InkForge with what to fill in: scanning it opens
+   a create screen (a new stock item, a quote) with those details already chosen, ready to finish and save. The link is
+   the app's own address with #t/ and the details as base64 JSON { k: kind, n: name, v: values }, so a tag needs no
+   app to read it: the phone opens the link and InkForge picks it up (once a workspace is open, if none is yet).
+   Web NFC (NDEFReader) is only in Chrome on Android; elsewhere the QR code does the same job. Tags hold no names,
+   numbers or prices of clients: anyone can read a tag. */
+const TAG_KINDS = {
+  stock: { name: 'Stock item', route: 'inv-edit/new', form: '#inv-form', back: 'inventory', what: 'the new stock item screen' },
+  pcstock: { name: 'Piercing stock item', route: 'pc-edit/new', form: '#inv-form', back: 'pc-stock', what: 'the new piercing stock item screen' },
+  quote: { name: 'Quote', route: 'quote', quote: true, back: 'quote', what: 'the quote calculator' } };
+const TAG_QZ = ['title', 'job', 'jobLvl', 'place', 'side', 'w', 'h', 'sized', 'colour', 'detail', 'detailSet', 'style', 'styleSet', 'lettering', 'text', 'letter'];   /* what a quote tag keeps */
+const TAGP = { kind: null, name: '', v: null, lbl: {} };   /* the tag being programmed */
+let TAGM = null, TAG_FILL = null;   /* TAGM: choosing what a tag fills in, on the real screen; TAG_FILL: a scanned tag waiting for its screen */
+const tagEnc = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const tagDec = (s) => { try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch { return null; } };
+const tagUrl = (o) => location.origin + location.pathname + '#t/' + tagEnc(o);
+const tagNfc = () => 'NDEFReader' in window;
+const tagDev = () => Settings.get('tag_dev') || (/Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|iPad/i.test(navigator.userAgent) ? 'ios' : 'pc');
+// The icon button beside each section's table button.
+const tagBtn = (kind, cls = 'btn icon-btn') => `<a class="${cls}" href="#tag/${kind}" data-tip="NFC tag or QR code: a shortcut that opens ${TAG_KINDS[kind].what} with details already filled in" aria-label="NFC tag or QR code"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9.5 9.5a3.5 3.5 0 0 1 0 5M12 8a6 6 0 0 1 0 8M14.5 6.5a8 8 0 0 1 0 11"/></svg></a>`;
+/* A scanned tag: kept until a workspace is open, then its screen opens and is filled in. */
+function tagPending() {
+  if (location.hash.startsWith('#t/')) { sessionStorage.setItem('tag_pending', location.hash.slice(3)); history.replaceState(null, '', location.pathname + '#'); }
+  const s = sessionStorage.getItem('tag_pending'); if (!s) return false; sessionStorage.removeItem('tag_pending');
+  const t = tagDec(s), K = t && TAG_KINDS[t.k]; if (!K) { toast('That tag isn\u2019t one InkForge can read.'); return false; }
+  if (wsHidden(K.route)) { toast(`That tag opens ${K.what}, which isn\u2019t in this workspace.`, 4000); return false; }
+  if (K.quote) { const v = {}; for (const k of TAG_QZ) if (t.v?.[k] !== undefined) v[k] = t.v[k];   /* a fresh quote with the tag's choices */
+    for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, JSON.parse(JSON.stringify(QZ_RESET)), v, { seen: QZ_STEPS.length - 1 }); }
+  TAG_FILL = t; TAGM = null; if (location.hash === '#' + K.route) { render(); return true; } location.hash = K.route; return true; }
+// After a screen mounts: fill in a scanned tag's details, or show the bar while choosing what a tag fills in.
+function tagAfterMount(key) {
+  const full = location.hash.slice(1);
+  if (TAGM && full !== TAG_KINDS[TAGM].route) { TAGM = null; $('#tag-bar')?.remove(); }
+  if (TAGM) { tagBar(); const f0 = TAG_KINDS[TAGM].form && $(TAG_KINDS[TAGM].form); tagDef = f0 ? tagVals(f0) : {}; }   /* the screen's own starting values aren't kept on the tag */
+  const t = TAG_FILL; if (!t || full !== TAG_KINDS[t.k].route) return; TAG_FILL = null; const K = TAG_KINDS[t.k];
+  if (K.form) { const f = $(K.form); if (!f) return;
+    for (const [n, v] of Object.entries(t.v || {})) { const i = f.elements[n]; if (!i) continue;
+      if (i.type === 'checkbox') i.checked = !!+v || v === true; else i.value = v; i.dispatchEvent?.(new Event('input', { bubbles: true })); i.dispatchEvent?.(new Event('change', { bubbles: true })); } }
+  toast(`Filled in from the tag${t.n ? ' \u201c' + t.n + '\u201d' : ''}. Add the rest, then save.`, 4000); }
+/* Choosing what a tag fills in happens on the screen itself: a bar along the top, Done (or the screen's own Save)
+   keeps what is filled in, without saving anything. A quote in progress is put back afterwards. */
+function tagBar() { if ($('#tag-bar')) return; const b = document.createElement('div'); b.id = 'tag-bar'; b.className = 'tag-bar';
+  b.innerHTML = `<span><b>Programming a tag.</b> Fill in what it should have ready, then press Done. Nothing is saved.</span><button class="btn small" data-tagb="0">Cancel</button><button class="btn small primary" data-tagb="1">Done</button>`;
+  document.body.appendChild(b); b.onclick = (e) => { const x = e.target.closest('[data-tagb]'); if (x) tagDone(x.dataset.tagb === '1'); }; }
+let tagQzKeep = null, tagDef = {};
+// A form's named fields as text ('1' or '' for a tick box).
+const tagVals = (f) => { const o = {}; for (const i of f.elements) { if (!i.name || i.type === 'hidden' || i.type === 'file' || i.disabled || o[i.name] !== undefined) continue; o[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '') : String(i.value || '').trim(); } return o; };
+function tagStart(kind) { TAGM = kind; const K = TAG_KINDS[kind];
+  if (K.quote) { tagQzKeep = JSON.stringify(QZ); Object.assign(QZ, JSON.parse(JSON.stringify(QZ_RESET))); if (TAGP.kind === kind && TAGP.v) Object.assign(QZ, TAGP.v, { seen: QZ_STEPS.length - 1 }); }
+  else if (TAGP.kind === kind && TAGP.v) TAG_FILL = { k: kind, v: TAGP.v };
+  location.hash = K.route; }
+function tagDone(keep) { const kind = TAGM, K = TAG_KINDS[kind]; if (!kind) return;
+  if (keep) { let v = {};
+    if (K.quote) { const d = JSON.parse(JSON.stringify(QZ_RESET)); for (const k of TAG_QZ) if (JSON.stringify(QZ[k]) !== JSON.stringify(d[k])) v[k] = QZ[k]; }
+    else { const f = $(K.form); if (f) { const now = tagVals(f); for (const [n, val] of Object.entries(now)) if (val !== tagDef[n]) { v[n] = val; TAGP.lbl[n] = f.elements[n]?.closest?.('label')?.querySelector('span')?.textContent.trim() || ''; } } }
+    TAGP.kind = kind; TAGP.v = v; }
+  if (K.quote && tagQzKeep) { const o = JSON.parse(tagQzKeep); for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, o); tagQzKeep = null; }
+  TAGM = null; $('#tag-bar')?.remove(); Dirty.set(false); location.hash = 'tag/' + kind; }
+document.addEventListener('submit', (e) => { if (!TAGM || TAG_KINDS[TAGM].quote) return; e.preventDefault(); e.stopImmediatePropagation(); tagDone(true); }, true);
+// A label for each filled-in value, read from the screen's own field labels where they're known.
+const TAG_LBL = { title: 'Tattoo', job: 'Type of work', jobLvl: 'Difficulty', place: 'Placement', side: 'Side', w: 'Width (cm)', h: 'Height (cm)', colour: 'Colour', detail: 'Detail', style: 'Style', lettering: 'Lettering', text: 'Lettering text', letter: 'Lettering size' };
+const tagShowVal = (k, v) => k === 'side' ? ({ L: 'Left', C: 'Centre', R: 'Right', U: 'Unspecified' }[v] || v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
+function tagQrCanvas(text, label, px = 8) { const M = dzQr(text, 'L'); if (!M) return null; const n = M.length, q = 4, top = label ? 0 : 0, lh = label ? Math.round(px * 6) : 0;
+  const c = document.createElement('canvas'); c.width = (n + q * 2) * px; c.height = (n + q * 2) * px + lh; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let xx = 0; xx < n; xx++) if (M[y][xx]) x.fillRect((xx + q) * px, (y + q) * px + top, px, px);
+  if (label) { x.font = `600 ${Math.round(px * 2.6)}px system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(label.slice(0, 40), c.width / 2, (n + q * 2) * px + lh / 2 - px); }
+  return c; }
+async function tagDraw(kind) {
+  const el = $('#tag'); if (!el) return; const K = TAG_KINDS[kind]; if (!K) { location.hash = 'home'; return; }
+  if (TAGP.kind !== kind) { TAGP.kind = kind; TAGP.v = null; TAGP.name = ''; }
+  const dev = tagDev(), nfcOk = dev === 'android' && tagNfc(), v = TAGP.v, has = v && Object.keys(v).length;
+  const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 8;
+  const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
+  el.innerHTML = `<div class="tag-page">
+    <div class="card tag-what">
+      <h2 style="margin-top:0">NFC tags and QR codes</h2>
+      <p>An <b>NFC tag</b> is a small sticker, card or keyring with a chip inside. Hold a phone against it and the phone reads it: no battery, no app needed. A <b>QR code</b> does the same for a phone camera.</p>
+      <p>InkForge writes a shortcut on it: scan it and <b>${K.what}</b> opens with the details you chose already filled in. Add the rest and save.</p>
+      <details class="tag-help"><summary>Turning on NFC (Android)</summary>
+        <p>Most Android phones have NFC but it may be off. Open <b>Settings</b> and search for <b>NFC</b>, or go to <b>Connected devices \u203a Connection preferences \u203a NFC</b> (Samsung: <b>Settings \u203a Connections \u203a NFC and contactless payments</b>). Switch it on. The reader is usually on the back, near the camera: hold the tag there for a second.</p>
+        <p>Writing tags needs <b>Chrome</b> on Android. Blank <b>NTAG215</b> or <b>NTAG216</b> stickers work well and cost little.</p></details>
+    </div>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">Your device ${help('NFC tags can be written from Chrome on Android only. iPhone, iPad and computers use the QR code instead, which works everywhere.')}</div>
+      <div class="seg" id="tag-dev">${[['android', 'Android'], ['ios', 'iPhone or iPad'], ['pc', 'Windows or Mac']].map(([k2, n]) => `<button type="button" data-tdev="${k2}" class="${dev === k2 ? 'on' : ''}" style="flex:1">${n}</button>`).join('')}</div>
+      ${dev !== 'android' ? '<p class="muted tag-note">NFC isn\u2019t available here: use the QR code below. Phones and tablets scan it with the camera.</p>' : !tagNfc() ? '<p class="muted tag-note">This browser can\u2019t write NFC tags. Open InkForge in Chrome on this phone, or use the QR code below.</p>' : ''}
+    </div>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">1. What it fills in</div>
+      <label class="field"><span>Name on the tag <span class="muted">(optional)</span></span><input class="in" id="tag-name" maxlength="40" value="${esc(TAGP.name)}" placeholder="${kind === 'quote' ? 'e.g. Small fine-line wrist piece' : 'e.g. RL 3 needles'}" autocomplete="off"></label>
+      ${has ? `<ul class="tag-vals">${rows}</ul>` : `<p class="muted tag-note">Nothing chosen yet: the tag would open ${K.what} empty.</p>`}
+      <button class="btn${has ? '' : ' primary'}" data-tag="pick">${has ? 'Change what it fills in' : 'Choose what it fills in'}</button>
+      ${has ? '<button class="btn" data-tag="clear">Clear</button>' : ''}
+      <p class="muted tag-note">Opens ${K.what}: fill in what should be ready, then press Done. Nothing is saved there.</p>
+    </div>
+    <div class="tag-out">
+      <div class="card tag-nfc ${nfcOk ? '' : 'off'}">
+        <div class="lbl" style="margin-top:0">2. Write to an NFC tag</div>
+        <button class="btn primary" data-tag="write" ${nfcOk ? '' : 'disabled'}>Write to tag</button>
+        <button class="btn" data-tag="read" ${nfcOk ? '' : 'disabled'}>Read a tag</button>
+        <p class="muted tag-note" id="tag-nfcmsg">${nfcOk ? `Press Write, then hold the tag to the back of the phone. Uses about ${bytes} bytes${bytes > 480 ? ': too much for an NTAG215 (about 500), use an NTAG216 or fill in less' : ' (an NTAG215 holds about 500)'}.` : 'Only on Android, in Chrome.'}</p>
+      </div>
+      <div class="card tag-qr">
+        <div class="lbl" style="margin-top:0">${nfcOk ? 'Or print' : '2. Print'} a QR code</div>
+        <div class="tag-qrbox"><canvas id="tag-qrc"></canvas></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" data-tag="qrpng">Save PNG</button><button class="btn" data-tag="qrprint">Print</button><button class="btn" data-tag="copy">Copy link</button></div>
+      </div>
+    </div>
+    <p class="muted tag-note">Anyone can scan a tag, so keep client names, phone numbers and prices off them.</p></div>`;
+  const qc = tagQrCanvas(url, TAGP.name || K.name, 6), cv = $('#tag-qrc'); if (qc) { cv.width = qc.width; cv.height = qc.height; cv.getContext('2d').drawImage(qc, 0, 0); } else cv.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Too much for a QR code: fill in less.' }));
+  $('#tag-name').oninput = (e) => { TAGP.name = e.target.value.trim(); clearTimeout(tagDraw.t); tagDraw.t = setTimeout(() => { const p2 = $('#tag-name'), at = p2.selectionStart; tagDraw(kind).then(() => { const n2 = $('#tag-name'); n2.focus(); n2.setSelectionRange(at, at); }); }, 500); };
+  const msg = (t) => { const m = $('#tag-nfcmsg'); if (m) m.textContent = t; };
+  el.onclick = async (e) => { const d = e.target.closest('[data-tdev]'); if (d) { Settings.set('tag_dev', d.dataset.tdev); return tagDraw(kind); }
+    const b = e.target.closest('[data-tag]'); if (!b) return; const a = b.dataset.tag;
+    if (a === 'pick') return tagStart(kind);
+    if (a === 'clear') { TAGP.v = null; return tagDraw(kind); }
+    if (a === 'copy') { try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { toast('Could not copy the link.'); } return; }
+    const fname = `${(TAGP.name || K.name).replace(/[^\w-]+/g, '_')}-qr.png`, big = () => tagQrCanvas(url, TAGP.name || K.name, 16);
+    if (a === 'qrpng') { const c = big(); const bl = await new Promise(r => c.toBlob(r, 'image/png')), u = URL.createObjectURL(bl), l = document.createElement('a'); l.href = u; l.download = fname; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); return toast('Saved ' + fname); }
+    if (a === 'qrprint') { const w = open('', '_blank'); if (!w) return toast('Allow pop-ups to print.'); w.document.write(`<title>${esc(TAGP.name || K.name)}</title><body style="margin:0;display:grid;place-items:center;min-height:100vh"><img src="${big().toDataURL()}" style="width:5cm" onload="setTimeout(()=>print(),200)">`); w.document.close(); return; }
+    if (a === 'write') { if (bytes > 860) return toast('Too much for a tag: fill in less.', 3500);
+      const ac = new AbortController(); msg('Hold the tag to the back of the phone\u2026');
+      try { await new NDEFReader().write({ records: [{ recordType: 'url', data: url }] }, { signal: ac.signal }); msg('Written. Scan it to try it.'); toast('Tag written.'); }
+      catch (err) { msg(err.name === 'NotAllowedError' ? 'NFC permission was refused, or NFC is off in Settings.' : err.name === 'NotSupportedError' ? 'This phone can\u2019t write NFC tags, or NFC is off.' : 'Could not write: ' + (err.message || err)); }
+      setTimeout(() => ac.abort(), 30000); return; }
+    if (a === 'read') { const ac = new AbortController(), r = new NDEFReader(); msg('Hold a tag to the back of the phone\u2026');
+      try { await r.scan({ signal: ac.signal }); } catch (err) { return msg('Could not start reading: ' + (err.message || err)); }
+      r.onreadingerror = () => msg('Couldn\u2019t read that tag. Try again.');
+      r.onreading = async (ev) => { ac.abort(); const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'), u = rec ? new TextDecoder().decode(rec.data) : '', i = u.indexOf('#t/'), t = i >= 0 ? tagDec(u.slice(i + 3)) : null;
+        if (!t || !TAG_KINDS[t.k]) return msg(ev.message.records.length ? 'Not an InkForge tag' + (u ? ': ' + u.slice(0, 80) : '.') : 'That tag is empty.');
+        msg(`InkForge tag: ${TAG_KINDS[t.k].name}${t.n ? ', \u201c' + t.n + '\u201d' : ''}, ${Object.keys(t.v || {}).length} detail${Object.keys(t.v || {}).length === 1 ? '' : 's'}.`);
+        if (await ask(`Open ${TAG_KINDS[t.k].what} from this tag?`)) { sessionStorage.setItem('tag_pending', u.slice(i + 3)); tagPending(); } };
+      setTimeout(() => ac.abort(), 30000); } }; }
 let currentHash = location.hash;
 function render() {
   if (location.hash !== currentHash && !Dirty.ok()) { history.replaceState(null, '', currentHash || '#'); return; }
   Dirty.set(false);
+  if (tagPending()) return;
   const dsg = wsDesign(); document.body.classList.toggle('ws-design', dsg); document.body.classList.toggle('ws-piercing', wsPierce()); document.body.classList.toggle('pc-on', pcOn()); if (pcOn()) pcSeedForms();
   if (wsHidden(location.hash.slice(1))) { const k0 = (location.hash.slice(1) || 'home').split('/')[0];
     toast(PC_ONLY.has(k0) ? 'Piercing is off. Switch it on in More \u203a Settings.' : dsg ? 'Not in a design workspace. Change the workspace type in More \u203a Settings.' : 'Not in a piercing workspace. Change the workspace type in More \u203a Settings.', 3500); location.replace('#home'); return; }
@@ -14412,7 +14558,7 @@ function render() {
   const active = NAV_PARENT[key] || key;
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === active));
   $('#main').scrollTop = 0;
-  Promise.resolve(v.mount?.(arg)).then(formCols, () => {});
+  Promise.resolve(v.mount?.(arg)).then(formCols, () => {}).then(() => tagAfterMount(key));
   notesShow();
 }
 /* Entry forms on wide screens: the panels after the first go into two columns that each stack on their own, so a
