@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 621;
+const APP_BUILD = 622;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13494,6 +13494,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 622, when: '2026-12-04T04:00', added: [
+    'POS stats and day end on a phone: amounts and counts stay on one line, with long names wrapping beside them.',
+    'POS day end: stock sold past what was counted now reads “none left, 1 short” instead of a minus.',
+    'POS stats and Sales on a tablet: the summary boxes spread across the page, and category names have more room.'],
+    test: 'Open POS stats and Day end on your phone and tablet after a few sales: amounts should sit on one line and the boxes at the top should fill the width on a tablet.' },
   { build: 621, when: '2026-12-04T03:30', added: [
     'Till on a phone: long product names now wrap, so prices, the total and the keypad stay on screen.',
     'Till on a tablet: products and the basket with its keypad now sit side by side, instead of in two tabs.'],
@@ -14825,7 +14830,7 @@ function posRange() { const now = new Date(), s0 = (d) => { d.setHours(0, 0, 0, 
 async function posStats() {
   const el = $('#poss'); if (!el) return; const P = posRange(), R = await posData(P.fromU, P.toU);
   const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, dt = (d) => d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
-  const bar = (L, max) => L.map(e => `<div class="pos-bar"><span class="pos-bn">${esc(e.k)}</span><span class="pos-bt"><i style="width:${max ? Math.max(2, e.a / max * 100) : 0}%"></i></span><b>${posMoney(e.a)}</b></div>`).join('');
+  const bar = (L, max) => L.map(e => `<div class="pos-bar"><span class="pos-bn" title="${esc(e.k)}">${esc(e.k)}</span><span class="pos-bt"><i style="width:${max ? Math.max(2, e.a / max * 100) : 0}%"></i></span><b>${posMoney(e.a)}</b></div>`).join('');
   el.innerHTML = `<div class="seg st-period" id="poss-p">${[['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All'], ['custom', 'Custom']].map(([k, l]) => `<button data-pp="${k}" class="${POSST.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="row st-head"><a class="btn small" href="#pos-dayend" style="order:2;margin-left:auto">Day end</a>${POSST.period === 'custom' ? `<input class="in" type="date" id="poss-f" value="${POSST.from || posLocalDay()}"><span class="muted">to</span><input class="in" type="date" id="poss-t" value="${POSST.to || posLocalDay()}">` : `<span class="muted">${POSST.period === 'all' ? 'Everything' : dt(P.a) + (POSST.period === 'today' ? '' : ' to ' + dt(P.b))}</span>`}</div>
     <div class="loy-use"><div><b>${posMoney(R.total)}</b><span>taken</span></div><div><b>${R.paid.length}</b><span>sale${R.paid.length === 1 ? '' : 's'}</span></div><div><b>${posMoney(R.avg)}</b><span>average sale</span></div><div><b>${posMoney(R.profit)}</b><span>profit</span></div></div>
@@ -14850,8 +14855,10 @@ const posDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([]
     ...(R.disc ? [`- Discounts given: ${posMoney(R.disc)}`] : []), ...(R.vat ? [`- VAT in takings: ${posMoney(R.vat)}`] : []), `- Stock cost: ${posMoney(R.cost)}`, `- Profit: ${posMoney(R.profit)}`,
     '', '## Sold', '', ...(R.prods.length ? R.prods.map(e => `- ${+e.q} \u00d7 ${e.k}: ${posMoney(e.a)}`) : ['- Nothing']),
     ...(R.voids.length ? ['', '## Voids', '', ...R.voids.map(v => `- ${tm(v.at.replace(' ', 'T') + 'Z')}: ${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${v.name}, ${posMoney(v.amount)} (${v.reason || 'no reason'})`)] : []),
-    ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${fmtQty(i.qty)}${i.unit ? ' ' + i.unit : ''} (min ${fmtQty(i.min_qty)})`)] : []),
+    ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${posLowTxt(i)}`)] : []),
     ...(note ? ['', '## Notes', '', note] : [])].join('\n'); };
+// What's left of a stock item running low: sold past what was counted shows as short, not as a minus.
+const posLowTxt = (i) => `${+i.qty > 0 ? fmtQty(i.qty) + (i.unit ? ' ' + i.unit : '') + ' left' : +i.qty < 0 ? 'none left, ' + fmtQty(-i.qty) + ' short' : 'none left'} (min ${fmtQty(i.min_qty)})`;
 async function posDeDraw() { const el = $('#posde'); if (!el) return; const R = await posDayEnd(), note = $('#posde-note')?.value || '';
   const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   el.innerHTML = `<div class="card"><h2>Since ${esc(tm(R.from))} ${help('Everything sold at the till since the last POS day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo and piercing day ends.')}</h2>
@@ -14859,7 +14866,7 @@ async function posDeDraw() { const el = $('#posde'); if (!el) return; const R = 
       ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.vat ? stat('VAT in takings', posMoney(R.vat)) : ''}${stat('Profit', posMoney(R.profit))}</div>
     <div class="card"><h2>Sold <span class="muted" style="font-weight:400">${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}</span></h2>${R.prods.length ? R.prods.map(e => stat(`${+e.q} \u00d7 ${esc(e.k)}`, posMoney(e.a))).join('') : '<p class="muted" style="margin:4px 0">Nothing yet.</p>'}</div>
     ${R.voids.length ? `<div class="card"><h2>Voids <span class="muted" style="font-weight:400">${R.voids.length}</span></h2>${R.voids.map(v => stat(`${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${esc(v.name)} <span class="muted">\u00b7 ${esc(v.reason || '')}</span>`, posMoney(v.amount))).join('')}</div>` : ''}
-    ${R.low.length ? `<div class="card"><h2>Running low</h2>${R.low.map(i => stat(esc(i.name), `${fmtQty(i.qty)} left (min ${fmtQty(i.min_qty)})`)).join('')}</div>` : ''}
+    ${R.low.length ? `<div class="card"><h2>Running low</h2>${R.low.map(i => stat(esc(i.name), posLowTxt(i))).join('')}</div>` : ''}
     <div class="card"><label class="field" style="margin:0"><span>Notes for the report</span><textarea class="in" id="posde-note" rows="2" placeholder="optional">${esc(note)}</textarea></label></div>
     <div class="row pcde-acts"><button class="btn" id="posde-share">Share</button><button class="btn" id="posde-pdf">Save PDF</button><button class="btn primary" id="posde-file">File it</button></div>
     ${posDeLog().length ? `<div class="letter">Filed</div><div class="card">${posDeLog().slice(0, 10).map(x => stat(esc(tm(x.at)), `${x.n} sale${x.n === 1 ? '' : 's'} \u00b7 ${posMoney(x.total)}`)).join('')}</div>` : ''}`;
