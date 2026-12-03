@@ -3183,8 +3183,10 @@ body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: 
 .pos-ptab > div > span:first-child { overflow-wrap: anywhere; } .pos-ptab > div > span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; } .pos-ph { color: var(--muted, #9aa); font-size: 11.5px; }
 @media (max-width: 420px) { .pos-ptab > div { grid-template-columns: minmax(0, 1fr) 2.6em 5.6em 5.6em; font-size: 12px; gap: 6px; } }
 .pos-row > .inv-ph-i { flex: none; }
-.till-p.ph { padding-top: 8px; } .till-pi { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: var(--bg3) center / cover no-repeat; margin-bottom: 4px; }
-:root { --app-build: 624; }
+.till-p.ph { padding-top: 8px; align-content: start; } .till-pi { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--bg3) center / cover no-repeat; margin-bottom: 4px; }   /* square, as the photo is cropped */
+.till-pi.none { display: grid; place-items: center; } .till-pi.none .inv-ph-i { background: none; border: 0; width: 40%; height: auto; aspect-ratio: 1; opacity: .5; } .till-pi.none svg { width: 100%; height: 100%; }
+.till-p.ph > span:last-child { margin-top: auto; }
+:root { --app-build: 625; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

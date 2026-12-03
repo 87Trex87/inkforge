@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 624;
+const APP_BUILD = 625;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13496,6 +13496,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 625, when: '2026-12-04T05:30', added: [
+    'Till product photos now show square, the way you cropped them, instead of cut off at the top and bottom.',
+    'In the till, a product without a photo gets a placeholder box beside ones with photos, so the tiles line up.'],
+    test: 'In the till, with some products that have photos and one without: the photos should show in full, and every tile in a row should line up.' },
   { build: 624, when: '2026-12-04T05:00', added: [
     'Till products now have photos: add one on the product screen (cropped like stock photos). They show in Products and recipes and on the till’s product tiles.',
     'A product without its own photo uses its first stock item’s photo, so a single resold item shows its stock photo straight away.'],
@@ -14691,13 +14695,14 @@ async function tillDraw() {
   const el = $('#till'); if (!el) return; const prods = (await posProducts()).filter(p => p.active), cats = [...new Set(prods.map(p => p.category).filter(Boolean))];
   if (TILL.cat && !cats.includes(TILL.cat)) TILL.cat = '';
   const q = TILL.q.trim().toLowerCase(), shown = prods.filter(p => (!TILL.cat || p.category === TILL.cat) && (!q || `${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
+  const anyPh = shown.some(p => p.thumb);   /* with photos about, a product without one gets the same box (a placeholder), so the tiles line up */
   const S = tillSums(), n = TILL.lines.reduce((t, l) => t + l.qty, 0), K = [['7'], ['8'], ['9'], ['4'], ['5'], ['6'], ['1'], ['2'], ['3'], ['.'], ['0'], ['bk', '\u232b']];
   el.innerHTML = `<div class="till" data-tab="${TILL.tab}">
     <div class="seg till-tabs"><button data-tt="p" class="${TILL.tab === 'p' ? 'on' : ''}">Products</button><button data-tt="b" class="${TILL.tab === 'b' ? 'on' : ''}">Basket${n ? ` (${+n.toFixed(3)}) \u00b7 ${posMoney(S.total)}` : ''}</button></div>
     <section class="till-prods">
       <div class="search-bar"><input class="in" id="till-q" type="search" placeholder="Search products\u2026" value="${esc(TILL.q)}" autocomplete="off"><button class="btn icon-btn" data-ta="scan" data-tip="Scan a product\u2019s tag, QR code or barcode" aria-label="Scan"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg></button></div>
       ${cats.length ? `<div class="till-cats"><button class="chip ${TILL.cat ? '' : 'on'}" data-tc="">All</button>${cats.map(c => `<button class="chip ${TILL.cat === c ? 'on' : ''}" data-tc="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
-      ${shown.length ? `<div class="till-grid">${shown.map(p => `<button class="till-p ${p.thumb ? 'ph' : ''}" data-tp="${p.id}">${p.thumb ? `<span class="till-pi" data-ivp="${esc(p.thumb)}"></span>` : ''}<b>${esc(p.name)}</b><span>${p.price != null ? posMoney(p.price) : 'No price'}</span></button>`).join('')}</div>`
+      ${shown.length ? `<div class="till-grid">${shown.map(p => `<button class="till-p ${anyPh ? 'ph' : ''}" data-tp="${p.id}">${p.thumb ? `<span class="till-pi" data-ivp="${esc(p.thumb)}"></span>` : anyPh ? `<span class="till-pi none">${ivThumb(null)}</span>` : ''}<b>${esc(p.name)}</b><span>${p.price != null ? posMoney(p.price) : 'No price'}</span></button>`).join('')}</div>`
         : `<div class="card muted" style="text-align:center;padding:20px">${prods.length ? 'Nothing matches.' : 'No products for sale yet. Make some in <a href="#pos-products">Products and recipes</a>, or ring up an amount with the keypad and Open item.'}</div>`}
     </section>
     <section class="till-side">
