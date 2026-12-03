@@ -476,6 +476,38 @@ const Practice = {
       if (vb) await q('UPDATE bookings SET vou_off = 900, paid = max(0, coalesce(paid, 0) - 900) WHERE id = ?', [vb]);
       await V('MOVED1', 'gift', 1200, 'Drew', 'Drew’s brother', 'void', { issued: day(-40), paid: day(-40), exp: day(140), sent: day(-39), why: 'Moved away: refund agreed by the owner' });   /* to try Reinstate */
     } catch (e) { console.warn('Practice vouchers:', e); }
+    /* Piercing: switched on, with jewellery and supplies in piercing stock, a price list, piercing pay (commission),
+       piercings done (jewellery taken off stock, its batch kept on the booking), a check-up, and some coming up */
+    try { await Settings.set('pc_on', '1');
+      await Settings.set('pc_prices', JSON.stringify({ p: { Lobe: 350, 'Upper lobe': 400, Helix: 450, 'Forward helix': 500, Conch: 500, Tragus: 500, Daith: 550, Rook: 550, Industrial: 650, Nostril: 450, Septum: 550, Eyebrow: 450, Labret: 450, Monroe: 450, Navel: 600, Tongue: 550 },
+        pr: { Lobe: 600, Nostril: 800 }, own: [], note: 'Prices include implant-grade titanium jewellery. Downsizing after 6 to 8 weeks is included.' }));
+      await Settings.set('pc_pay', JSON.stringify({ mode: 'comm', pct: 60, rent: 0, every: 'week' }));
+      const J = [['Titanium labret 16g 8mm, flat disc', 'Jewellery', 'Labret', 'Implant-grade titanium (ASTM F136)', '16g (1.2 mm)', '8 mm', 'Threadless (push-pin)', null, 14, 5, 65, 220, 'TI-2411-A'],
+        ['Titanium labret 16g 6mm, CZ gem', 'Jewellery', 'Labret', 'Implant-grade titanium (ASTM F136)', '16g (1.2 mm)', '6 mm', 'Threadless (push-pin)', 'Clear CZ', 3, 5, 85, 280, 'TI-2411-B'],
+        ['Titanium nostril screw 20g', 'Jewellery', 'Nostril screw', 'Implant-grade titanium (ASTM F136)', '20g (0.8 mm)', '6.5 mm', 'None', 'Clear CZ', 9, 4, 45, 180, 'TI-2410-N'],
+        ['Seamless ring 16g 8mm', 'Jewellery', 'Seamless ring', 'Implant-grade titanium (ASTM F136)', '16g (1.2 mm)', '8 mm', 'None', null, 6, 3, 70, 250, 'TI-2409-R'],
+        ['Curved barbell 14g 10mm', 'Jewellery', 'Curved barbell', 'Implant-grade titanium (ASTM F136)', '14g (1.6 mm)', '10 mm', 'Internally threaded', null, 4, 3, 75, 260, 'TI-2408-C'],
+        ['Straight barbell 14g 38mm (industrial)', 'Jewellery', 'Straight barbell', 'Implant-grade titanium (ASTM F136)', '14g (1.6 mm)', '38 mm', 'Internally threaded', null, 2, 2, 95, 320, 'TI-2408-I'],
+        ['Circular barbell 16g 10mm (septum)', 'Jewellery', 'Circular barbell (horseshoe)', 'Implant-grade titanium (ASTM F136)', '16g (1.2 mm)', '10 mm', 'Internally threaded', null, 5, 2, 80, 290, 'TI-2407-S'],
+        ['14k gold flat back 16g, opal', 'Jewellery', 'Flat back', '14k gold', '16g (1.2 mm)', '6 mm', 'Threadless (push-pin)', 'White opal', 2, 1, 520, 1200, 'AU-2405-O']];
+      for (const [n, cat, jt, mat, g, sz, th, gem, qty, min, cost, price, batch] of J)
+        await q(`INSERT INTO pc_items (name, category, unit, qty, min_qty, supplier, cost, jtype, material, gauge, jsize, thread, gem, price, batch) VALUES (?, ?, 'piece', ?, ?, 'Body Jewellery Supply', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [n, cat, qty, min, cost, jt, mat, g, sz, th, gem, price, batch]);
+      for (const [n, cat, unit, qty, min, cost] of [['Piercing needles 16g', 'Needles and cannulas', 'box', 3, 2, 210], ['Piercing needles 14g', 'Needles and cannulas', 'box', 1, 2, 220], ['Steri-peel pouches', 'Sterile supplies', 'box', 4, 2, 160],
+        ['Skin prep swabs', 'Skin prep and chemicals', 'box', 6, 3, 85], ['Surgical marker', 'Skin prep and chemicals', 'pen', 10, 4, 18], ['Nitrile gloves (S)', 'Gloves and barriers', 'box', 2, 2, 120], ['Saline spray 100ml', 'Aftercare', 'can', 12, 6, 55]])
+        await q('INSERT INTO pc_items (name, category, unit, qty, min_qty, cost) VALUES (?, ?, ?, ?, ?, ?)', [n, cat, unit, qty, min, cost]);
+      const jew = async (n) => DB.one('SELECT id, name, batch FROM pc_items WHERE name = ?', [n]);
+      /* [day, time, minutes, kind, client, site, jewellery, price, paid, pay] : done ones have a paid amount */
+      const PB = [[-40, '12:00', 30, 'piercing', 'Riley', 'Helix', 'Titanium labret 16g 8mm, flat disc', 450, 450, 'Card'], [-26, '15:00', 30, 'piercing', 'Jordan', 'Nostril', 'Titanium nostril screw 20g', 450, 450, 'Cash'],
+        [-18, '11:30', 45, 'piercing', 'Taylor', 'Industrial', 'Straight barbell 14g 38mm (industrial)', 650, 650, 'Card'], [-9, '14:30', 30, 'piercing', 'Kim', 'Septum', 'Circular barbell 16g 10mm (septum)', 550, 550, 'EFT'],
+        [-2, '16:00', 30, 'piercing', 'Avery', 'Lobe', 'Titanium labret 16g 6mm, CZ gem', 350, 400, 'Card'], [-4, '12:30', 20, 'pccheck', 'Riley', 'Helix', null, null, null, null],
+        [0, '15:30', 30, 'piercing', 'Morgan', 'Daith', 'Seamless ring 16g 8mm', 550, null, null], [3, '12:00', 20, 'pccheck', 'Jordan', 'Nostril', null, null, null, null],
+        [5, '16:00', 30, 'piercing', 'Drew', 'Conch', 'Titanium labret 16g 8mm, flat disc', 500, null, null], [10, '13:30', 30, 'piercing', 'Quinn', 'Tragus', '14k gold flat back 16g, opal', 500, null, null]];
+      for (const [n, hm, dur, kind, who, site, jn, price, paid, pay] of PB) { const j = jn ? await jew(jn) : null, done = paid != null || (kind === 'pccheck' && n < 0);
+        await q(`INSERT INTO bookings (client_id, start_at, duration_min, kind, description, quote, completed, completed_at, paid, time_min, pay_method, pc_site, pc_item, pc_jewel, pc_batch, pc_used)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [await id(who), at(n, hm), dur, kind, kind === 'pccheck' ? 'Check the healing, downsize if needed' : null, price, done ? 1 : 0, done ? addDays(new Date(), n).toISOString() : null,
+          paid, done ? dur : null, pay, site, j?.id || null, j?.name || null, done && j ? j.batch : null, done && j ? 1 : 0]); }
+      /* the jewellery in the ones done is already off stock (the counts above are after them) */
+    } catch (e) { console.warn('Practice piercing:', e); }
     // Piercing loyalty and vouchers: their own programs, never mixed with the tattoo ones (on only once the tour switches piercing on)
     try { await lyWith(LYS_PC, async () => { await Settings.set('pcloy_cfg', JSON.stringify({ type: 'ref', scope: 'every', kind: 'pct', value: 10, months: 3, stack: false, pass: false, terms: { own: [] } }));
         await Settings.set('pcloy_on', '1'); const ps = JSON.stringify(Loy.snapOf(Loy.cfg()));

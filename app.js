@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 635;
+const APP_BUILD = 636;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13570,6 +13570,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 636, when: '2026-12-04T12:30', added: [
+    'Practice studio: piercing is on, with jewellery and supplies in piercing stock, a price list, piercing pay, piercings done with their jewellery and batch, a check-up, and more booked.'],
+    test: 'Start the practice studio fresh and open Piercing: stock, the price list, Piercing stats and Book should all have piercings in.' },
   { build: 635, when: '2026-12-04T12:00', added: [
     'Count made-up: a product without its own photo shows its first stock item’s, as in the till, and Arrange no longer offers Supplier.',
     'Products list: “0 made up” shows in grey rather than green.'],

@@ -3210,7 +3210,7 @@ a.bkt-btn { text-decoration: none; }
 .pos-badge.ok { color: var(--teal); border-color: var(--teal2); }
 .pos-cnt { margin: 0 0 10px; } .pos-made-n { display: block; font-size: 26px; line-height: 42px; } .pos-made-n.low { color: var(--amber, #e0a030); }
 @media (max-width: 600px) { #pt .c-made { grid-area: 5 / 1 / auto / -1; } #pt .c-made::before { content: attr(data-l) ' '; color: var(--ink2); font-size: 12px; } }
-:root { --app-build: 635; }
+:root { --app-build: 636; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
