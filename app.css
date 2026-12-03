@@ -2053,6 +2053,8 @@ form.pro > .fsec .btn { min-height: 0; height: 38px; padding: 0 14px; border-rad
 /* Quote: side on top, body areas as tabs, and the final page's buttons in a strip */
 .qz-sideq { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; } .qz-sideq .lbl { margin: 0; white-space: nowrap; }
 .qz-sideq .seg { flex: 1; max-width: 420px; } .qz-sideq .seg button { flex: 1; }
+.qz-sideq .seg { min-width: 0; } .qz-sideq .seg button { min-width: 0; }
+@media (max-width: 600px) { .qz-sideq { flex-wrap: wrap; gap: 6px; } .qz-sideq .seg { flex: 1 1 100%; max-width: none; } .qz-sideq .seg button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; } }   /* phones: the label above, the four sides across the full width */
 #qz .qz-regs { flex-wrap: wrap; margin-bottom: 10px; } #qz .qz-regs button { flex: 1 0 auto; padding-inline: 10px; }
 .qz-regdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--teal); vertical-align: middle; margin-left: 4px; }
 .qz-regchips { min-height: 92px; align-content: flex-start; }
@@ -3109,7 +3111,7 @@ body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: it
 .scan-vid video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-frame { position: absolute; inset: 18%; border: 3px solid var(--teal); border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
 .scan-nfc { color: var(--teal); }
-:root { --app-build: 616; }
+:root { --app-build: 617; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

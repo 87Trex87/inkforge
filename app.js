@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 616;
+const APP_BUILD = 617;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13405,6 +13405,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 617, when: '2026-12-04T01:00', added: [
+    'Quote calculator on a phone: the Which side? buttons now fit the screen, with the label above and Left, Centre, Right and Unspecified across the full width.'],
+    test: 'On your phone, open the quote calculator: all four side buttons should show without scrolling sideways.' },
   { build: 616, when: '2026-12-04T00:30', added: [
     'NFC and QR tags on a phone: while you choose what a tag fills in, the Programming a tag bar now sits at the bottom of the page and no longer covers the screen’s fields or buttons.',
     'While programming a tag, the screen’s own Save and Cancel are hidden: Done and Cancel in the tag bar do the job.'],
