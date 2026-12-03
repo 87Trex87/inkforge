@@ -1163,7 +1163,7 @@ TT.list = async (el) => {
     if (await Lib.click(e, 'tattoo', redraw)) return;
     const po = e.target.closest('[data-out]'); if (po) { e.stopPropagation(); sessionStorage.setItem('tt_out', po.dataset.out); location.hash = 'tattoo/' + po.dataset.out; return; }   /* opened, then straight to Print or save */
     const d = e.target.closest('[data-del]');
-    if (d) { e.stopPropagation(); const r = await DB.one('SELECT * FROM tattoo_pieces WHERE id = ?', [+d.dataset.del]); if (!r || !await ask(`Delete "${r.name || 'this piece'}"?`)) return;
+    if (d) { e.stopPropagation(); const r = await DB.one('SELECT * FROM tattoo_pieces WHERE id = ?', [+d.dataset.del]); if (!r || !await ask(`Delete ${r.name ? `"${r.name}"` : 'this piece'}?`)) return;
       const snap = await Undel.snap([['tattoo_pieces', 'id = ?', [r.id]]]); await DB.run('DELETE FROM tattoo_pieces WHERE id = ?', [r.id]);
       let tl = []; try { tl = JSON.parse(r.meta || '{}').tl || []; } catch {}
       Undel.offer(`Deleted "${r.name || 'piece'}".`, snap, [...['thumb_ref', 'skin_ref', 'blow_ref', ...TT_LAYERS.map(([l]) => l + '_ref')].map(k => r[k]), ...tl], () => TT.list(el)); return TT.list(el); }

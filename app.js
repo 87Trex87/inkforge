@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 644;
+const APP_BUILD = 645;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -106,7 +106,7 @@ const WS = {
   snapName: (w) => w.id === 'main' ? 'latest.sqlite' : `ws-${w.id}.sqlite`,
   async file(create) { return (await navigator.storage.getDirectory()).getFileHandle('workspaces.json', { create }); },
   async load() {
-    try { Object.assign(this, JSON.parse(await (await (await this.file(false)).getFile()).text())); } catch {}
+    try { Object.assign(this, JSON.parse(await (await (await this.file(false)).getFile()).text())); this.read = true; } catch {}
     if (!this.list.length) this.list = [{ id: 'main', name: 'My workspace', created: new Date().toISOString(), opened: null }];
   },
   async save() {
@@ -114,6 +114,11 @@ const WS = {
     await w.write(JSON.stringify({ list: this.list, last: this.last, auto: this.auto, fs: this.fs, gid: this.gid, device: this.device })); await w.close();
   },
   get: (id) => WS.list.find(w => w.id === id),
+  /* Empty media folders of workspaces that are gone (one can be made again by a late look into a deleted workspace).
+     Only when the list was read, and only empty ones: a folder with files, or any snapshot, might be someone's data. */
+  async tidyFolders() { if (!this.read) return; const root = await navigator.storage.getDirectory(), keep = new Set(this.list.map(w => this.mediaName(w)));
+    for await (const [n, h] of root.entries()) { if (h.kind !== 'directory' || !/^media-/.test(n) || keep.has(n)) continue;
+      let empty = true; for await (const _ of h.entries()) { empty = false; break; } if (empty) try { await root.removeEntry(n); } catch {} } },
   async create(name) {
     const w = { id: Date.now().toString(36), name, created: new Date().toISOString(), opened: null };
     this.list.push(w); await this.save(); return w;
@@ -1032,27 +1037,37 @@ const Media = {
       const u = URL.createObjectURL(f); this.urls.set(name, u); return u;
     } catch { return ''; }
   },
+  /* Every text column of every table, so a file is only ever judged unused after looking everywhere a name could
+     be kept (a photo column, a design's or reel's JSON, a setting). Built once per workspace; migrations add columns. */
+  _cols: null, _for: null,
+  async cols() { if (this._cols && this._for === WS.cur) return this._cols; const out = [];
+    for (const { name } of await DB.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"))
+      for (const c of await DB.all(`PRAGMA table_info("${name}")`)) if (!/INT|REAL|NUM|BLOB/i.test(c.type || '')) out.push([name, c.name]);
+    this._for = WS.cur; return this._cols = out; },
   // Removes a file only if no row still references it.
   async release(name) {
     if (!name) return;
-    const used = await DB.one(`SELECT 1 AS x FROM clients WHERE photo_ref = ?1
-      UNION ALL SELECT 1 FROM booking_photos WHERE photo_ref = ?1
-      UNION ALL SELECT 1 FROM signed_forms WHERE signature_ref = ?1
-      UNION ALL SELECT 1 FROM signed_form_pages WHERE ref = ?1
-      UNION ALL SELECT 1 FROM portfolio_photos WHERE photo_ref = ?1 OR thumb_ref = ?1
-      UNION ALL SELECT 1 FROM quotes WHERE design_ref = ?1
-      UNION ALL SELECT 1 FROM designs WHERE thumb_ref = ?1
-      UNION ALL SELECT 1 FROM design_assets WHERE ref = ?1
-      UNION ALL SELECT 1 FROM ref_images WHERE photo_ref = ?1 OR thumb_ref = ?1
-      UNION ALL SELECT 1 FROM assets WHERE svg_ref = ?1
-      UNION ALL SELECT 1 FROM stencils WHERE src_ref = ?1 OR stencil_ref = ?1 OR thumb_ref = ?1
-      UNION ALL SELECT 1 FROM tattoo_pieces WHERE ?1 IN (stencil_ref, marker_ref, line_ref, shadow_ref, mid_ref, light_ref, high_ref, thumb_ref, skin_ref, blow_ref)
-      UNION ALL SELECT 1 FROM tattoo_pieces WHERE instr(meta, ?1) > 0
-      UNION ALL SELECT 1 FROM reels WHERE thumb_ref = ?1 OR instr(doc, ?1) > 0
-      UNION ALL SELECT 1 FROM settings WHERE instr(value, ?1) > 0 LIMIT 1`, [name]);
+    const C = await this.cols(); let used = false;
+    for (let k = 0; k < C.length && !used; k += 60) used = !!(await DB.one(C.slice(k, k + 60).map(([t, c]) => `SELECT 1 AS x FROM "${t}" WHERE instr("${c}", ?1) > 0`).join(' UNION ALL ') + ' LIMIT 1', [name]));
     if (used) return;
     try { await (await this.dir()).removeEntry(name); } catch {}
     const u = this.urls.get(name); if (u) { URL.revokeObjectURL(u); this.urls.delete(name); }
+  },
+  /* Files in this workspace's folder that nothing references any more (left by a delete, a replaced photo, an edit
+     that was dropped). Only names the app makes (a hash and an extension) are touched. Returns { n, bytes }; dry: count only. */
+  async sweep(dry) {
+    const dir = await this.dir(), files = [];
+    for await (const [n, h] of dir.entries()) if (h.kind === 'file' && /^[0-9a-f]{32}\.[a-z0-9]{2,5}$/.test(n)) files.push(n);
+    if (!files.length) return { n: 0, bytes: 0 };
+    const used = new Set(), re = /[0-9a-f]{32}\.[a-z0-9]{2,5}/g;
+    for (const [t, c] of await this.cols()) for (const r of await DB.all(`SELECT "${c}" AS v FROM "${t}" WHERE "${c}" GLOB '*[0-9a-f][0-9a-f][0-9a-f][0-9a-f].*'`)) for (const m of String(r.v).match(re) || []) used.add(m);
+    let n = 0, bytes = 0;
+    for (const name of files) { if (used.has(name)) continue;
+      let file = null; try { file = await (await dir.getFileHandle(name)).getFile(); } catch {}
+      if (file && Date.now() - file.lastModified < (this.fresh ?? 6e5)) continue;   /* just made: maybe in an editor not saved yet */
+      n++; bytes += file?.size || 0;
+      if (dry) continue; try { await dir.removeEntry(name); } catch {} const u = this.urls.get(name); if (u) { URL.revokeObjectURL(u); this.urls.delete(name); } }
+    return { n, bytes };
   },
   // Downscale an image file to a JPEG so phone camera shots stay small.
   async shrink(file, max = 640, q = 0.85) {
@@ -1200,6 +1215,16 @@ const Lib = {
   fl: (v) => Array.isArray(v) ? v : v ? [v] : [],
   org(key) { let o = {}; try { o = JSON.parse(Settings.get('lib_' + key, '{}')); } catch {} return { fav: o.fav || [], in: o.in || {}, folders: o.folders || [] }; },
   save(key, o) { return Settings.set('lib_' + key, JSON.stringify(o)); },
+  /* Favourites and folder places of work that's been deleted: dropped, so nothing of it is kept (done at start-up). */
+  TABLES: { designs: 'designs', forms: 'designs', sketches: 'designs', portfolio: 'portfolio_items', quotes: 'quotes', reels: 'reels', rules: 'rules', stencils: 'stencils', tattoo: 'tattoo_pieces', inventory: 'inventory_items', pcstock: 'pc_items', posstock: 'pos_products' },
+  async tidy() { for (const [key, t] of Object.entries(Lib.TABLES)) { if (!Settings.get('lib_' + key, '')) continue; const o = Lib.org(key), live = new Set((await DB.all(`SELECT id FROM ${t}`)).map(r => String(r.id)));
+    const fav = o.fav.filter(i => live.has(String(i))), inn = Object.fromEntries(Object.entries(o.in).filter(([i]) => live.has(String(i))));
+    if (fav.length !== o.fav.length || Object.keys(inn).length !== Object.keys(o.in).length) await Lib.save(key, { ...o, fav, in: inn }); } },
+  /* Settings kept for a design (its reference pictures, a loyalty or voucher card) once that design is gone. */
+  async tidySettings() { const live = new Set((await DB.all('SELECT id FROM designs')).map(r => String(r.id)));
+    for (const { key, value } of await DB.all("SELECT key, value FROM settings WHERE key LIKE 'dz_refs_%' OR key GLOB '*loy_design*' OR key GLOB '*vou_design*'")) {
+      const id = key.startsWith('dz_refs_') ? key.slice(8) : String(value || '');
+      if (key.startsWith('dz_refs_') ? (!live.has(id) || !value) : (value && /^\d+$/.test(id) && !live.has(id))) { await DB.run('DELETE FROM settings WHERE key = ?', [key]); delete Settings.cache[key]; } } },
   st(key) { return Lib.ui[key] ??= { q: '', view: '', kind: '', sort: Settings.get('lib_sort_' + key, key === 'forms' ? 'az' : 'new') }; },
   apply(key, rows) {
     const o = Lib.org(key), s = Lib.st(key), q = s.q.trim().toLowerCase();
@@ -2815,7 +2840,9 @@ const VIEWS = {
       $('#inv-q').addEventListener('input', (e) => { INV.q = e.target.value; renderInventory(); });
       $('#inv-add').onclick = () => location.hash = IVS.r.edit + '/new';
       $('#inv-print').onclick = openStockPrint;
-      $('#inv-hist').addEventListener('click', (e) => { if (e.target.id === 'inv-showoff') { INV.showOff = !INV.showOff; renderInventory(); } });
+      $('#inv-hist').addEventListener('click', async (e) => { if (e.target.id === 'inv-showoff') { INV.showOff = !INV.showOff; renderInventory(); }
+        const k = e.target.closest('[data-tkdel]'); if (!k) return; if (!await ask('Delete this stock take?\n\nOnly the record goes. The stock levels it set stay as they are.')) return;
+        await DB.tx([{ sql: `DELETE FROM ${IVS.kl} WHERE take_id = ?`, params: [+k.dataset.tkdel] }, { sql: `DELETE FROM ${IVS.k} WHERE id = ?`, params: [+k.dataset.tkdel] }]); toast('Stock take deleted.', 1400); renderInventory(); });
       $('#inv-take').onclick = () => location.hash = IVS.r.take;
       $('#inv-shop').onclick = async () => {
         const low = await DB.all(`SELECT name, qty, min_qty, unit, supplier FROM ${IVS.t} WHERE active = 1 AND qty <= min_qty ORDER BY supplier, name COLLATE NOCASE`);
@@ -3089,9 +3116,9 @@ const VIEWS = {
                 ${v.state === 'open' ? `<button class="btn small primary" data-vmsg="${v.id}" data-tip="The card and message">Send</button>` : ''}
                 ${v.state === 'open' && v.pass ? `<button class="btn small" data-vpass="${v.id}" data-tip="Give it to someone else">Pass on</button>` : ''}
                 ${v.state === 'unpaid' || v.state === 'open' ? `<button class="btn small" data-vvoid="${v.id}">Cancel</button>` : ''}
-                ${v.state === 'deleted' ? `<button class="btn small" data-vrest="${v.id}">Restore</button>` : `<button class="mini del" data-vdel="${v.id}" aria-label="Delete" data-tip="Delete: kept under Deleted, with your reason"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}</td></tr>`).join('')}</tbody></table></div>`
+                ${v.state === 'deleted' ? `<button class="btn small" data-vrest="${v.id}">Restore</button><button class="mini del" data-vpurge="${v.id}" aria-label="Delete for good" data-tip="Delete for good: no record is kept"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>` : `<button class="mini del" data-vdel="${v.id}" aria-label="Delete" data-tip="Delete: kept under Deleted, with your reason"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}</td></tr>`).join('')}</tbody></table></div>`
           : `<div class="empty muted">${all.length ? 'Nothing here.' : 'No vouchers yet. Create one with +, or from a saved quote.'}</div>`}`;
-        const qi = $('#vou-q'); qi.oninput = async () => { VOUV.q = qi.value; const at = qi.selectionStart; await drawList(); const n2 = $('#vou-q'); n2.focus(); try { n2.setSelectionRange(at, at); } catch {} }; };
+        const qi = $('#vou-q'); if (!qi) return; qi.oninput = async () => { VOUV.q = qi.value; const at = qi.selectionStart; await drawList(); const n2 = $('#vou-q'); n2.focus(); try { n2.setSelectionRange(at, at); } catch {} }; };
       const tog = (k, l) => `<label class="toggle"><input type="checkbox" data-vck="${k}" ${c[k] ? 'checked' : ''}><span>${l}</span></label>`, cur = esc(Settings.get('currency') || '');
       const drawProg = () => { const L = Vou.termList(c, {}), off = new Set(c.terms.off);
         el.innerHTML = `<div class="card loy-form"><div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn small" id="vou-exp" data-tip="Your voucher rules, terms, card settings, custom cards and guide, as a file another artist can import">Export settings</button><button class="btn small" id="vou-imp" data-tip="Use voucher settings another artist exported: they replace yours">Import settings</button><button class="btn small" id="vou-guide">Voucher guide\u2026</button></div>
@@ -3139,6 +3166,8 @@ const VIEWS = {
         if (g('vrein')) { const v = await DB.one(`SELECT * FROM ${VYS.t} WHERE id = ?`, [+g('vrein')]); if (!v || !await vouReinstate(v)) return; return drawList(); }
         if (g('vdel')) { const id = +g('vdel'), why = await askText('Why are you deleting this voucher?\n\nIt moves to Deleted with your reason, and can be restored.', ''); if (why == null) return;
           const v = await DB.one(`SELECT status FROM ${VYS.t} WHERE id = ?`, [id]); await DB.run(`UPDATE ${VYS.t} SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [v?.status || 'open', ymd(new Date()), why.trim() || null, id]); toast('Voucher deleted. It\u2019s kept under Deleted.', 2000); return drawList(); }
+        if (g('vpurge')) { if (!await ask('Delete this voucher for good?\n\nIt leaves the Deleted list and no record of it is kept. This can’t be undone.')) return;
+          await DB.run(`DELETE FROM ${VYS.t} WHERE id = ?`, [+g('vpurge')]); toast('Voucher deleted for good.', 1600); return drawList(); }
         if (g('vrest')) { const v = await DB.one(`SELECT del_prev FROM ${VYS.t} WHERE id = ?`, [+g('vrest')]); await DB.run(`UPDATE ${VYS.t} SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [v?.del_prev && v.del_prev !== 'deleted' ? v.del_prev : 'open', +g('vrest')]); toast('Voucher restored.', 1400); return drawList(); } });
       el.addEventListener('change', async (e) => { if (VOUV.tab === 'card') return; const d = e.target.dataset;
         if (d.vsent) { await DB.run(`UPDATE ${VYS.t} SET sent_at = ? WHERE id = ?`, [e.target.checked ? ymd(new Date()) : null, +d.vsent]); return drawList(); }
@@ -3346,9 +3375,9 @@ const VIEWS = {
               <td class="c-act nw"><label class="loy-sent" data-tip="Sent to the client"><input type="checkbox" data-lsentc="${r.id}" ${r.sent_at ? 'checked' : ''}><span>Sent</span></label>${r.state === 'open' && (r.kind === 'item' || r.alt_id || Loy.snap(r).tiers?.length > 1) ? `<button class="btn small" data-lgive="${r.id}" data-tip="${r.kind === 'item' ? 'Give them the product' : 'They choose the product instead of the tattoo discount'}">${r.kind === 'item' ? 'Hand over' : 'Take product'}</button>` : ''}${r.state === 'open' ? `<button class="btn small primary" data-lmsg="${r.id}" data-tip="The card and message telling them about it">Send</button>` : ''}${r.state === 'open' && Loy.snap(r).pass ? `<button class="btn small" data-lpass="${r.id}" data-tip="Give this reward to another client">Pass on</button>` : ''}
                 ${r.state === 'open' ? `<button class="btn small" data-lvoid="${r.id}" data-tip="Cancel this reward (kept in the list)">Cancel</button>` : ''}
                 ${r.state === 'void' && !(r.expires_at && r.expires_at < ymd(new Date())) ? `<button class="btn small" data-lrein="${r.id}" data-tip="Open it again${r.del_reason ? ': it was cancelled because ' + esc(r.del_reason) : ''}">Reinstate</button>` : ''}
-                ${r.state === 'deleted' ? `<button class="btn small" data-lrest="${r.id}" ${r.expires_at && r.expires_at < ymd(new Date()) && !r.used_booking ? 'disabled data-tip="It has run out, so it can’t come back"' : 'data-tip="Put it back as it was"'}>Restore</button>` : `<button class="mini del" data-ldel="${r.id}" aria-label="Delete" data-tip="Delete: kept under Deleted, with your reason"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}</td></tr>`).join('')}</tbody></table></div>`
+                ${r.state === 'deleted' ? `<button class="mini del" data-lpurge="${r.id}" aria-label="Delete for good" data-tip="Delete for good: no record is kept"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button><button class="btn small" data-lrest="${r.id}" ${r.expires_at && r.expires_at < ymd(new Date()) && !r.used_booking ? 'disabled data-tip="It has run out, so it can’t come back"' : 'data-tip="Put it back as it was"'}>Restore</button>` : `<button class="mini del" data-ldel="${r.id}" aria-label="Delete" data-tip="Delete: kept under Deleted, with your reason"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}</td></tr>`).join('')}</tbody></table></div>`
           : `<div class="empty muted">${all.length ? 'Nothing matches.' : 'No rewards yet. They’re earned when a tattoo is marked completed, by the rules in Program, or create one with +.'}</div>`}`;
-        const qi = $('#loy-q'); qi.oninput = async () => { LOYV.q = qi.value; const at = qi.selectionStart; await drawR(); const n2 = $('#loy-q'); n2.focus(); try { n2.setSelectionRange(at, at); } catch {} }; };
+        const qi = $('#loy-q'); if (!qi) return; qi.oninput = async () => { LOYV.q = qi.value; const at = qi.selectionStart; await drawR(); const n2 = $('#loy-q'); n2.focus(); try { n2.setSelectionRange(at, at); } catch {} }; };
       const seg = (k, opts) => `<span class="seg">${opts.map(([v, l]) => `<button type="button" data-lk="${k}" data-lv="${v}" class="${String(c[k]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</span>`;
       const num = (k, unit, o = '') => `<div class="unit-in" style="max-width:170px"><input class="in" type="number" inputmode="decimal" min="0" data-ln="${k}" value="${esc(c[k])}" ${o}><em>${unit}</em></div>`;
       const tog = (k, l) => `<label class="toggle"><input type="checkbox" data-lt="${k}" ${c[k] ? 'checked' : ''}><span>${l}</span></label>`;
@@ -3423,6 +3452,8 @@ const VIEWS = {
         if (g('ldel')) { const id = +g('ldel'), why = await askText('Why are you deleting this reward?\n\nIt moves to Deleted with your reason, and can be restored from there while it hasn\u2019t run out.', ''); if (why == null) return;
           const r0 = await DB.one(`SELECT status FROM ${LYS.t} WHERE id = ?`, [id]); await DB.run(`UPDATE ${LYS.t} SET del_prev = ?, status = 'deleted', deleted_at = ?, del_reason = ? WHERE id = ?`, [r0?.status || 'open', ymd(new Date()), why.trim() || null, id]);
           Loy.left(); toast('Reward deleted. It\u2019s kept under Deleted.', 2200); return drawR(); }
+        if (g('lpurge')) { if (!await ask('Delete this reward for good?\n\nIt leaves the Deleted list and no record of it is kept. This can’t be undone.')) return;
+          await DB.run(`DELETE FROM ${LYS.t} WHERE id = ?`, [+g('lpurge')]); Loy.left(); toast('Reward deleted for good.', 1600); return drawR(); }
         if (g('lrest')) { const id = +g('lrest'), r0 = await DB.one(`SELECT del_prev, used_booking FROM ${LYS.t} WHERE id = ?`, [id]); if (!r0) return;
           await DB.run(`UPDATE ${LYS.t} SET status = ?, deleted_at = NULL, del_reason = NULL, del_prev = NULL WHERE id = ?`, [r0.used_booking ? 'used' : r0.del_prev && r0.del_prev !== 'deleted' ? r0.del_prev : 'open', id]);
           Loy.left(); toast('Reward restored.', 1600); return drawR(); }
@@ -5881,7 +5912,9 @@ async function refSheet(id) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = (r.title || 'reference').replace(/[^\w-]+/g, '_') + '.' + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
   o.querySelector('#rs-del').onclick = async () => {
-    if (!await ask(`Delete "${r.title || 'this reference'}"? Designs that already use it keep their copy.`)) return;
+    if (!await ask(`Delete ${r.title ? `"${r.title}"` : 'this reference'}?
+
+Designs that already use it keep their copy.`)) return;
     const snap = await Undel.snap([['ref_images', 'id = ?', [id]]]); await DB.run('DELETE FROM ref_images WHERE id = ?', [id]); close();
     Undel.offer('Reference deleted.', snap, [r.photo_ref, r.thumb_ref], () => typeof renderPfGrid === 'function' && renderPfGrid());
   };
@@ -5958,7 +5991,7 @@ async function stencilSheet(id) {
     ST.cm = cm(); ST.from = r.name || ''; o.remove(); location.hash = 'stencil';
   };
   o.querySelector('#sn-del').onclick = async () => {
-    if (!await ask(`Delete "${r.name || 'this stencil'}" and its original?`)) return;
+    if (!await ask(`Delete ${r.name ? `"${r.name}"` : 'this stencil'} and its original?`)) return;
     const snap = await Undel.snap([['stencils', 'id = ?', [id]]]); await DB.run('DELETE FROM stencils WHERE id = ?', [id]);
     o.remove(); renderPfGrid(); Undel.offer('Stencil deleted.', snap, [r.src_ref, r.stencil_ref, r.thumb_ref], renderPfGrid);
   };
@@ -9650,7 +9683,7 @@ async function renderInventory() {
   if (he) he.innerHTML = (offN ? `<button class="link" id="inv-showoff" style="margin:4px 0 8px">${INV.showOff ? 'Hide' : 'Show'} ${offN} inactive item${offN === 1 ? '' : 's'}</button>` : '')
     + (h.length ? `<div class="letter">Past stock takes</div><div class="card list">${h.map(t => `<div class="c-row"><span class="c-main">
       <span class="c-n">${new Date(t.taken_at + 'Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-      <span class="muted c-sub">${t.n} counted · ${t.diff || 0} adjusted${t.notes ? ' · ' + esc(t.notes) : ''}</span></span></div>`).join('')}</div>` : '');
+      <span class="muted c-sub">${t.n} counted · ${t.diff || 0} adjusted${t.notes ? ' · ' + esc(t.notes) : ''}</span></span><button class="mini del" data-tkdel="${t.id}" aria-label="Delete this stock take" data-tip="Delete this record. Stock levels stay as they are"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div>`).join('')}</div>` : '');
 }
 
 /* Stock print: a blank count sheet (to fill in by hand during a stock take) or the current stock
@@ -13583,6 +13616,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 645, when: '2026-12-04T14:00', added: [
+    'Deleting is cleaner: a photo still used somewhere else (a design, a product, a stock item) is never removed with the thing you deleted, and files, folders and favourites left by deleted work are tidied away a few seconds after a workspace opens.',
+    'Forms can be deleted from their card in Forms, past stock takes from the stock list, and vouchers and loyalty rewards in Deleted can now be deleted for good.'],
+    test: 'Forms › tap the bin on a form: it should go. Vouchers › Deleted › bin beside Restore: it should be gone for good. Stock › Past stock takes › bin: the record goes, stock levels stay.' },
   { build: 644, when: '2026-12-04T10:00', added: [
     'Product photos start on the whole photo and are kept uncropped unless you zoom in, so recipe cards print all of it. Photos added before this were cropped: add them again to show them whole.'],
     test: 'Open a product › Change photo, pick a wide photo and tap Use photo without zooming, then make a recipe card: the whole photo should show.' },
@@ -15704,6 +15741,7 @@ addEventListener('hashchange', () => { if (booted) render(); });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
   await TabLock.claim();
   try { await WS.load(); } catch (err) { console.error(err); }
+  WS.tidyFolders().catch(() => {});
   await storageProtect();
   let openId = '', forceStart = false;
   try { openId = sessionStorage.getItem('ws-open') || ''; forceStart = sessionStorage.getItem('ws-start') === '1';
@@ -15910,6 +15948,9 @@ async function startWorkspace(w, fileBytes) {
     await migrate();
     await Settings.load();
     if (!fileBytes && !(await WsPass.unlock(w))) { await Cloud.release?.(w); return WS.switchTo(null); }
+    /* Leftovers of deleted work: files nothing references, and folder or favourite places of deleted items. Once it's open
+       and settled, never on a view-only copy. */
+    setTimeout(() => { if (WS.cur !== w || Cloud.viewOnly) return; Lib.tidy().then(() => Lib.tidySettings()).catch(() => {}); Media.sweep().catch(() => {}); }, 8000);
     // Every table must belong to a merge section (or be marked device-only) in MERGE_TABLES,
     // otherwise "Merge from backup" would quietly leave its data behind.
     const unmapped = (await DB.all(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`))
