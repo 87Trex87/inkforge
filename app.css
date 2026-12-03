@@ -3100,7 +3100,7 @@ body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: it
 .tag-qrbox canvas { width: min(220px, 100%); height: auto; image-rendering: pixelated; }
 .tag-bar { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 16px); padding: 8px 10px; border-radius: 14px; background: var(--bg2); border: 1px solid var(--teal); box-shadow: 0 8px 24px rgba(0,0,0,.45); font-size: 13px; }
 .tag-bar span { flex: 1; min-width: 0; }
-:root { --app-build: 613; }
+:root { --app-build: 614; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

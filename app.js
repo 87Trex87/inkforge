@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 613;
+const APP_BUILD = 614;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1449,7 +1449,7 @@ const VIEWS = {
     render: () => `
       <div class="c-head"><div class="search-bar">
         <input class="in" id="c-search" type="search" placeholder="Search clients…" autocomplete="off" value="${esc(VIEWS.clients.q || '')}">
-        <a class="btn icon-btn" href="#clients-table" data-tip="All contacts as a table: search, filter, edit, export and print" aria-label="Contacts table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+        ${tagBtn('client')}<a class="btn icon-btn" href="#clients-table" data-tip="All contacts as a table: search, filter, edit, export and print" aria-label="Contacts table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
         <button class="btn icon-btn" id="c-phone" data-tip="Bring in a contact from your phone" aria-label="From your phone"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 8v7M9 12l3 3 3-3"/></svg></button>
         <button class="btn primary icon-btn" id="c-add" data-tip="Add contact" aria-label="Add contact">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -1752,7 +1752,7 @@ const VIEWS = {
           <button class="btn small" id="cal-today" style="min-height:46px">Today</button>
           <button class="btn icon-btn" id="cal-next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
           ${Gcal.enabled() ? `<button class="btn icon-btn gsync ${Gcal.state}" id="gcal-btn" aria-label="Sync Google Calendar"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg></button>` : ''}
-          <a class="btn icon-btn" href="#bookings" id="cal-table" data-tip="All bookings as a table: search, filter, edit, export, print and share" aria-label="Bookings table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+          ${tagBtn('booking')}<a class="btn icon-btn" href="#bookings" id="cal-table" data-tip="All bookings as a table: search, filter, edit, export, print and share" aria-label="Bookings table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
           <button class="btn primary icon-btn" id="cal-add" data-tip="New booking" aria-label="New booking"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
       </div>
@@ -2917,7 +2917,7 @@ const VIEWS = {
           <div class="search-bar"><input class="in" id="vou-q" type="search" placeholder="Search vouchers\u2026" value="${esc(VOUV.q)}" autocomplete="off">
             <button class="btn icon-btn" id="vou-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
             <button class="btn icon-btn" data-xfer="out" data-xk="vou" data-tip="Transfer to another artist: vouchers (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
-            ${Vou.on() ? '<a class="btn primary icon-btn" href="#${VYS.r.new}" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>' : ''}</div>
+            ${Vou.on() ? tagBtn(VYS.pc ? 'pcvoucher' : 'voucher') + `<a class="btn primary icon-btn" href="#${VYS.r.new}" data-tip="Create a voucher" aria-label="Create a voucher"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>` : ''}</div>
           ${all.length ? `<div class="loy-use"><div><b>${money(sold)}</b><span>sold</span></div><div><b>${ow.n}</b><span>open</span></div><div><b>${money(ow.a)}</b><span>still to use</span></div><div class="${cnt('unpaid') ? 'warn' : ''}"><b>${cnt('unpaid')}</b><span>awaiting payment</span></div></div>` : ''}
           <div class="bkt-seg">${[['unpaid', 'Awaiting payment'], ['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-vf="${k}" class="${VOUV.f === k ? 'on' : ''}">${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-vs="${k}" class="${VOUV.k === k ? 'sorted' : ''}">${l}${VOUV.k === k ? (VOUV.d > 0 ? ' \u25b2' : ' \u25bc') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
@@ -3177,7 +3177,7 @@ const VIEWS = {
           <div class="search-bar"><input class="in" id="loy-q" type="search" placeholder="Search rewards…" value="${esc(LOYV.q)}" autocomplete="off">
             <button class="btn icon-btn" id="loy-csv" data-tip="What's shown, as a spreadsheet (CSV)" aria-label="Spreadsheet"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
             <button class="btn icon-btn" data-xfer="out" data-xk="loy" data-tip="Transfer to another artist: rewards (and their clients and bookings) to a file they import" aria-label="Transfer out"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button class="btn icon-btn" data-xfer="in" data-tip="Bring in a transfer from another artist" aria-label="Bring in a transfer"><svg viewBox="0 0 24 24"><path d="M10 14L20 4M10 14v-6M10 14h6"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
-            ${Loy.on() ? '<button class="btn primary icon-btn" id="loy-new" data-tip="Create a reward: a gift, a holiday, an apology\u2026" aria-label="Create a reward"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' : ''}</div>
+            ${Loy.on() ? tagBtn(LYS.pc ? 'pcreward' : 'reward') + '<button class="btn primary icon-btn" id="loy-new" data-tip="Create a reward: a gift, a holiday, an apology\u2026" aria-label="Create a reward"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>' : ''}</div>
           ${useHtml}
           <div class="bkt-seg">${[['open', 'Open'], ['used', 'Used'], ['expired', 'Ran out'], ['void', 'Cancelled'], ['all', 'All'], ['deleted', 'Deleted']].map(([k, l]) => `<button data-lf="${k}" class="${LOYV.f === k ? 'on' : ''}" ${k === 'expired' ? 'data-tip="Rewards that ran out without being claimed"' : k === 'deleted' ? 'data-tip="Deleted rewards, kept with the reason; restore them from here"' : ''}>${l} <small>${cnt(k)}</small></button>`).join('')}</div>
           ${rows.length ? `<div class="bkt-scroll"><table class="bkt loy-t"><thead><tr>${COLS.map(([k, l]) => `<th data-ls="${k}" class="${LOYV.k === k ? 'sorted' : ''}">${l}${LOYV.k === k ? (LOYV.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th class="c-act"></th></tr></thead>
@@ -3302,7 +3302,7 @@ const VIEWS = {
       <div class="row" style="margin-bottom:12px">
         <button class="btn" id="r-share" style="flex:1" data-tip="Send the rules you're viewing as text, e.g. to a client or apprentice">Share</button>
         <button class="btn icon-btn" id="r-print" data-tip="Print or export your rules" aria-label="Print or export rules"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg></button>
-        <a class="btn icon-btn" href="#rules-table" data-tip="All rules as a table: search, filter, edit, export and print" aria-label="Rules table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
+        ${tagBtn('rule')}<a class="btn icon-btn" href="#rules-table" data-tip="All rules as a table: search, filter, edit, export and print" aria-label="Rules table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a>
         <button class="btn primary" id="r-add" style="flex:1">+ Add rule</button>
       </div>
       <div class="c-cats" id="r-cats"></div>
@@ -13397,6 +13397,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 614, when: '2026-12-03T22:00', added: [
+    'NFC tags and QR codes now in Clients, Book, Rules, Vouchers and Loyalty too (piercing ones included): the tag button beside the table or + button makes a shortcut to a new client, booking, rule, voucher or reward with details already filled in.',
+    'Client tags remind you to fill in only what every new client shares, such as how they found you, never their own details.',
+    'Vouchers: the + button opens the new voucher screen properly again.'],
+    test: 'In Vouchers, tap the tag button, choose an amount and message, press Done and scan the QR code: New voucher should open with both filled in. Try the same in Book with a description.' },
   { build: 613, when: '2026-12-03T21:00', added: [
     'NFC tags: shortcuts are now about half the size, so a simple one fits even a small NTAG213 sticker. Tags written before still work.',
     'The tag page shows how many bytes this tag needs and which sticker types it fits (NTAG213, 215 or 216).',
@@ -14414,16 +14419,23 @@ Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory
 const TAG_KINDS = {
   stock: { name: 'Stock item', route: 'inv-edit/new', form: '#inv-form', back: 'inventory', what: 'the new stock item screen' },
   pcstock: { name: 'Piercing stock item', route: 'pc-edit/new', form: '#inv-form', back: 'pc-stock', what: 'the new piercing stock item screen' },
-  quote: { name: 'Quote', route: 'quote', quote: true, back: 'quote', what: 'the quote calculator' } };
+  quote: { name: 'Quote', route: 'quote', quote: true, back: 'quote', what: 'the quote calculator' },
+  client: { name: 'Client', route: 'client-edit/new', form: '#c-form', back: 'clients', what: 'the new client screen', ph: 'e.g. Walk-in, from Instagram' },
+  booking: { name: 'Booking', route: 'booking-edit/new', form: '#b-form', back: 'book', what: 'the new booking screen', ph: 'e.g. 2 hour session' },
+  rule: { name: 'Rule', route: 'rule-edit/new', form: '#r-form', back: 'rules', what: 'the new rule screen', ph: 'e.g. Studio rule' },
+  voucher: { name: 'Voucher', route: 'vou-new', form: '#vn-form', back: 'vouchers', what: 'the new voucher screen', ph: 'e.g. R500 gift voucher' },
+  pcvoucher: { name: 'Piercing voucher', route: 'pc-vou-new', form: '#vn-form', back: 'pc-vouchers', what: 'the new piercing voucher screen', ph: 'e.g. R300 gift voucher' },
+  reward: { name: 'Loyalty reward', route: 'loy-new', form: '#ln-form', back: 'loyalty', what: 'the new reward screen', ph: 'e.g. Birthday gift' },
+  pcreward: { name: 'Piercing loyalty reward', route: 'pc-loy-new', form: '#ln-form', back: 'pc-loyalty', what: 'the new piercing reward screen', ph: 'e.g. Birthday gift' } };
 const TAG_QZ = ['title', 'job', 'jobLvl', 'place', 'side', 'w', 'h', 'sized', 'colour', 'detail', 'detailSet', 'style', 'styleSet', 'lettering', 'text', 'letter'];   /* what a quote tag keeps */
 const TAGP = { kind: null, name: '', v: null, lbl: {} };   /* the tag being programmed */
 let TAGM = null, TAG_FILL = null;   /* TAGM: choosing what a tag fills in, on the real screen; TAG_FILL: a scanned tag waiting for its screen */
 const tagEnc = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /* The short form, to fit the smallest stickers (an NTAG213 holds about 137 bytes): #t/<kind letter>?field=value&...,
    with _n the tag's name. The longer base64 form (build 612) is still read. */
-const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q' };
+const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q', client: 'c', booking: 'b', rule: 'r', voucher: 'v', pcvoucher: 'w', reward: 'l', pcreward: 'm' };
 const tagShort = (o) => '#t/' + TAG_K1[o.k] + (o.n || Object.keys(o.v || {}).length ? '?' + new URLSearchParams([...(o.n ? [['_n', o.n]] : []), ...Object.entries(o.v || {}).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, v]) => [k, v === true ? '1' : v === false ? '0' : String(v)])]).toString().replace(/\+/g, '%20') : '');
-const tagDec = (s) => { const m = /^([spq])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
+const tagDec = (s) => { const m = /^([spqcbrvwlm])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
     for (const [a, b] of new URLSearchParams(m[2] || '')) { if (a === '_n') { n = b; continue; } v[a] = k !== 'quote' ? b : a === 'lettering' ? b === '1' : /^-?\d+(\.\d+)?$/.test(b) && a !== 'title' && a !== 'text' ? +b : b; }
     if (k === 'quote') { if (v.w || v.h) v.sized = true; if (v.detail !== undefined) v.detailSet = true; if (v.style) v.styleSet = true; }
     return { k, ...(n ? { n } : {}), v }; }
@@ -14449,7 +14461,7 @@ function tagAfterMount(key) {
   if (TAGM) { tagBar(); const f0 = TAG_KINDS[TAGM].form && $(TAG_KINDS[TAGM].form); tagDef = f0 ? tagVals(f0) : {}; }   /* the screen's own starting values aren't kept on the tag */
   const t = TAG_FILL; if (!t || full !== TAG_KINDS[t.k].route) return; TAG_FILL = null; const K = TAG_KINDS[t.k];
   if (K.form) { const f = $(K.form); if (!f) return;
-    for (const [n, v] of Object.entries(t.v || {})) { const i = f.elements[n]; if (!i) continue;
+    for (const [n, v] of Object.entries(t.v || {})) { const i = tagEl(f, n); if (!i) continue;
       if (i.type === 'checkbox') i.checked = !!+v || v === true; else i.value = v; i.dispatchEvent?.(new Event('input', { bubbles: true })); i.dispatchEvent?.(new Event('change', { bubbles: true })); } }
   toast(`Filled in from the tag${t.n ? ' \u201c' + t.n + '\u201d' : ''}. Add the rest, then save.`, 4000); }
 /* Choosing what a tag fills in happens on the screen itself: a bar along the top, Done (or the screen's own Save)
@@ -14459,7 +14471,9 @@ function tagBar() { if ($('#tag-bar')) return; const b = document.createElement(
   document.body.appendChild(b); b.onclick = (e) => { const x = e.target.closest('[data-tagb]'); if (x) tagDone(x.dataset.tagb === '1'); }; }
 let tagQzKeep = null, tagDef = {};
 // A form's named fields as text ('1' or '' for a tick box).
-const tagVals = (f) => { const o = {}; for (const i of f.elements) { if (!i.name || i.type === 'hidden' || i.type === 'file' || i.disabled || o[i.name] !== undefined) continue; o[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '') : String(i.value || '').trim(); } return o; };
+const tagKey = (i) => i.name || (i.id && !/-q$/.test(i.id) ? '.' + i.id : '');   /* named fields, or ones known by id (vouchers, rewards); not search boxes */
+const tagEl = (f, n) => n[0] === '.' ? f.querySelector('#' + CSS.escape(n.slice(1))) : f.elements[n];
+const tagVals = (f) => { const o = {}; for (const i of f.elements) { const n = tagKey(i); if (!n || i.type === 'hidden' || i.type === 'file' || i.type === 'search' || i.disabled || o[n] !== undefined) continue; o[n] = i.type === 'checkbox' ? (i.checked ? '1' : '') : String(i.value || '').trim(); } return o; };
 function tagStart(kind) { TAGM = kind; const K = TAG_KINDS[kind];
   if (K.quote) { tagQzKeep = JSON.stringify(QZ); Object.assign(QZ, JSON.parse(JSON.stringify(QZ_RESET))); if (TAGP.kind === kind && TAGP.v) Object.assign(QZ, TAGP.v, { seen: QZ_STEPS.length - 1 }); }
   else if (TAGP.kind === kind && TAGP.v) TAG_FILL = { k: kind, v: TAGP.v };
@@ -14467,7 +14481,7 @@ function tagStart(kind) { TAGM = kind; const K = TAG_KINDS[kind];
 function tagDone(keep) { const kind = TAGM, K = TAG_KINDS[kind]; if (!kind) return;
   if (keep) { let v = {};
     if (K.quote) { const d = JSON.parse(JSON.stringify(QZ_RESET)); for (const k of TAG_QZ) if (JSON.stringify(QZ[k]) !== JSON.stringify(d[k])) v[k] = QZ[k]; }
-    else { const f = $(K.form); if (f) { const now = tagVals(f); for (const [n, val] of Object.entries(now)) if (val !== tagDef[n]) { v[n] = val; TAGP.lbl[n] = f.elements[n]?.closest?.('label')?.querySelector('span')?.textContent.trim() || ''; } } }
+    else { const f = $(K.form); if (f) { const now = tagVals(f); for (const [n, val] of Object.entries(now)) if (val !== tagDef[n]) { v[n] = val; { const el = tagEl(f, n); TAGP.lbl[n] = (el?.closest('label')?.querySelector('span')?.textContent || el?.closest('.fsec')?.querySelector(':scope > h3, :scope > summary')?.firstChild?.textContent || el?.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 40); } } } }
     TAGP.kind = kind; TAGP.v = v; }
   if (K.quote && tagQzKeep) { const o = JSON.parse(tagQzKeep); for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, o); tagQzKeep = null; }
   TAGM = null; $('#tag-bar')?.remove(); Dirty.set(false); location.hash = 'tag/' + kind; }
@@ -14485,7 +14499,7 @@ async function tagDraw(kind) {
   if (TAGP.kind !== kind) { TAGP.kind = kind; TAGP.v = null; TAGP.name = ''; }
   const dev = tagDev(), nfcOk = dev === 'android' && tagNfc(), v = TAGP.v, has = v && Object.keys(v).length;
   const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 6;   /* the URL record and its headers */
-  const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
+  const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/^\.\w+-/, '').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
   el.innerHTML = `<div class="tag-page">
     <div class="card tag-what">
       <h2 style="margin-top:0">NFC tags and QR codes</h2>
@@ -14502,7 +14516,7 @@ async function tagDraw(kind) {
     </div>
     <div class="card">
       <div class="lbl" style="margin-top:0">1. What it fills in</div>
-      <label class="field"><span>Name on the tag <span class="muted">(optional)</span></span><input class="in" id="tag-name" maxlength="40" value="${esc(TAGP.name)}" placeholder="${kind === 'quote' ? 'e.g. Small fine-line wrist piece' : 'e.g. RL 3 needles'}" autocomplete="off"></label>
+      <label class="field"><span>Name on the tag <span class="muted">(optional)</span></span><input class="in" id="tag-name" maxlength="40" value="${esc(TAGP.name)}" placeholder="${K.ph || (kind === 'quote' ? 'e.g. Small fine-line wrist piece' : 'e.g. RL 3 needles')}" autocomplete="off"></label>
       ${has ? `<ul class="tag-vals">${rows}</ul>` : `<p class="muted tag-note">Nothing chosen yet: the tag would open ${K.what} empty.</p>`}
       <button class="btn${has ? '' : ' primary'}" data-tag="pick">${has ? 'Change what it fills in' : 'Choose what it fills in'}</button>
       ${has ? '<button class="btn" data-tag="clear">Clear</button>' : ''}
@@ -14521,7 +14535,7 @@ async function tagDraw(kind) {
         <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" data-tag="qrpng">Save PNG</button><button class="btn" data-tag="qrprint">Print</button><button class="btn" data-tag="copy">Copy link</button></div>
       </div>
     </div>
-    <p class="muted tag-note">Anyone can scan a tag, so keep client names, phone numbers and prices off them.</p></div>`;
+    <p class="muted tag-note">Anyone can scan a tag, so keep client names, phone numbers and prices off them.${kind === 'client' ? ' For a client tag, fill in only what every new client shares (how they found you, say), not their details.' : ''}</p></div>`;
   const qc = tagQrCanvas(url, TAGP.name || K.name, 6), cv = $('#tag-qrc'); if (qc) { cv.width = qc.width; cv.height = qc.height; cv.getContext('2d').drawImage(qc, 0, 0); } else cv.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Too much for a QR code: fill in less.' }));
   $('#tag-name').oninput = (e) => { TAGP.name = e.target.value.trim(); clearTimeout(tagDraw.t); tagDraw.t = setTimeout(() => { const p2 = $('#tag-name'), at = p2.selectionStart; tagDraw(kind).then(() => { const n2 = $('#tag-name'); n2.focus(); n2.setSelectionRange(at, at); }); }, 500); };
   const msg = (t) => { const m = $('#tag-nfcmsg'); if (m) m.textContent = t; };
