@@ -3195,7 +3195,7 @@ label.field span span { display: inline; margin: 0; }   /* a note inside a field
 .pt-rec { display: grid; gap: 2px; min-width: 220px; } .pt-rec span { display: flex; gap: 10px; justify-content: space-between; } .pt-rec span i { font-style: normal; color: var(--ink2); white-space: nowrap; }
 #pt td.num, #pt th.num { text-align: right; white-space: nowrap; } #pt td { vertical-align: top; } #pt td a { color: var(--ink); font-weight: 600; text-decoration: none; }
 a.bkt-btn { text-decoration: none; }
-@media (min-width: 601px) { #pt .pt-n { min-width: 130px; } #pt .c-till { white-space: nowrap; } #pt .pt-rec { min-width: 170px; } }
+@media (min-width: 601px) { #pt .pt-n { min-width: 130px; } #pt .c-till { white-space: nowrap; } #pt .pt-rec { min-width: 140px; } }
 /* products table on phones: each product a card (name and price, category and till, the recipe, cost and margin) */
 @media (max-width: 600px) {
   #pt table, #pt tbody { display: block; } #pt thead { display: none; }
@@ -3207,7 +3207,10 @@ a.bkt-btn { text-decoration: none; }
   #pt td.c-cost { grid-area: 4 / 1; text-align: left; } #pt .c-mar { grid-area: 4 / 2; text-align: right; }
   #pt .c-cost::before, #pt .c-mar::before { content: attr(data-l) ' '; color: var(--ink2); font-size: 12px; }
 }
-:root { --app-build: 633; }
+.pos-badge.ok { color: var(--teal); border-color: var(--teal2); }
+.pos-cnt { margin: 0 0 10px; } .pos-made-n { display: block; font-size: 26px; line-height: 42px; } .pos-made-n.low { color: var(--amber, #e0a030); }
+@media (max-width: 600px) { #pt .c-made { grid-area: 5 / 1 / auto / -1; } #pt .c-made::before { content: attr(data-l) ' '; color: var(--ink2); font-size: 12px; } }
+:root { --app-build: 634; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

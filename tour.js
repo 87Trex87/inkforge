@@ -141,7 +141,7 @@ const TOUR_STEPS = [
   { id: 'pos', route: 'pos', sel: '#view', title: 'Point of sale',
     pre: () => { if (WS.cur?.test) Settings.set('pos_on', '1'); render(); },
     text: 'A till for what you sell: aftercare kits, jewellery packs, merchandise. Its own stats and day end, apart from tattoos and piercing.',
-    more: 'Switch it on in Settings, or tick Point of sale too when making a new workspace. In Products and recipes, build each product from your stock (a stud, its bag and a sticker, say): InkForge works out what it costs you, and a markup suggests a price. Products kept for costing only never reach the till. The till has a keypad, discounts, VAT and payment methods, takes the recipe off stock when it sells, and every void asks why. Ring products up with an NFC tag, a QR code or a barcode scanner. The table button in Products and recipes lists every recipe to print, save as a PDF, a picture or a spreadsheet, and Export and Import move products and their recipes to another workspace.' },
+    more: 'Switch it on in Settings, or tick Point of sale too when making a new workspace. In Products and recipes, build each product from your stock (a stud, its bag and a sticker, say): InkForge works out what it costs you, and a markup suggests a price. Products kept for costing only never reach the till. The till has a keypad, discounts, VAT and payment methods, takes the recipe off stock when it sells, and every void asks why. Ring products up with an NFC tag, a QR code or a barcode scanner. Kits you pack ahead can be kept made up: Make up takes their items off stock, a sale uses a made-up one first, and Count made-up stock-takes them like any stock. The table button in Products and recipes lists every recipe to print, save as a PDF, a picture or a spreadsheet, and Export and Import move products and their recipes to another workspace.' },
   { id: 'piercing', route: 'piercing', sel: '#view', title: 'Piercing',
     pre: () => { if (WS.cur?.test) Settings.set('pc_on', '1'); render(); },
     text: 'Body piercing as its own side of the studio: its stock, pay, stats, consent and aftercare, apart from tattoos.',
@@ -514,6 +514,10 @@ const Practice = {
       await sale(2, 10.5, [['Aftercare kit', 1], ['Studio cap', 1]], 'Card'); await sale(1, 14, [['Sticker sheet', 3]], 'Cash', { tend: 100 });
       const s0 = await sale(0, 10, [['Aftercare kit', 1], ['Studio T-shirt', 1]], 'Card');
       await q(`INSERT INTO pos_voids (at, name, qty, amount, reason, sale_id) VALUES (datetime('now', 'start of day', '+10 hours'), 'Studio cap', 1, 250, 'Rung up by mistake', ?)`, [s0]);   /* taken off before paying */
+      /* five aftercare kits packed ahead (their items off stock), one sold since: 4 made up, keep at least 3 */
+      await q('UPDATE pos_products SET made = 1, qty = 4, min_qty = 3 WHERE id = ?', [P['Aftercare kit'].pid]);
+      for (const [pn, pq] of P['Aftercare kit'].parts) await q('UPDATE inventory_items SET qty = qty - ? WHERE name = ?', [pq * 5, pn]);
+      await q(`INSERT INTO pos_makeups (at, product_id, name, qty) VALUES (datetime('now', '-2 days'), ?, 'Aftercare kit', 5)`, [P['Aftercare kit'].pid]);
     } catch (e) { console.warn('Practice point of sale:', e); }
     // Cancelled bookings, and so an unreliable client
     for (const [n, hm, who, desc, by, why] of [[-9, '11:00', 'Morgan', 'Back piece, session 1', 'noshow', 'No reply on the day'], [-25, '14:00', 'Morgan', 'Back piece consult', 'client', 'Sick'],

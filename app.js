@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 633;
+const APP_BUILD = 634;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -568,7 +568,29 @@ const MIGRATIONS = [
    CREATE INDEX idx_pos_sales_at ON pos_sales (created_at);
    CREATE INDEX idx_pos_lines_sale ON pos_sale_lines (sale_id);`,
   // a till product's own photo (media file name); without one, the first recipe item's stock photo shows
-  `ALTER TABLE pos_products ADD COLUMN photo_ref TEXT;`
+  `ALTER TABLE pos_products ADD COLUMN photo_ref TEXT;`,
+  /* Made-up products: kits packed ahead. made 1 = kept made up and counted; qty is how many are made up now and
+     min_qty how many to keep; step and supplier let the stock take and count order work on them as on stock.
+     pos_takes and pos_take_lines are their stock takes, pos_makeups each time some were made up (qty) or broken up
+     (qty below 0), and a sale's move can be a made-up one (prod_id) rather than a stock item. */
+  `ALTER TABLE pos_products ADD COLUMN made INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE pos_products ADD COLUMN qty REAL NOT NULL DEFAULT 0;
+   ALTER TABLE pos_products ADD COLUMN min_qty REAL NOT NULL DEFAULT 0;
+   ALTER TABLE pos_products ADD COLUMN step REAL NOT NULL DEFAULT 1;
+   ALTER TABLE pos_products ADD COLUMN supplier TEXT;
+   ALTER TABLE pos_moves ADD COLUMN prod_id INTEGER REFERENCES pos_products(id) ON DELETE SET NULL;
+   CREATE TABLE pos_takes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     taken_at TEXT NOT NULL DEFAULT (datetime('now')), notes TEXT);
+   CREATE TABLE pos_take_lines (
+     take_id INTEGER NOT NULL REFERENCES pos_takes(id) ON DELETE CASCADE,
+     item_id INTEGER REFERENCES pos_products(id) ON DELETE SET NULL,
+     item_name TEXT NOT NULL, expected REAL, counted REAL NOT NULL);
+   CREATE TABLE pos_makeups (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT NOT NULL DEFAULT (datetime('now')),
+     product_id INTEGER REFERENCES pos_products(id) ON DELETE SET NULL,
+     name TEXT NOT NULL, qty REAL NOT NULL);`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -2654,6 +2676,11 @@ const VIEWS = {
       <div class="bkt-panel"><div id="pt-f"></div><div id="pt"></div></div></div>`,
     mount() { posTable(); }
   },
+  'pos-take': {
+    title: () => 'Count made-up products',
+    render: () => '<form id="stk" class="card pro" autocomplete="off"></form>',
+    mount() { return VIEWS.stocktake.mount(); }
+  },
   'pos-till': {
     title: () => 'Till',
     render: () => '<div id="till"></div>',
@@ -2909,9 +2936,9 @@ const VIEWS = {
     title: () => 'Stock take',
     render: () => '<form id="stk" class="card pro" autocomplete="off"></form>',
     async mount() {
-      let items = await DB.all(`SELECT * FROM ${IVS.t} WHERE active = 1`);
+      let items = await DB.all(`SELECT * FROM ${IVS.t} WHERE active = 1${IVS.w || ''}`);
       const el = $('#stk');
-      if (!items.length) { el.innerHTML = '<p class="muted" style="padding:16px 20px;margin:0">Add some inventory items first.</p>'; return; }
+      if (!items.length) { el.innerHTML = `<p class="muted" style="padding:16px 20px;margin:0">${IVS.none || 'Add some inventory items first.'}</p>`; return; }
       /* In the count order: by category, a section each; any other order, one list top to bottom. Counts typed so far
          stay when the order changes. */
       const typed = new Map();
@@ -2952,7 +2979,9 @@ const VIEWS = {
         await DB.tx(counts.flatMap(c => [
           { sql: `INSERT INTO ${IVS.kl} (take_id, item_id, item_name, expected, counted) VALUES (?, ?, ?, ?, ?)`, params: [tid, c.item.id, c.item.name, c.item.qty, c.counted] },
           ...(c.counted !== c.item.qty ? [{ sql: `UPDATE ${IVS.t} SET qty = ?, updated_at = datetime('now') WHERE id = ?`, params: [c.counted, c.item.id] }] : [])]));
-        Dirty.set(false); toast(`Stock take saved. ${diffs} adjusted.`); location.replace('#' + IVS.r.list);
+        Dirty.set(false); toast(`Stock take saved. ${diffs} adjusted.`);
+        for (let i = 0; i < 40 && (history.state?.dlg || modalTop()); i++) await new Promise(r => setTimeout(r, 25));   /* the confirm's own step back lands first, or it would undo this */
+        location.replace('#' + IVS.r.list);
       };
       draw(); Dirty.set(false);
     }
@@ -4003,7 +4032,7 @@ const SETX_GROUPS = [
   ['vouchers', 'Vouchers', 'On or off, the voucher settings, the message, the guide and the card designs.', ['vou_on', 'vou_cfg', 'vou_msg', 'vou_guide', /^vou_design/]],
   ['pcprices', 'Piercing price list', 'Your piercing prices, pair prices and the note under the list.', ['pc_prices']],
   ['pcloyalty', 'Piercing loyalty', 'The piercing loyalty program: on or off, rewards and tiers, messages, guide and card designs.', ['pcloy_on', 'pcloy_cfg', 'pcloy_msg', 'pcloy_guide', /^pcloy_design/]],
-  ['pos', 'Point of sale', 'Whether the point of sale is on, VAT, payment methods, void reasons and the day end log.', ['pos_on', 'pos_vat', 'pos_vat_incl', 'pos_voids', 'pos_methods', 'pos_de_at', 'pos_de_log']],
+  ['pos', 'Point of sale', 'Whether the point of sale is on, VAT, payment methods, void reasons, the day end log and the made-up count order.', ['pos_on', 'pos_vat', 'pos_vat_incl', 'pos_voids', 'pos_methods', 'pos_de_at', 'pos_de_log', 'pos_inv_order']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
@@ -4589,8 +4618,9 @@ const MERGE_TABLES = {
   stock_take_lines: { section: 'inventory', fk: { take_id: 'stock_takes', item_id: 'inventory_items' } },
   pc_items: { section: 'pcstock' }, pc_takes: { section: 'pcstock' },
   pos_sales: { section: 'pos' }, pos_sale_lines: { section: 'pos', fk: { sale_id: 'pos_sales', product_id: 'pos_products' } },
-  pos_moves: { section: 'pos', fk: { sale_id: 'pos_sales', inv_id: 'inventory_items', pc_id: 'pc_items' } }, pos_voids: { section: 'pos', fk: { sale_id: 'pos_sales' } },
+  pos_moves: { section: 'pos', fk: { sale_id: 'pos_sales', inv_id: 'inventory_items', pc_id: 'pc_items', prod_id: 'pos_products' } }, pos_voids: { section: 'pos', fk: { sale_id: 'pos_sales' } },
   pos_products: { section: 'pos', refs: ['photo_ref'] }, pos_parts: { section: 'pos', fk: { product_id: 'pos_products', inv_id: 'inventory_items', pc_id: 'pc_items' } },
+  pos_takes: { section: 'pos' }, pos_take_lines: { section: 'pos', fk: { take_id: 'pos_takes', item_id: 'pos_products' } }, pos_makeups: { section: 'pos', fk: { product_id: 'pos_products' } },
   pc_take_lines: { section: 'pcstock', fk: { take_id: 'pc_takes', item_id: 'pc_items' } },
   rules: { section: 'rules' },
   quotes: { section: 'quotes', fk: { booking_id: 'bookings' }, refs: ['design_ref'] },
@@ -9534,11 +9564,11 @@ function invOrder(rows, mode = invOrderMode()) { const nm = (a, b) => String(a.n
     low: (a, b) => ((a.qty - a.min_qty) - (b.qty - b.min_qty)) || nm(a, b),
     custom: (a, b) => ((a.sort ?? 1e9) - (b.sort ?? 1e9)) || ct(a).localeCompare(ct(b)) || nm(a, b) }[mode] || nm;
   return [...rows].sort(by); }
-const invOrderSel = (id) => `<label class="inv-ord" data-tip="The order you count in: on the stock take, the printed sheet and this list"><span>Count order</span><select class="in" id="${id}">${INV_ORDERS.map(([v, l]) => `<option value="${v}" ${invOrderMode() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+const invOrderSel = (id) => `<label class="inv-ord" data-tip="The order you count in: on the stock take, the printed sheet and this list"><span>Count order</span><select class="in" id="${id}">${INV_ORDERS.filter(([v]) => !(IVS.pos && v === 'supplier')).map(([v, l]) => `<option value="${v}" ${invOrderMode() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <button type="button" class="btn small" data-invarr data-tip="Drag the items into the order you walk the shop">Arrange…</button>`;
 /* Arrange: drag the active items into the order you count them (it becomes My order). */
 async function invArrange(after) {
-  let list = invOrder(await DB.all(`SELECT id, name, category, supplier, qty, min_qty, sort FROM ${IVS.t} WHERE active = 1`), 'custom');
+  let list = invOrder(await DB.all(`SELECT id, name, category, supplier, qty, min_qty, sort FROM ${IVS.t} WHERE active = 1${IVS.w || ''}`), 'custom');
   if (!list.length) return toast('No active stock items yet.');
   const o = document.createElement('div'); o.id = 'merge-dlg'; let hl = null, hlT = 0;
   /* The window is built once; only the rows redraw, so the list keeps its scroll while you drag and move things. */
@@ -13539,6 +13569,13 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 634, when: '2026-12-04T11:30', added: [
+    'Made-up products: tick Keep some made up on a POS product, then Make up takes its recipe items off stock and adds to the made-up count. Break up puts them back.',
+    'The till sells made-up kits first, and only takes the loose recipe items once none are left. A void puts back exactly what went.',
+    'Count made-up (POS home, or the products list): the same stock take as your stock, with count one at a time, count order and Arrange.',
+    'Made-up counts show in the products list, the table, its print and CSV, and Day end lists kits at or below their minimum.',
+    'Fixed: after saving a stock take, it now goes back to the list instead of staying on the count.'],
+    test: ['Open a product, tick Keep some made up, save, then Make up 3: its stock items should drop.', 'Sell more than are made up: the made-up count goes to 0 and the rest come off the stock items.', 'POS › Count made-up: count one, save, and it should go back to the products list.'] },
   { build: 633, when: '2026-12-04T10:30', added: [
     'POS products table on a phone: each product is a card with its price, recipe, cost and margin, instead of a table you had to scroll sideways.',
     'On a tablet, the products table fits without scrolling and “Costing only” stays on one line.'],
@@ -14584,7 +14621,7 @@ const wsDesign = () => wsMode() === 'design';
    portfolio stay. The Piercing button in the main strip holds everything piercing. */
 const wsPierce = () => wsMode() === 'piercing';
 const posOn = () => !wsDesign() && Settings.get('pos_on') === '1';
-const POS_ONLY = new Set(['pos', 'pos-products', 'pos-table', 'pos-edit', 'pos-till', 'pos-sales', 'pos-set', 'pos-stats', 'pos-dayend']);
+const POS_ONLY = new Set(['pos', 'pos-products', 'pos-table', 'pos-take', 'pos-edit', 'pos-till', 'pos-sales', 'pos-set', 'pos-stats', 'pos-dayend']);
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'cup', 'split', 'sizes']);
@@ -14594,6 +14631,9 @@ const PC_ONLY = new Set(['piercing', 'pc-prices', 'pc-stock', 'pc-table', 'pc-ed
    are piercing), and by anything working on a store from elsewhere (merge) through ivWith. */
 const IVS_TAT = { pc: false, t: 'inventory_items', k: 'stock_takes', kl: 'stock_take_lines', ord: 'inv_order', tbl: 'it_table', lib: 'inventory', file: 'stock', r: { list: 'inventory', table: 'inventory-table', edit: 'inv-edit', take: 'stocktake' } };
 const IVS_PC = { pc: true, t: 'pc_items', k: 'pc_takes', kl: 'pc_take_lines', ord: 'pc_inv_order', tbl: 'pc_table', lib: 'pcstock', file: 'pcstock', r: { list: 'pc-stock', table: 'pc-table', edit: 'pc-edit', take: 'pc-take' } };
+/* Made-up products (kits packed ahead) counted with the same stock take, count one at a time and count order */
+const IVS_POS = { pc: false, pos: true, t: 'pos_products', k: 'pos_takes', kl: 'pos_take_lines', ord: 'pos_inv_order', tbl: 'pos_tbl', lib: 'posstock', file: 'posstock', w: ' AND made = 1',
+  none: 'No products are kept made up yet. Open a product and tick Keep some made up, then make some up.', r: { list: 'pos-products', table: 'pos-table', edit: 'pos-edit', take: 'pos-take' } };
 let IVS = IVS_TAT;
 /* Loyalty is kept in two programs that never mix: tattoo (loyalty_rewards, settings loy_*) and piercing
    (pc_loyalty_rewards, settings pcloy_*). The same screens and Loy serve both; LYS is the program in use, set by the
@@ -14635,7 +14675,7 @@ const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'client
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more', tags: 'more',
-  'pos-products': 'pos', 'pos-table': 'pos', 'pos-edit': 'pos', 'pos-till': 'pos', 'pos-sales': 'pos', 'pos-set': 'pos', 'pos-stats': 'pos', 'pos-dayend': 'pos',
+  'pos-products': 'pos', 'pos-table': 'pos', 'pos-take': 'pos', 'pos-edit': 'pos', 'pos-till': 'pos', 'pos-sales': 'pos', 'pos-set': 'pos', 'pos-stats': 'pos', 'pos-dayend': 'pos',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
@@ -14648,7 +14688,7 @@ Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory
    in the till or the stats. The till, sales, voids, stats and day end come in the next phases. */
 const posHome = () => deskGroup('Selling', [deskApp('pos', 'Till', 'pos-till'), deskApp('saved', 'Sales', 'pos-sales')])
   + deskGroup('Earnings', [deskApp('stats', 'POS stats', 'pos-stats'), deskApp('stats', 'Day end', 'pos-dayend')])
-  + deskGroup('Products', [deskApp('recipe', 'Products and recipes', 'pos-products')])
+  + deskGroup('Products', [deskApp('recipe', 'Products and recipes', 'pos-products'), deskApp('stock', 'Count made-up', 'pos-take')])
   + deskGroup('Settings', [deskApp('settings', 'Till settings', 'pos-set')]);
 const POSV = { q: '', f: 'all' };
 const posMoney = (v) => v == null || v === '' || isNaN(v) ? '\u2014' : (Settings.get('currency') || '') + (Math.round(+v * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });   /* always cents, as a till shows them */
@@ -14665,10 +14705,11 @@ async function posList() {
   const rows = all.filter(p => (POSV.f === 'all' || (POSV.f === 'sale' ? p.active : !p.active)) && (!q || [p.name, p.category, ...p.parts.map(x => x.live_name || x.name)].some(s => String(s || '').toLowerCase().includes(q))));
   el.innerHTML = `<div class="search-bar"><input class="in" id="pos-q" type="search" placeholder="Search products\u2026" value="${esc(POSV.q)}" autocomplete="off">
       ${tagBtn('posprod')}<a class="btn icon-btn" href="#pos-table" data-tip="All products and their recipes as a table: print, PDF, picture, CSV, export and import" aria-label="Products table"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></a><a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
+    ${all.some(p => p.made && p.active) ? '<a class="btn small pos-cnt" href="#pos-take">Count made-up products</a>' : ''}
     <div class="seg pos-seg" id="pos-f">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, n]) => `<button data-pf="${k}" class="${POSV.f === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${rows.length ? `<div class="pos-list">${rows.map(p => { const m = posMargin(+p.price, p.cost);
       return `<a class="card pos-row ${p.active ? '' : 'off'}" href="#pos-edit/${p.id}">${ivThumb(p.thumb)}<div class="pos-rm"><b>${esc(p.name)}</b><span class="muted">${p.parts.length ? p.parts.map(x => `${+x.qty !== 1 ? (+x.qty) + ' \u00d7 ' : ''}${esc(x.live_name || x.name)}`).join(', ') : 'No items yet'}</span>
-        ${p.active ? '' : '<span class="pos-badge">Costing only</span>'}${p.noCost ? '<span class="pos-badge warn">Some items have no cost</span>' : ''}</div>
+        ${p.active ? '' : '<span class="pos-badge">Costing only</span>'}${p.active && p.made ? `<span class="pos-badge ${+p.min_qty > 0 && +p.qty <= +p.min_qty ? 'warn' : 'ok'}">${fmtQty(+p.qty)} made up</span>` : ''}${p.noCost ? '<span class="pos-badge warn">Some items have no cost</span>' : ''}</div>
         <div class="pos-rn"><b>${posMoney(p.price)}</b><span class="muted">cost ${posMoney(p.cost)}${m != null ? ` \u00b7 ${m}%` : ''}</span></div></a>`; }).join('')}</div>`
     : `<div class="card muted" style="text-align:center;padding:24px">${all.length ? 'Nothing matches.' : 'No products yet. Tap + to make one: pick the stock items that go into it, and InkForge works out what it costs you.'}</div>`}`;
   const qi = $('#pos-q'); qi.oninput = () => { POSV.q = qi.value; clearTimeout(posList.t); posList.t = setTimeout(() => posList().then(() => { const n = $('#pos-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 250); };
@@ -14687,18 +14728,18 @@ async function posTable() {
   const draw = async () => { rows = await posTableRows();
     $('#pt-f').innerHTML = `<div class="bkt-filters"><div class="bkt-seg">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, l]) => `<button data-ptf="${k}" class="${POSV.f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span style="flex:1"></span><span class="muted" style="font-size:13px">${rows.length} product${rows.length === 1 ? '' : 's'}</span></div>`;
-    el.innerHTML = rows.length ? `<div class="bkt-scroll"><table class="bkt"><thead><tr><th>Product</th><th>Category</th><th>Recipe</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Margin</th><th>Till</th></tr></thead><tbody>${rows.map(p => { const m = posMargin(+p.price, p.cost);
+    el.innerHTML = rows.length ? `<div class="bkt-scroll"><table class="bkt"><thead><tr><th>Product</th><th>Category</th><th>Recipe</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Margin</th><th class="num">Made up</th><th>Till</th></tr></thead><tbody>${rows.map(p => { const m = posMargin(+p.price, p.cost);
         return `<tr><td class="pt-n"><a href="#pos-edit/${p.id}">${esc(p.name)}</a></td><td class="c-cat">${esc(p.category || '')}</td>
           <td class="c-rec"><div class="pt-rec">${p.parts.length ? p.parts.map(x => `<span>${esc(posLine(x))}<i>${x.gone ? 'not in stock' : x.cost == null ? 'no cost' : posMoney((+x.cost || 0) * (+x.qty || 0))}</i></span>`).join('') : '<span class="muted">No items yet</span>'}</div></td>
-          <td class="num c-cost" data-l="Cost">${posMoney(p.cost)}${p.noCost ? ' *' : ''}</td><td class="num c-price">${p.price != null ? posMoney(p.price) : '—'}</td><td class="num c-mar" data-l="Margin">${m != null ? m + '%' : '—'}</td><td class="c-till">${p.active ? 'For sale' : 'Costing only'}</td></tr>`; }).join('')}</tbody></table></div>
+          <td class="num c-cost" data-l="Cost">${posMoney(p.cost)}${p.noCost ? ' *' : ''}</td><td class="num c-price">${p.price != null ? posMoney(p.price) : '—'}</td><td class="num c-mar" data-l="Margin">${m != null ? m + '%' : '—'}</td><td class="num c-made" data-l="Made up">${p.made && p.active ? fmtQty(+p.qty) + (+p.min_qty > 0 ? ' / ' + fmtQty(+p.min_qty) : '') : '\u2014'}</td><td class="c-till">${p.active ? 'For sale' : 'Costing only'}</td></tr>`; }).join('')}</tbody></table></div>
       ${rows.some(p => p.noCost) ? '<p class="muted" style="font-size:12px;margin:8px 2px 0">* Some of its items have no cost set, or are no longer in stock.</p>' : ''}`
       : `<div class="card muted" style="text-align:center;padding:24px">${POST.q.trim() || POSV.f !== 'all' ? 'Nothing matches.' : 'No products yet.'}</div>`;
     for (const b of ['#pt-csv', '#pt-print', '#pt-img']) $(b).disabled = !rows.length; };
   await draw();
   let t; $('#pt-q').oninput = (e) => { POST.q = e.target.value; clearTimeout(t); t = setTimeout(draw, 200); };
   $('#pt-f').onclick = (e) => { const b = e.target.closest('[data-ptf]'); if (b) { POSV.f = b.dataset.ptf; draw(); } };
-  $('#pt-csv').onclick = () => saveCsv(`InkForge-products-${ymd(new Date())}.csv`, ['Product', 'Category', 'Price', 'Product cost', 'Margin %', 'Till', 'Item', 'Quantity', 'Unit', 'Cost each', 'Item cost'],
-    rows.flatMap(p => { const head = [p.name, p.category || '', p.price ?? '', +p.cost.toFixed(2), posMargin(+p.price, p.cost) ?? '', p.active ? 'For sale' : 'Costing only'];
+  $('#pt-csv').onclick = () => saveCsv(`InkForge-products-${ymd(new Date())}.csv`, ['Product', 'Category', 'Price', 'Product cost', 'Margin %', 'Till', 'Made up', 'Keep at least', 'Item', 'Quantity', 'Unit', 'Cost each', 'Item cost'],
+    rows.flatMap(p => { const head = [p.name, p.category || '', p.price ?? '', +p.cost.toFixed(2), posMargin(+p.price, p.cost) ?? '', p.active ? 'For sale' : 'Costing only', p.made && p.active ? +p.qty : '', p.made && p.active ? +p.min_qty : ''];
       return p.parts.length ? p.parts.map(x => [...head, x.live_name || x.name, +x.qty, x.unit || '', x.cost ?? '', x.cost != null ? +((+x.cost) * (+x.qty)).toFixed(2) : '']) : [[...head, '', '', '', '', '']]; }));
   $('#pt-print').onclick = async () => { toast('Preparing…', 1200); printCanvas(...(await posDoc(rows)).map(p => p.cv)); };
   $('#pt-img').onclick = async () => { toast('Preparing…', 1200); const pages = await posDoc(rows);
@@ -14720,7 +14761,7 @@ async function posDoc(rows) {
     P.x.fillStyle = teal; P.x.fillRect(M, y - 26, 6, 34);
     P.text(fit(p.name, P.font(28, 700), CW * 0.62), M + 18, y, P.font(28, 700), ink);
     P.text(p.price != null ? posMoney(p.price) : 'No price', W - M, y, P.font(28, 700), p.active ? teal : soft, 'right');
-    P.text(fit([p.category, p.active ? '' : 'Costing only', `Cost ${posMoney(p.cost)}${p.noCost ? ' (incomplete)' : ''}`, m != null ? `Margin ${m}%` : ''].filter(Boolean).join(' · '), P.font(17), CW), M + 18, y + 30, P.font(17), soft); y += 52;
+    P.text(fit([p.category, p.active ? '' : 'Costing only', `Cost ${posMoney(p.cost)}${p.noCost ? ' (incomplete)' : ''}`, m != null ? `Margin ${m}%` : '', p.made && p.active ? `${fmtQty(+p.qty)} made up` + (+p.min_qty > 0 ? ` (keep ${fmtQty(+p.min_qty)})` : '') : ''].filter(Boolean).join(' · '), P.font(17), CW), M + 18, y + 30, P.font(17), soft); y += 52;
     const hdr = () => { P.x.fillStyle = '#e4efec'; P.x.fillRect(M, y, CW, RH); P.text('ITEM', X[0] + 10, y + 21, P.font(13, 700), soft); [['QUANTITY', 2], ['EACH', 3], ['COST', 4]].forEach(([h, i]) => P.text(h, X[i] - 10, y + 21, P.font(13, 700), soft, 'right')); y += RH; };
     hdr();
     if (!p.parts.length) { P.text('No items yet', X[0] + 10, y + 21, P.font(16), soft); y += RH; }
@@ -14742,7 +14783,7 @@ async function posExport(shown) {
   const pick = await xChoose('Export products', 'Products and their recipes, as a file to load into another workspace. Recipe items are matched to its stock by name.', vis.length, all.length, 'Every product'); if (!pick) return;
   const list = pick === 'all' ? all : all.filter(p => vis.some(v => v.id === p.id)), uid = await wsUid();
   const out = { inkforge: 'pos-products', v: POSX_V, ws: { uid, name: xWsName(XS_LOCAL) }, at: new Date().toISOString(),
-    items: list.map(p => ({ uid: uid + ':' + p.id, name: p.name, category: p.category || null, price: p.price ?? null, markup: p.markup ?? null, active: p.active ? 1 : 0, notes: p.notes || null, code: p.code || null, photo_ref: p.photo_ref || null,
+    items: list.map(p => ({ uid: uid + ':' + p.id, name: p.name, category: p.category || null, price: p.price ?? null, markup: p.markup ?? null, active: p.active ? 1 : 0, notes: p.notes || null, code: p.code || null, photo_ref: p.photo_ref || null, made: p.made ? 1 : 0, min_qty: +p.min_qty || 0,
       parts: p.parts.map(x => ({ name: x.live_name || x.name, qty: +x.qty, src: x.pc_id ? 'pc' : 'inv', unit: x.unit || null, cost: x.cost ?? null, category: x.category || null })) })),
     media: await xPackMedia(list.map(p => p.photo_ref || '').join(' ')) };
   await xSave(new File([JSON.stringify(out)], `products-${out.ws.name.replace(/[^\w-]+/g, '_')}-${ymd(new Date())}.inkpos`, { type: 'application/json' }), 'Products', `Saved ${list.length} product${list.length === 1 ? '' : 's'}.`); }
@@ -14776,8 +14817,8 @@ async function posImport(P0) {
   for (const { x, h } of go) {
     const vals = [String(x.name).trim(), x.category || null, x.price == null ? null : +x.price, x.markup == null ? null : +x.markup, x.active ? 1 : 0, x.notes || null, x.code || null, (x.photo_ref && photos[x.photo_ref]) || null];
     let pid;
-    if (h) { await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, photo_ref = coalesce(?, photo_ref), updated_at = datetime('now') WHERE id = ?", [...vals, h.id]); await DB.run('DELETE FROM pos_parts WHERE product_id = ?', [h.id]); pid = h.id; }
-    else { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code, photo_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', vals); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
+    if (h) { await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, photo_ref = coalesce(?, photo_ref), made = ?, min_qty = ?, updated_at = datetime('now') WHERE id = ?", [...vals, x.made ? 1 : 0, +x.min_qty || 0, h.id]); await DB.run('DELETE FROM pos_parts WHERE product_id = ?', [h.id]); pid = h.id; }
+    else { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code, photo_ref, made, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [...vals, x.made ? 1 : 0, +x.min_qty || 0]); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
     for (const [k, r] of (x.parts || []).entries()) { const src = r.src === 'pc' ? 'pc' : 'inv', T = src === 'pc' ? 'pc_items' : 'inventory_items'; let sid = stock[src].get(nm(r.name)) || null;
       if (!sid && st.add) { await DB.run(`INSERT INTO ${T} (name, category, unit, qty, min_qty, cost) VALUES (?, ?, ?, 0, 0, ?)`, [String(r.name).trim(), r.category || null, r.unit || null, r.cost == null ? null : +r.cost]); sid = (await DB.one('SELECT last_insert_rowid() AS id')).id; stock[src].set(nm(r.name), sid); }
       await DB.run('INSERT INTO pos_parts (product_id, inv_id, pc_id, name, qty, sort) VALUES (?, ?, ?, ?, ?, ?)', [pid, src === 'inv' ? sid : null, src === 'pc' ? sid : null, String(r.name).trim(), +r.qty || 1, k]); } }
@@ -14823,15 +14864,21 @@ async function posEdit(id) {
           <button type="button" class="btn small icon-btn" data-prm="${i}" aria-label="Remove" data-tip="Remove from the recipe"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('')}</div>` : '<p class="muted">No items yet. A single item resold as it is works too: add just that one.</p>'}
         <button type="button" class="btn" id="pos-add" style="margin-top:8px">+ Add stock items</button>
         <div class="pos-tot"><span>Cost of one</span><b>${posMoney(c)}</b></div>`)}
+      ${S.active ? fsec('Made up<small>Kits packed ahead, counted like stock</small>', `<label class="toggle"><input type="checkbox" name="made" ${S.made ? 'checked' : ''}><span>Keep some made up</span></label>
+        <p class="muted tag-note">Make some up and their recipe items come off stock. A sale takes a made-up one first, and only takes the loose items once none are left. Count them in POS \u203a Count made-up.</p>
+        ${S.made ? `<div class="two" style="margin-top:8px"><div class="field"><span class="lbl">Made up now</span><b class="pos-made-n ${+S.min_qty > 0 && +S.qty <= +S.min_qty ? 'low' : ''}">${fmtQty(+S.qty || 0)}</b></div>
+          <label class="field"><span>Keep at least</span><input class="in" name="min_qty" type="number" inputmode="decimal" min="0" step="any" value="${+S.min_qty || ''}" placeholder="0"></label></div>
+          ${isNew ? '<p class="muted tag-note">Save it first, then make some up.</p>' : `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn small primary" id="pos-make">Make up\u2026</button>${+S.qty > 0 ? '<button type="button" class="btn small" id="pos-brk">Break up\u2026</button>' : ''}</div>`}` : ''}`) : ''}
       ${fsec(`Price<small>What the client pays${cur ? ' (' + esc(cur) + ')' : ''}</small>`, `<div class="two"><label class="field"><span>Markup on cost (%)</span><input class="in" name="markup" type="number" inputmode="decimal" min="0" step="any" value="${S.markup ?? ''}" placeholder="e.g. 100"></label>
         <label class="field"><span>Sell price</span><input class="in" name="price" type="number" inputmode="decimal" min="0" step="any" value="${S.price ?? ''}" placeholder="${sug != null ? sug : ''}"></label></div>
         ${sug != null && +S.price !== sug ? `<button type="button" class="btn small" id="pos-sug">Use ${posMoney(sug)} (cost + ${+S.markup}%)</button>` : ''}
         <div class="pos-tot"><span>Profit on one</span><b>${S.price > 0 ? posMoney(+S.price - c) + (m != null ? ` (${m}% margin)` : '') : '\u2014'}</b></div>`)}
       ${fsec('Notes<small>Optional</small>', `<textarea class="in" name="notes" rows="2" placeholder="e.g. Bag, sticker and the stud, packed together">${esc(S.notes || '')}</textarea>`, { fold: true, open: !!S.notes })}`;
     Dirty.set(true); ivThumbs(f); };
-  const keep = () => { const d = new FormData(f); S.name = d.get('name') || ''; S.category = d.get('category') || ''; S.active = d.get('active') ? 1 : 0; S.notes = d.get('notes') || ''; S.code = (d.get('code') || '').trim(); S.price = d.get('price') === '' ? null : +d.get('price'); S.markup = d.get('markup') === '' ? null : +d.get('markup'); };
+  const keep = () => { const d = new FormData(f); S.name = d.get('name') || ''; S.category = d.get('category') || ''; S.active = d.get('active') ? 1 : 0; S.notes = d.get('notes') || ''; S.code = (d.get('code') || '').trim(); S.price = d.get('price') === '' ? null : +d.get('price'); S.markup = d.get('markup') === '' ? null : +d.get('markup'); S.made = d.get('made') ? 1 : 0; if (f.elements.min_qty) S.min_qty = Math.max(0, +d.get('min_qty') || 0); };
   draw(); Dirty.set(false); ivThumbs(f);
   f.oninput = (e) => { const qi = e.target.dataset.pqi; if (qi != null) { S.parts[+qi].qty = Math.max(0, +e.target.value || 0); const c = cost(); } keep(); Dirty.set(true);
+    if (e.target.name === 'made') { draw(); return; }
     if (e.target.name === 'price' || e.target.name === 'markup' || qi != null) { clearTimeout(posEdit.t); posEdit.t = setTimeout(() => { const a = document.activeElement, n = a?.name, qq = a?.dataset?.pqi, at = a?.selectionStart; draw();
       const back = n ? f.elements[n] : qq != null ? f.querySelector(`[data-pqi="${qq}"]`) : null; if (back) { back.focus(); try { back.setSelectionRange(at, at); } catch {} } }, 500); } };
   f.onclick = async (e) => {
@@ -14841,6 +14888,8 @@ async function posEdit(id) {
     if (e.target.closest('#pos-ph-add, #pos-ph')) { keep(); const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
       try { const cut = await photoCrop(file, { out: 600, title: 'Fit the product' }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
     if (e.target.closest('#pos-tag')) { if (Dirty.on && !await ask('Leave without saving?\n\nChanges to this product aren\u2019t saved yet.')) return; Dirty.set(false); Object.assign(TAGP, { kind: 'posprod', v: { i: +id }, name: S.name.slice(0, 40), lbl: {}, p: false }); location.hash = 'tag/posprod'; return; }
+    const mk = e.target.closest('#pos-make, #pos-brk'); if (mk) { if (Dirty.on) return toast('Save your changes first, then make some up.', 3000);
+      if (await posMakeAsk(+id, mk.id === 'pos-brk')) { const fresh = await DB.one('SELECT qty FROM pos_products WHERE id = ?', [+id]); S.qty = fresh?.qty ?? S.qty; draw(); Dirty.set(false); } return; }
     if (e.target.closest('#pos-sug')) { keep(); S.price = Math.round(cost() * (1 + +S.markup / 100) * 100) / 100; return draw(); }
     if (e.target.closest('#pos-add')) { keep(); const got = await posPick();
       for (const x of got) { const ex = S.parts.find(y => (x.src === 'inv' ? y.inv_id : y.pc_id) === x.id && !y.gone); if (ex) ex.qty += 1; else S.parts.push({ inv_id: x.src === 'inv' ? x.id : null, pc_id: x.src === 'pc' ? x.id : null, name: x.name, qty: 1, cost: x.cost, unit: x.unit }); }
@@ -14850,8 +14899,9 @@ async function posEdit(id) {
   f.onsubmit = async (e) => { e.preventDefault(); keep(); if (!S.name.trim()) return toast('Give it a name.');
     let pid = isNew ? null : +id;
     if (S.code && (await DB.one('SELECT id FROM pos_products WHERE code = ? AND id <> ?', [S.code, isNew ? 0 : +id]))) return toast('Another product already has that barcode.', 3000);
-    if (isNew) { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code, photo_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null, S.photo]); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
-    else await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, photo_ref = ?, updated_at = datetime('now') WHERE id = ?", [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null, S.photo, pid]);
+    const made = S.active && S.made ? 1 : 0, minq = +S.min_qty || 0;
+    if (isNew) { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code, photo_ref, made, min_qty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null, S.photo, made, minq]); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
+    else await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, photo_ref = ?, made = ?, min_qty = ?, updated_at = datetime('now') WHERE id = ?", [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null, S.photo, made, minq, pid]);
     await DB.run('DELETE FROM pos_parts WHERE product_id = ?', [pid]);
     let i = 0; for (const x of S.parts) await DB.run('INSERT INTO pos_parts (product_id, inv_id, pc_id, name, qty, sort) VALUES (?, ?, ?, ?, ?, ?)', [pid, x.inv_id, x.pc_id, x.name, x.qty, i++]);
     Dirty.set(false); toast(S.active ? 'Saved: it\u2019s in the till.' : 'Saved for costing only.'); location.hash = 'pos-products'; }; }
@@ -14961,20 +15011,40 @@ function tillPay() { const S = tillSums(); if (!TILL.lines.length) return; const
     const cash = /cash/i.test(m); if (cash && tend != null && tend < S.total) return toast('That\u2019s less than the total.');
     x.disabled = true; const change = cash && tend != null ? r2(tend - S.total) : null; await posSave(S, m, cash ? tend : null, change); o.remove();
     toast(change ? `Sale done. Change: ${posMoney(change)}` : 'Sale done.', 4000); tillDraw(); }; }
+/* Making some up takes their recipe items off stock and adds them to the made-up count; breaking some up puts the
+   items back. Each is logged in pos_makeups. n below 0 breaks up. */
+async function posMake(pid, n) { const p = (await posProducts()).find(x => x.id === pid); if (!p || !n) return false;
+  if (n < 0 && -n > +p.qty) { toast(`Only ${fmtQty(+p.qty)} made up.`); return false; }
+  for (const x of p.parts) { const q = Math.round(x.qty * n * 1000) / 1000; if (!q || x.gone) continue;
+    if (x.inv_id) await DB.run("UPDATE inventory_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, x.inv_id]); else if (x.pc_id) await DB.run("UPDATE pc_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, x.pc_id]); }
+  await DB.run("UPDATE pos_products SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [n, pid]);
+  await DB.run('INSERT INTO pos_makeups (product_id, name, qty) VALUES (?, ?, ?)', [pid, p.name, n]); return true; }
+// How many to make up or break up: says what it takes from stock, and warns when a stock item would run short.
+async function posMakeAsk(pid, brk) { const p = (await posProducts()).find(x => x.id === pid); if (!p) return false;
+  if (!brk && !p.parts.length) { toast('Add its recipe first.'); return false; }
+  const v = await askText(brk ? `Break up how many “${p.name}”?\n\n${fmtQty(+p.qty)} made up. Their items go back on stock.` : `Make up how many “${p.name}”?\n\nEach takes ${p.parts.map(x => posLine(x)).join(', ')} off stock.`, '1');
+  const n = Math.round(+v * 1000) / 1000; if (!v || !(n > 0)) return false;
+  if (!brk) { const stk = await DB.all(`SELECT 'i' || id AS k, name, qty FROM inventory_items UNION ALL SELECT 'p' || id, name, qty FROM pc_items`), m = new Map(stk.map(r => [r.k, r]));
+    const short = p.parts.filter(x => !x.gone).map(x => ({ x, s: m.get((x.inv_id ? 'i' + x.inv_id : 'p' + x.pc_id)) })).filter(o => o.s && +o.s.qty < o.x.qty * n);
+    if (short.length && !await ask(`Not enough in stock for ${fmtQty(n)}:\n\n${short.map(o => `${o.s.name}: ${fmtQty(+o.s.qty)} in stock, needs ${fmtQty(o.x.qty * n)}`).join('\n')}\n\nMake them up anyway? Stock shows as short until it’s counted.`)) return false; }
+  const ok = await posMake(pid, brk ? -n : n); if (ok) toast(brk ? `Broke up ${fmtQty(n)}. Their items are back on stock.` : `Made up ${fmtQty(n)}. Their items are off stock.`, 3000); return ok; }
 async function posSave(S, method, tendered, change) {
   await DB.run(`INSERT INTO pos_sales (subtotal, disc_type, disc_val, discount, vat_rate, vat_incl, vat, total, cost, method, tendered, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [S.sub, TILL.disc?.type || null, TILL.disc?.val ?? null, S.disc, S.V.rate || null, S.V.incl ? 1 : 0, S.vat, S.total, S.cost, method, tendered, change]);
   const sid = (await DB.one('SELECT last_insert_rowid() AS id')).id;
-  const parts = await DB.all(`SELECT * FROM pos_parts WHERE product_id IN (${TILL.lines.filter(l => l.pid).map(l => +l.pid).join(',') || 0})`);
+  const pids = TILL.lines.filter(l => l.pid).map(l => +l.pid).join(',') || 0, parts = await DB.all(`SELECT * FROM pos_parts WHERE product_id IN (${pids})`);
+  const made = new Map((await DB.all(`SELECT id, qty FROM pos_products WHERE made = 1 AND id IN (${pids})`)).map(r => [r.id, Math.max(0, +r.qty || 0)]));   /* made-up ones go first */
   for (const l of TILL.lines) { await DB.run('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, l.pid, l.name, l.qty, l.price, l.cost || 0, l.cat]);
-    for (const p of parts.filter(x => x.product_id === l.pid)) { const q = r2(p.qty * l.qty * 1000) / 1000; if (!q || (!p.inv_id && !p.pc_id)) continue;
+    const have = made.get(l.pid) || 0, k = Math.min(have, l.qty), loose = Math.round((l.qty - k) * 1000) / 1000;
+    if (k > 0) { made.set(l.pid, have - k); await DB.run("UPDATE pos_products SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [k, l.pid]); await DB.run('INSERT INTO pos_moves (sale_id, prod_id, qty) VALUES (?, ?, ?)', [sid, l.pid, k]); }
+    for (const p of parts.filter(x => x.product_id === l.pid)) { const q = r2(p.qty * loose * 1000) / 1000; if (!q || (!p.inv_id && !p.pc_id)) continue;
       if (p.inv_id) await DB.run("UPDATE inventory_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.inv_id]); else await DB.run("UPDATE pc_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.pc_id]);
       await DB.run('INSERT INTO pos_moves (sale_id, inv_id, pc_id, qty) VALUES (?, ?, ?, ?)', [sid, p.inv_id, p.pc_id, q]); } }
   TILL.last = { id: sid, total: S.total, method, change }; Object.assign(TILL, { lines: [], sel: -1, key: '', disc: null }); return sid; }
 // Voiding a paid sale: why, its stock put back, kept in the list marked void (never deleted).
 async function posVoidSale(id) { const s = await DB.one('SELECT * FROM pos_sales WHERE id = ?', [id]); if (!s || s.status === 'void') return false;
   const why = await posReason(`Void sale ${posMoney(s.total)}?`, 'Its stock is put back, and it stays in the list marked as void. Why?'); if (!why) return false;
-  for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [id])) { if (m.inv_id) await DB.run("UPDATE inventory_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.inv_id]); else if (m.pc_id) await DB.run("UPDATE pc_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.pc_id]); }
+  for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [id])) { if (m.prod_id) await DB.run("UPDATE pos_products SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.prod_id]); else if (m.inv_id) await DB.run("UPDATE inventory_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.inv_id]); else if (m.pc_id) await DB.run("UPDATE pc_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.pc_id]); }
   await DB.run("UPDATE pos_sales SET status = 'void', void_reason = ?, voided_at = datetime('now') WHERE id = ?", [why, id]);
   await DB.run('INSERT INTO pos_voids (name, qty, amount, reason, sale_id) VALUES (?, 1, ?, ?, ?)', ['Whole sale', s.total, why, id]); return true; }
 const POSS = { day: null };
@@ -15059,9 +15129,10 @@ async function posStats() {
   el.onchange = (e) => { if (e.target.id === 'poss-f') POSST.from = e.target.value; if (e.target.id === 'poss-t') POSST.to = e.target.value; posStats(); }; }
 const posDeLog = () => { try { return JSON.parse(Settings.get('pos_de_log') || '[]'); } catch { return []; } };
 async function posDayEnd() { const from = Settings.get('pos_de_at') || new Date(new Date().setHours(0, 0, 0, 0)).toISOString(), to = new Date().toISOString(), u = (d) => d.slice(0, 19).replace('T', ' ');
-  const R = await posData(u(from), u(to)); const ids = [...new Set((await DB.all(`SELECT inv_id, pc_id FROM pos_moves WHERE sale_id IN (${R.paid.map(s => s.id).join(',') || 0})`)).map(m => m.inv_id ? 'i' + m.inv_id : 'p' + m.pc_id))];
+  const R = await posData(u(from), u(to)); const ids = [...new Set((await DB.all(`SELECT inv_id, pc_id FROM pos_moves WHERE (inv_id IS NOT NULL OR pc_id IS NOT NULL) AND sale_id IN (${R.paid.map(s => s.id).join(',') || 0})`)).map(m => m.inv_id ? 'i' + m.inv_id : 'p' + m.pc_id))];
   const low = ids.length ? [...await DB.all(`SELECT name, qty, min_qty, unit FROM inventory_items WHERE id IN (${ids.filter(x => x[0] === 'i').map(x => +x.slice(1)).join(',') || 0}) AND min_qty > 0 AND qty <= min_qty`),
     ...await DB.all(`SELECT name, qty, min_qty, unit FROM pc_items WHERE id IN (${ids.filter(x => x[0] === 'p').map(x => +x.slice(1)).join(',') || 0}) AND min_qty > 0 AND qty <= min_qty`)] : [];
+  low.push(...(await DB.all(`SELECT name || ' (made up)' AS name, qty, min_qty, NULL AS unit FROM pos_products WHERE made = 1 AND active = 1 AND min_qty > 0 AND qty <= min_qty`)));   /* kits to make up */
   return { ...R, from, to, low }; }
 const posDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), who = Settings.get('studio_name') || Settings.get('artist_name') || '';
   return [`# Point of sale day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${posMoney(e.a)} (${e.n})`), `- Total: ${posMoney(R.total)} from ${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}`,
@@ -15363,7 +15434,7 @@ function render() {
   const [key, arg] = (location.hash.slice(1) || 'home').split('/');
   { const pcLV = /^pc-(loy|vou)/.test(key); LYS = pcLV ? LYS_PC : LYS_TAT; VYS = pcLV ? VYS_PC : VYS_TAT; }   /* every other page works on the tattoo programs unless it says otherwise */
   lyObs.disconnect(); if (LYS.pc) lyObs.observe(document.body, { childList: true, subtree: true });   /* piercing words on piercing loyalty pages */
-  { const st = /^pc-(stock|table|edit|take)$/.test(key) ? IVS_PC : ['inventory', 'inventory-table', 'inv-edit', 'stocktake'].includes(key) ? IVS_TAT : IVS;
+  { const st = /^pc-(stock|table|edit|take)$/.test(key) ? IVS_PC : ['inventory', 'inventory-table', 'inv-edit', 'stocktake'].includes(key) ? IVS_TAT : key === 'pos-take' ? IVS_POS : IVS === IVS_POS ? IVS_TAT : IVS;
     if (st !== IVS) { IVS = st; Object.assign(IT, { q: '', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } }); INV.q = ''; } }
   if (R.playing && key !== 'reel') reelPause();
   const v = VIEWS[key] || VIEWS.home;
