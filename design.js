@@ -7824,6 +7824,186 @@ BT.mount = () => {
   show();
 };
 
+/* ---------- Cup tool ----------
+   A flat stencil won't sit on a knee, shoulder, elbow or breast without creasing. Cut wedges (darts) out of the paper
+   and tape their edges together and it cups. Here the darts are added to the design rather than cut from it: around a
+   centre the design is drawn narrower, angle by angle, leaving wedge-shaped gaps that hold no design, so once they are
+   cut out and closed the design meets itself again on the curve. Distances from the centre keep their length.
+   Cone: every dart is a straight wedge to the centre (the paper becomes a cone, as with one cut-out triangle).
+   Dome: darts are curved, closed at the centre and widening outwards, so the paper becomes a round cap: the shape of
+   a ball, which fits a kneecap or shoulder better than a cone's point. More, narrower darts spread the cupping
+   evenly instead of in one fold. m is the share of the circle the darts take out at the rim (a cone: everywhere). */
+const CU = { src: null, name: 'design', shape: 'dome', n: 4, m: 15, rot: 90, ax: 0.5, ay: 0.5 };
+// The darts' share of the circle at r (0 at the centre, 1 at the rim).
+const cuMiss = (o) => { const M = Math.max(0, Math.min(0.9, o.m / 100)); if (o.shape === 'cone') return () => M;
+  let lo = 1e-4, hi = Math.PI - 1e-4; for (let i = 0; i < 50; i++) { const t = (lo + hi) / 2; if (1 - Math.sin(t) / t < M) lo = t; else hi = t; }
+  const T = (lo + hi) / 2; return (r) => { const t = T * Math.min(1, r); return t < 1e-6 ? 0 : 1 - Math.sin(t) / t; }; };
+// How deep it cups, as depth for width across (the cone's or the cap's).
+const cuDepth = (o) => { const M = Math.max(0.001, o.m / 100); if (o.shape === 'cone') { const s = 1 - M; return Math.sqrt(1 - s * s) / (2 * s); }
+  let lo = 1e-4, hi = Math.PI - 1e-4; for (let i = 0; i < 50; i++) { const t = (lo + hi) / 2; if (1 - Math.sin(t) / t < M) lo = t; else hi = t; }
+  const t = (lo + hi) / 2; return t > Math.PI / 2 ? 0.5 : (1 - Math.cos(t)) / (2 * Math.sin(t)); };
+/* The design with its darts, on a square piece of paper around the centre: the design see-through where it was,
+   each dart hatched grey with a dashed cut line, and a dashed circle to cut the piece out along. At most `max` px. */
+function cuWarp(src, o, max) {
+  const ax0 = o.ax * src.width, ay0 = o.ay * src.height, R0 = Math.max(Math.hypot(ax0, ay0), Math.hypot(src.width - ax0, ay0), Math.hypot(ax0, src.height - ay0), Math.hypot(src.width - ax0, src.height - ay0)) * 1.03;
+  const s = Math.min(1, max / (2 * R0 + 4)), W = Math.max(2, Math.round(src.width * s)), H = Math.max(2, Math.round(src.height * s));
+  const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sx = sc.getContext('2d', { willReadFrequently: true }); sx.drawImage(src, 0, 0, W, H);
+  const sd = sx.getImageData(0, 0, W, H).data, ax = o.ax * W, ay = o.ay * H, R = R0 * s, D = Math.ceil(2 * R) + 4, C = D / 2;
+  const out = document.createElement('canvas'); out.width = D; out.height = D; const ox = out.getContext('2d'), od = ox.createImageData(D, D), p = od.data;
+  const n = Math.max(1, Math.min(12, o.n | 0)), P = 2 * Math.PI / n, f0 = o.rot * Math.PI / 180, mf = cuMiss(o), hs = Math.max(6, Math.round(D / 90));
+  for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
+    const x = px - C, y = py - C, r = Math.hypot(x, y); if (r > R) continue;
+    const m = mf(r / R), rel = (((Math.atan2(y, x) - f0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), j = Math.min(n - 1, Math.floor(rel / P)), c = j * P + P / 2, d = rel - c, j2 = (py * D + px) * 4;
+    if (Math.abs(d) > (1 - m) * P / 2) { const st = (px + py) % hs < hs * 0.22; p[j2] = p[j2 + 1] = p[j2 + 2] = st ? 120 : 200; p[j2 + 3] = st ? 170 : 70; continue; }   /* a dart: hatched, to cut out */
+    const a = f0 + c + d / (1 - m), u = ax + r * Math.cos(a), v = ay + r * Math.sin(a);
+    if (u < 0 || v < 0 || u > W - 1 || v > H - 1) continue;
+    const ix = Math.min(W - 2, u | 0), iy = Math.min(H - 2, v | 0), fx = u - ix, fy = v - iy, i00 = (iy * W + ix) * 4, i10 = i00 + 4, i01 = i00 + W * 4, i11 = i01 + 4;
+    for (let k = 0; k < 4; k++) p[j2 + k] = (sd[i00 + k] * (1 - fx) + sd[i10 + k] * fx) * (1 - fy) + (sd[i01 + k] * (1 - fx) + sd[i11 + k] * fx) * fy;
+  }
+  ox.putImageData(od, 0, 0);
+  // cut lines: each dart's two edges, and the rim
+  ox.strokeStyle = '#555'; ox.lineWidth = Math.max(1.5, D / 700); ox.setLineDash([D / 90, D / 160]); ox.lineJoin = 'round';
+  for (let j = 0; j < n; j++) { const seam = f0 + j * P;
+    /* a dome's darts close to nothing near the centre: their lines start where the gap is a few pixels wide, so no
+       cut runs through the middle of the design */
+    let q0 = 0; while (q0 < 79 && mf(q0 / 80) * P * R * q0 / 80 < D / 200) q0++;
+    for (const sg of [-1, 1]) { ox.beginPath(); for (let q = q0; q <= 80; q++) { const r = R * q / 80, a = seam + sg * mf(q / 80) * P / 2; q > q0 ? ox.lineTo(C + r * Math.cos(a), C + r * Math.sin(a)) : ox.moveTo(C + r * Math.cos(a), C + r * Math.sin(a)); } ox.stroke(); } }
+  ox.beginPath(); ox.arc(C, C, R - ox.lineWidth, 0, 2 * Math.PI); ox.stroke(); ox.setLineDash([]);
+  // a small cross at the centre, the point of the cone or top of the dome
+  const k = D / 80; ox.beginPath(); ox.moveTo(C - k, C); ox.lineTo(C + k, C); ox.moveTo(C, C - k); ox.lineTo(C, C + k); ox.stroke();
+  // "cut" in each dart wide enough to hold it
+  ox.fillStyle = '#333'; ox.font = `600 ${Math.round(D / 45)}px system-ui, sans-serif`; ox.textAlign = 'center'; ox.textBaseline = 'middle';
+  for (let j = 0; j < n; j++) { const seam = f0 + j * P, r = R * 0.82; if (mf(0.82) * P * r < D / 14) continue; ox.fillText('CUT', C + r * Math.cos(seam), C + r * Math.sin(seam)); }
+  return out;
+}
+const CU_IC = { cone: '<path d="M12 4L4 19h16z"/>', dome: '<path d="M3 18a9 9 0 0 1 18 0z"/>' };
+/* Edits made before the darts (CU.e, as the bend tool's: turns, flips, a crop, white see-through, trim, invert), with
+   Undo and Redo. The preview zooms (wheel, pinch, or the buttons) and pans (drag); a tap without a drag sets the centre. */
+CU.e = { ...BT_E0 }; CU.hist = []; CU.fut = []; CU.z = 1; CU.px = 0; CU.py = 0;
+CU.mount = () => {
+  const el = $('#cu'); if (!el) return;
+  const load = async (f) => { if (!f) return; try { CU.src = await createImageBitmap(f); CU.name = f.name.replace(/\.\w+$/, '').replace(/[^\w-]+/g, '_') || 'design'; CU.ax = CU.ay = 0.5; CU.e = { ...BT_E0 }; CU.hist = []; CU.fut = []; CU.z = 1; CU.px = CU.py = 0; CU.mount(); } catch { toast('Could not read that image.'); } };
+  if (!CU.src) {
+    el.innerHTML = `<label class="card st-pick">
+        <div class="empty-ico">${ICON.cup}</div>
+        <div style="font:26px var(--display)">Cup a stencil</div>
+        <div class="muted">For a knee, shoulder, elbow or breast: darts are added into the design, so once they are cut out and their edges taped together the printed stencil cups over the curve instead of creasing. PNGs keep their see-through background.</div>
+        <span class="btn primary" style="margin-top:14px">Choose image</span>
+        <input type="file" accept="image/png,image/*" id="cu-file" hidden></label>`;
+    $('#cu-file').onchange = (e) => load(e.target.files[0]); return; }
+  const E = CU.e;
+  el.innerHTML = `<div class="st-strip bt-strip sz-strip">
+      <label class="btn icon-btn" data-tip="Another image"><svg viewBox="0 0 24 24">${BT_IC.img}</svg><input type="file" accept="image/png,image/*" id="cu-file" hidden></label>
+      <button class="btn icon-btn" data-cua="undo" data-tip="Undo (Ctrl Z)" aria-label="Undo">${btI('undo')}</button><button class="btn icon-btn" data-cua="redo" data-tip="Redo (Ctrl Y)" aria-label="Redo">${btI('redo')}</button>
+      <i class="st-sep"></i>
+      <button class="btn icon-btn" data-cua="rl" data-tip="Turn left 90°" aria-label="Turn left">${btI('rl')}</button><button class="btn icon-btn" data-cua="rr" data-tip="Turn right 90°" aria-label="Turn right">${btI('rr')}</button>
+      <button class="btn icon-btn" data-cua="fx" data-tip="Flip left to right" aria-label="Flip left to right">${btI('fx')}</button><button class="btn icon-btn" data-cua="fy" data-tip="Flip upside down" aria-label="Flip upside down">${btI('fy')}</button>
+      <button class="btn icon-btn" data-cua="crop" data-tip="Crop: drag the box, then Apply" aria-label="Crop">${btI('crop')}</button>
+      <i class="st-sep"></i>
+      <button class="btn icon-btn" id="cu-png" data-tip="Save as PNG" aria-label="Save PNG">${btI('save')}</button>
+      <button class="btn icon-btn" id="cu-share" data-tip="Share" aria-label="Share">${btI('share')}</button>
+      <button class="btn" id="cu-sz" data-tip="Print it in a range of sizes, to try on the client">Size sheet</button>
+      <button class="btn" id="cu-sp" data-tip="Print it at full size over several pages">Split</button>
+      <button class="btn primary" id="cu-st" data-tip="Open it, darts and all, in the stencil maker">${btI('st')}<span>Make a stencil</span></button>
+    </div><div class="bt">
+    <div class="bt-stage cu-stage"><canvas id="cu-cv"></canvas><div id="cu-crop" hidden><i data-ch="m"></i><i data-ch="tl"></i><i data-ch="tr"></i><i data-ch="bl"></i><i data-ch="br"></i></div>
+      <div class="bt-cropbar" id="cu-cropbar" hidden><button class="btn small" data-cua="cropx">Cancel</button><button class="btn small" data-cua="cropr">Whole picture</button><button class="btn small primary" data-cua="cropok">Apply crop</button></div>
+      <div class="dz-zoom cu-zoom"><button data-cuz="-1" aria-label="Zoom out" data-tip="Zoom out">−</button><button id="cu-zl" data-cuz="0" data-tip="Fit">100%</button><button data-cuz="1" aria-label="Zoom in" data-tip="Zoom in">+</button></div></div>
+    <div class="card bt-ctl sz-ctl">
+      <div class="lbl" style="margin-top:0">Shape ${help('Dome: curved darts, closed at the centre, so the paper rounds over like the top of a ball. Best on a kneecap, shoulder, elbow or breast. Cone: straight wedges to the centre, as with one cut-out triangle, for a point such as an elbow tip.')}</div>
+      <div class="seg" id="cu-shape">${[['dome', 'Dome'], ['cone', 'Cone']].map(([k, n]) => `<button type="button" data-cs="${k}" class="${CU.shape === k ? 'on' : ''}" style="flex:1"><svg viewBox="0 0 24 24" class="cu-ic">${CU_IC[k]}</svg>${n}</button>`).join('')}</div>
+      <div class="lbl">Darts ${help('One dart cups it in a single fold. Several narrower ones spread the cupping evenly round the piece, so the design stretches less near each cut.')}</div>
+      <div class="row sz-nrow"><span class="ivc-r"><button type="button" class="ivc-b" data-cn="-1" aria-label="Fewer">−</button><b id="cu-n" style="min-width:26px;text-align:center">${CU.n}</b><button type="button" class="ivc-b" data-cn="1" aria-label="More">+</button></span></div>
+      <div class="slider sz-gap"><span>Cup depth</span><input type="range" min="2" max="45" step="1" data-cu="m" value="${CU.m}"><b id="cu-ml">${CU.m}%</b></div>
+      <div class="slider sz-gap"><span>Turn the darts</span><input type="range" min="0" max="359" step="1" data-cu="rot" value="${CU.rot}"><b id="cu-rotl">${CU.rot}°</b></div>
+      <button class="btn small" data-cua="mid" style="margin-top:8px">${btI('reset')}<span>Centre in the middle</span></button>
+      <p class="muted" id="cu-info" style="font-size:11.5px;margin:8px 0 0"></p>
+      <div class="lbl">Edit the design</div>
+      <div class="slider sz-gap"><span>Straighten</span><input type="range" min="-45" max="45" step="0.5" data-cue="ang" value="${E.ang}"><b id="cu-angl">${E.ang}°</b></div>
+      <div class="sz-tg"><label class="toggle" data-tip="White and near-white become see-through"><input type="checkbox" data-cut="white" ${E.white ? 'checked' : ''}><span>White see-through</span></label>
+        <label class="toggle" data-tip="Cuts away empty edges"><input type="checkbox" data-cut="trim" ${E.trim ? 'checked' : ''}><span>Trim edges</span></label>
+        <label class="toggle" data-tip="Swap light and dark"><input type="checkbox" data-cut="inv" ${E.inv ? 'checked' : ''}><span>Invert</span></label></div>
+      <button class="btn small" data-cua="reset" style="margin-top:8px">${btI('reset')}<span>Reset edits</span></button>
+      <p class="muted" style="font-size:11.5px;margin:8px 0 0">Tap the design to set the centre: the highest point of the curve, such as the middle of the kneecap. Drag to pan, pinch or scroll to zoom. Turn the darts so they fall through empty or simple parts. After printing, cut round the dashed circle, cut out each hatched dart, and tape its two edges together from behind.</p>
+    </div></div>`;
+  const cv = $('#cu-cv'), stage = el.querySelector('.cu-stage'), cb = $('#cu-crop'), cbar = $('#cu-cropbar'); let q = 0, crop = null, pk = '', pc = null;
+  const prepped = () => { const k = JSON.stringify(CU.e) + (crop ? 'c' : ''); if (k !== pk) { pk = k; pc = btPrep(CU.src, CU.e, 1100, !!crop); } return pc; };
+  const view = () => { const z = crop ? 1 : CU.z; if (z <= 1) CU.px = CU.py = 0; cv.style.transform = `translate(${CU.px}px, ${CU.py}px) scale(${z})`; $('#cu-zl').textContent = Math.round(z * 100) + '%'; };
+  const show = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; const p = prepped(), b = crop ? p : cuWarp(p, CU, Math.round(760 * Math.min(2.5, Math.max(1, CU.z)))), r = stage.getBoundingClientRect(), s = Math.min((r.width - 24) / b.width, (r.height - (crop ? 70 : 24)) / b.height);
+    cv.width = b.width; cv.height = b.height; cv.getContext('2d').drawImage(b, 0, 0); cv.style.width = Math.round(b.width * s) + 'px'; cv.style.height = Math.round(b.height * s) + 'px'; view();
+    if (crop) placeCrop();
+    $('#cu-info').textContent = `Cups about ${(cuDepth(CU) * 10).toFixed(1)} cm deep for every 10 cm across. The design is about ${Math.round((1 - CU.m / 100) * 100)}% as wide round the ${CU.shape === 'cone' ? 'cone' : 'rim'} once taped.`;
+    el.querySelector('[data-cua="undo"]').disabled = !CU.hist.length; el.querySelector('[data-cua="redo"]').disabled = !CU.fut.length; }); };
+  const push = () => { CU.hist.push(JSON.stringify(CU.e)); if (CU.hist.length > 60) CU.hist.shift(); CU.fut = []; };
+  const syncE = () => { const e2 = CU.e; el.querySelector('[data-cue="ang"]').value = e2.ang; $('#cu-angl').textContent = e2.ang + '°'; for (const t of el.querySelectorAll('[data-cut]')) t.checked = !!e2[t.dataset.cut]; };
+  const edit = (fn, recentre) => { push(); fn(CU.e); if (recentre) CU.ax = CU.ay = 0.5; syncE(); show(); };
+  const sync = () => { $('#cu-n').textContent = CU.n; for (const b of el.querySelectorAll('[data-cs]')) b.classList.toggle('on', b.dataset.cs === CU.shape); show(); };
+  /* Crop: the edited picture, without darts, with a box to drag (corners size it, inside moves it). */
+  const placeCrop = () => { const r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    cb.style.left = (r.left - sr.left + crop.x * r.width) + 'px'; cb.style.top = (r.top - sr.top + crop.y * r.height) + 'px'; cb.style.width = (crop.w * r.width) + 'px'; cb.style.height = (crop.h * r.height) + 'px'; };
+  const startCrop = () => { crop = CU.e.crop ? { ...CU.e.crop } : { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }; cb.hidden = cbar.hidden = false; show(); };
+  const endCrop = (apply) => { const c2 = crop; crop = null; cb.hidden = cbar.hidden = true; if (apply) edit(e2 => { e2.crop = c2.w > 0.995 && c2.h > 0.995 ? null : { ...c2 }; }, true); else show(); };
+  let cd = null;
+  cb.addEventListener('pointerdown', (e) => { const r = cv.getBoundingClientRect(); cd = { h: e.target.dataset.ch || 'm', x: e.clientX, y: e.clientY, c0: { ...crop }, W: r.width, H: r.height }; cb.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation(); });
+  cb.addEventListener('pointermove', (e) => { if (!cd) return; const dx = (e.clientX - cd.x) / cd.W, dy = (e.clientY - cd.y) / cd.H, m = 0.03; let { x, y, w, h } = cd.c0;
+    if (cd.h === 'm') { x = Math.max(0, Math.min(1 - w, x + dx)); y = Math.max(0, Math.min(1 - h, y + dy)); }
+    else { if (cd.h.includes('l')) { const nx = Math.max(0, Math.min(x + w - m, x + dx)); w += x - nx; x = nx; } if (cd.h.includes('r')) w = Math.max(m, Math.min(1 - x, w + dx));
+      if (cd.h.includes('t')) { const ny = Math.max(0, Math.min(y + h - m, y + dy)); h += y - ny; y = ny; } if (cd.h.includes('b')) h = Math.max(m, Math.min(1 - y, h + dy)); }
+    crop = { x, y, w, h }; placeCrop(); });
+  cb.addEventListener('pointerup', () => { cd = null; });
+  /* Zoom about a point on the stage (client px), keeping that point still. */
+  const zoomAt = (z, cx, cy) => { z = Math.max(1, Math.min(8, z)); const sr = stage.getBoundingClientRect(), mx = cx - sr.left - sr.width / 2, my = cy - sr.top - sr.height / 2, k = z / CU.z;
+    CU.px = mx - (mx - CU.px) * k; CU.py = my - (my - CU.py) * k; const was = CU.z; CU.z = z; view(); if (Math.min(2.5, Math.max(1, was)) !== Math.min(2.5, z)) show(); };
+  const centreAt = (clientX, clientY) => { const r = cv.getBoundingClientRect(), D = cv.width, C = D / 2, x = (clientX - r.left) / r.width * D - C, y = (clientY - r.top) / r.height * D - C, rr = Math.hypot(x, y);
+    const p = prepped(), W = p.width, H = p.height, ax0 = CU.ax * W, ay0 = CU.ay * H, R0 = Math.max(Math.hypot(ax0, ay0), Math.hypot(W - ax0, ay0), Math.hypot(ax0, H - ay0), Math.hypot(W - ax0, H - ay0)) * 1.03, R = D / 2 - 2;
+    if (rr > R) return; const n = CU.n, P = 2 * Math.PI / n, f0 = CU.rot * Math.PI / 180, m = cuMiss(CU)(rr / R), rel = (((Math.atan2(y, x) - f0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), j = Math.min(n - 1, Math.floor(rel / P)), c = j * P + P / 2;
+    const d = Math.max(-(1 - m) * P / 2, Math.min((1 - m) * P / 2, rel - c)), a = f0 + c + d / (1 - m), k = R0 / R;
+    CU.ax = Math.max(0, Math.min(1, (ax0 + rr * k * Math.cos(a)) / W)); CU.ay = Math.max(0, Math.min(1, (ay0 + rr * k * Math.sin(a)) / H)); show(); };
+  /* Pointers on the stage: one finger drags (pans when zoomed); a tap that barely moved sets the centre; two pinch. */
+  const pts = new Map(); let g = null;
+  stage.addEventListener('pointerdown', (e) => { if (crop || e.target.closest('.cu-zoom, #cu-crop, .bt-cropbar')) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); stage.setPointerCapture(e.pointerId);
+    const v = [...pts.values()]; g = v.length === 2 ? { pinch: true, d: Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y), z: CU.z, moved: true } : { x: e.clientX, y: e.clientY, px: CU.px, py: CU.py, moved: false }; });
+  stage.addEventListener('pointermove', (e) => { if (!g || !pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const v = [...pts.values()];
+    if (g.pinch && v.length === 2) return zoomAt(g.z * Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) / (g.d || 1), (v[0].x + v[1].x) / 2, (v[0].y + v[1].y) / 2);
+    if (g.pinch) return; if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 6) g.moved = true; if (g.moved && CU.z > 1) { CU.px = g.px + e.clientX - g.x; CU.py = g.py + e.clientY - g.y; view(); } });
+  const up = (e) => { if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); if (g && !g.moved && !pts.size && e.type === 'pointerup') centreAt(e.clientX, e.clientY); if (!pts.size) g = null; };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { if (crop) return; e.preventDefault(); zoomAt(CU.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+  el.onclick = (e) => { const z = e.target.closest('[data-cuz]'); if (z) { const r = stage.getBoundingClientRect(); if (+z.dataset.cuz === 0) { CU.z = 1; view(); return show(); } return zoomAt(CU.z * (+z.dataset.cuz > 0 ? 1.4 : 1 / 1.4), r.left + r.width / 2, r.top + r.height / 2); }
+    const s2 = e.target.closest('[data-cs]'); if (s2) { CU.shape = s2.dataset.cs; return sync(); }
+    const nb = e.target.closest('[data-cn]'); if (nb) { CU.n = Math.max(1, Math.min(8, CU.n + +nb.dataset.cn)); return sync(); }
+    const b = e.target.closest('[data-cua]'); if (!b) return; const a = b.dataset.cua;
+    if (a === 'mid') { CU.ax = CU.ay = 0.5; return show(); }
+    if (a === 'undo' && CU.hist.length) { CU.fut.push(JSON.stringify(CU.e)); CU.e = JSON.parse(CU.hist.pop()); syncE(); return show(); }
+    if (a === 'redo' && CU.fut.length) { CU.hist.push(JSON.stringify(CU.e)); CU.e = JSON.parse(CU.fut.pop()); syncE(); return show(); }
+    if (a === 'rl' || a === 'rr') return edit(e2 => { e2.rot = ((e2.rot + (a === 'rr' ? 90 : -90)) % 360 + 360) % 360; e2.crop = null; }, true);
+    if (a === 'fx') return edit(e2 => { e2.fx = !e2.fx; if (e2.crop) e2.crop.x = 1 - e2.crop.x - e2.crop.w; CU.ax = 1 - CU.ax; });
+    if (a === 'fy') return edit(e2 => { e2.fy = !e2.fy; if (e2.crop) e2.crop.y = 1 - e2.crop.y - e2.crop.h; CU.ay = 1 - CU.ay; });
+    if (a === 'crop') return crop ? endCrop(false) : startCrop();
+    if (a === 'cropx') return endCrop(false); if (a === 'cropok') return endCrop(true);
+    if (a === 'cropr') { crop = { x: 0, y: 0, w: 1, h: 1 }; return placeCrop(); }
+    if (a === 'reset') return edit(e2 => Object.assign(e2, BT_E0), true); };
+  let sliding = false;
+  el.addEventListener('input', (e) => { const k = e.target.dataset.cu; if (k) { CU[k] = +e.target.value; $(k === 'm' ? '#cu-ml' : '#cu-rotl').textContent = CU[k] + (k === 'm' ? '%' : '°'); return show(); }
+    if (e.target.dataset.cue === 'ang') { if (!sliding) { push(); sliding = true; } CU.e.ang = +e.target.value; CU.e.crop = null; $('#cu-angl').textContent = CU.e.ang + '°'; show(); } });
+  el.addEventListener('change', (e) => { if (e.target.dataset.cue) sliding = false; const t = e.target.dataset.cut; if (t) edit(e2 => { e2[t] = e.target.checked; }, t === 'trim'); });
+  $('#cu-file').onchange = (e) => load(e.target.files[0]);
+  if (!CU.keys) { CU.keys = true; addEventListener('keydown', (e) => { if (location.hash !== '#cup' || !(e.ctrlKey || e.metaKey) || e.target.closest?.('input, textarea')) return; const k = e.key.toLowerCase();
+    if (k === 'z' || k === 'y') { e.preventDefault(); $(`#cu [data-cua="${k === 'z' && !e.shiftKey ? 'undo' : 'redo'}"]`)?.click(); } }); }
+  const fname = () => `${CU.name}-cup.png`;
+  const full = (max, white) => { const b = cuWarp(btPrep(CU.src, CU.e, max), CU, max); if (!white) return b; const w = document.createElement('canvas'); w.width = b.width; w.height = b.height; const x = w.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w.width, w.height); x.drawImage(b, 0, 0); return w; };
+  const blob = async (max, white) => { toast('Adding the darts\u2026'); await new Promise(r => setTimeout(r, 30)); const c = full(max, white); return new Promise(r => c.toBlob(r, 'image/png')); };
+  const dl = (f) => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('Saved ' + f.name); };
+  $('#cu-png').onclick = async () => dl(new File([await blob(3000)], fname(), { type: 'image/png' }));
+  $('#cu-share').onclick = async () => { const f = new File([await blob(3000)], fname(), { type: 'image/png' });
+    try { if (navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f], title: f.name }); else dl(f); } catch (err) { if (err.name !== 'AbortError') dl(f); } };
+  $('#cu-sz').onclick = async () => SZ.open(await blob(2400, true), CU.name + '-cup');
+  $('#cu-sp').onclick = async () => SP.open(await blob(2400, true), CU.name + '-cup');
+  $('#cu-st').onclick = async () => { await stLoad(await blob(2400, true)); location.hash = 'stencil'; };
+  CU.ro?.disconnect(); CU.ro = new ResizeObserver(show); CU.ro.observe(stage);
+  show();
+};
+
 /* ---------- Split for printing ----------
    Big stencils (back pieces, sleeves) don't fit one sheet. The design is cut into pieces that each fit a
    page, printed at real size, then taped together. Cuts sit at positions in cm; dragging one is only

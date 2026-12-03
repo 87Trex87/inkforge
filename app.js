@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 610;
+const APP_BUILD = 611;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1296,6 +1296,7 @@ const ICON = {
   sizes: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1.5"/><circle cx="7.5" cy="8" r="2"/><circle cx="14" cy="9" r="3"/><circle cx="10" cy="16.5" r="3.5"/></svg>',
   tour: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>',
   bend: '<svg viewBox="0 0 24 24"><path d="M3 9c5-5 13-5 18 0M5 15c4-3.5 10-3.5 14 0"/><path d="M3 9l2 6M21 9l-2 6"/></svg>',
+  cup: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12L5.6 5.6M12 12l6.4-6.4M12 12v9" stroke-dasharray="2 2"/><path d="M4 12a8 8 0 0 0 16 0"/></svg>',
   design: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15l3-4 3 3 2-2 3 3"/><circle cx="8.5" cy="9" r="1.2"/></svg>',
   cake: '<svg viewBox="0 0 24 24"><path d="M4 20h16v-7H4zM4 15c2 1 4 1 4-1 0 2 4 2 4 0 0 2 4 2 4 0 0 2 2 2 4 1M12 13V9M12 6v.5"/></svg>',
   saved: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
@@ -1372,7 +1373,7 @@ const pcHome = () => deskGroup('Clients and bookings', [deskApp('book', 'Book', 
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio')]);
 const deskGroup = (label, apps) => `<div class="mgrp">${label}</div><div class="home-apps">${apps.join('')}</div>`;
 const studioGroups = (draw = true) => (draw ? deskGroup('Draw', DRAW_APPS.filter(a => !wsHidden(a[3])).map(([i, t, , g]) => deskApp(i, t, g))) : '')
-  + deskGroup('Create', [['stencil', 'Stencil maker', 'stencil'], ['reels', 'Reel maker', 'reels'], ['bend', 'Bend', 'bend'], ['split', 'Split for printing', 'split'], ['sizes', 'Size sheet', 'sizes']].filter(a => !wsHidden(a[2])).map(a => deskApp(...a)))
+  + deskGroup('Create', [['stencil', 'Stencil maker', 'stencil'], ['reels', 'Reel maker', 'reels'], ['bend', 'Bend', 'bend'], ['cup', 'Cup', 'cup'], ['split', 'Split for printing', 'split'], ['sizes', 'Size sheet', 'sizes']].filter(a => !wsHidden(a[2])).map(a => deskApp(...a)))
   + deskGroup('Your work', [deskApp('portfolio', 'Portfolio', 'portfolio'), deskApp('forms', 'Forms', 'forms')]);
 const drawTiles = () => tileGroup('Draw', DRAW_APPS.map(([i, t, s0, g]) => tile(i, t, s0, false, g)), 'draw-grid');
 /* quick buttons beside full screen at the top of every main page */
@@ -2559,6 +2560,11 @@ const VIEWS = {
     title: () => 'Bend tool',
     render: () => '<div id="bt"></div>',
     mount() { BT.mount(); }
+  },
+  cup: {
+    title: () => 'Cup tool',
+    render: () => '<div id="cu"></div>',
+    mount() { CU.mount(); }
   },
   designs: {
     title: () => 'Design studio',
@@ -13386,6 +13392,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 611, when: '2026-12-03T18:00', added: [
+    'New in Studio › Create: the Cup tool. It adds darts (wedges to cut out) into a design, so once they’re cut and taped the printed stencil cups over a knee, shoulder, elbow or breast instead of creasing.',
+    'Dome gives curved darts that round the paper like the top of a ball; Cone gives straight wedges to a point. Choose 1 to 8 darts, how deep it cups, and turn the darts to fall through simple parts.',
+    'Tap the design to set the centre of the cup. Edit it first with turn, flip, crop, straighten, white see-through, trim and invert, with Undo. Zoom and pan the preview.'],
+    test: 'Open Studio › Cup, choose a picture and tap its middle. Try Dome with 4 darts, then save a PNG or open it in Size sheet, print, cut out the hatched darts and tape them.' },
   { build: 610, when: '2026-12-03T14:00', added: [
     'Tattoo simulator on a phone: the settings and layers sheet now spans the full width of the screen.',
     'Colour pickers (skin marker, new piece skin and the design studio’s own colour) no longer catch taps meant for the eyedropper or button beside them.'],
@@ -14214,7 +14225,7 @@ async function noteLayers(r) { const D = r.doc, u = (v) => v / D.w * 100, out = 
 // Picks what a shortcut opens: an app, or something saved in one. Resolves { go, label, svg }, or null.
 const NOTE_APPS = [['clients', 'Clients', 'user'], ['book', 'Bookings', 'cal'], ['quote', 'Quick quote', 'quote'], ['quotes', 'Saved quotes', 'saved'], ['inventory', 'Inventory', 'stock'], ['stocktake', 'Stocktake', 'stock'], ['rules', 'Rule book', 'rules'], ['stats', 'Stats', 'stats'], ['day-end', 'Day end', 'stats'],
   ['vouchers', 'Vouchers', 'voucher'], ['loyalty', 'Loyalty', 'loyalty'], ['pay', 'Your pay', 'stats'], ['quote-cal', 'Quote calibration', 'quote'],
-  ['designs', 'Design studio', 'design'], ['tattoo', 'Tattoo simulator', 'needle'], ['sketches', 'Sketchpad', 'sketch'], ['stencil', 'Stencil maker', 'stencil'], ['sizes', 'Size sheet', 'sizes'], ['split', 'Split for printing', 'sizes'], ['bend', 'Bend', 'bend'], ['reels', 'Reel maker', 'reel'],
+  ['designs', 'Design studio', 'design'], ['tattoo', 'Tattoo simulator', 'needle'], ['sketches', 'Sketchpad', 'sketch'], ['stencil', 'Stencil maker', 'stencil'], ['sizes', 'Size sheet', 'sizes'], ['split', 'Split for printing', 'sizes'], ['bend', 'Bend', 'bend'], ['cup', 'Cup', 'cup'], ['reels', 'Reel maker', 'reel'],
   ['portfolio', 'Portfolio', 'portfolio'], ['forms', 'Forms', 'forms'], ['settings', 'Settings', 'settings']];
 /* In a design workspace the business pages aren't there, so their shortcuts aren't offered. */
 const noteApps = () => NOTE_APPS.filter(a => !(wsDesign() && WS_BIZ.has(a[0])));
@@ -14324,7 +14335,7 @@ const wsDesign = () => wsMode() === 'design';
 const wsPierce = () => wsMode() === 'piercing';
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
-  'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'split', 'sizes']);
+  'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'cup', 'split', 'sizes']);
 const PC_ONLY = new Set(['piercing', 'pc-prices', 'pc-stock', 'pc-table', 'pc-edit', 'pc-take', 'pc-stats', 'pc-care', 'pc-dayend', 'pc-loyalty', 'pc-loy-new', 'pc-loy-guide', 'pc-vouchers', 'pc-vou-new', 'pc-vou-guide']);
 /* Stock is kept in two stores that never mix: tattoo (inventory_items) and piercing (pc_items, with jewellery fields).
    The same screens serve both; IVS is the store the open page works on, set by the router from the page (pc-* pages
@@ -14371,7 +14382,7 @@ const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; c
 const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'clients', 'clients-table': 'clients', 'booking-edit': 'book', bookings: 'book',
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
-  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', split: 'studio',
+  forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
