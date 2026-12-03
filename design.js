@@ -2261,7 +2261,7 @@ function dzFillRecipe(doc, r) {
 function dzRecipePick() { return new Promise(async (res) => { const ps = (await posProducts()).filter(p => p.parts.length);
   if (!ps.length) { toast('No products with a recipe yet: add some in POS \u203a Products and recipes.', 4000); return res(null); }
   const o = document.createElement('div'); o.id = 'merge-dlg';
-  o.innerHTML = `<div class="card"><h2>Fill from a product</h2><div class="setx-list">${ps.map(p => `<button class="setx-row rec-pick" data-rp="${p.id}">${ivThumb(p.thumb)}<span><b>${esc(p.name)}</b><small class="muted">${esc([p.category, `${p.parts.length} item${p.parts.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 '))}</small></span></button>`).join('')}</div>
+  o.innerHTML = `<div class="card"><h2>Fill from a product</h2><div class="setx-list">${ps.map(p => `<button class="setx-row rec-pick" data-rp="${p.id}">${ivThumb(p.thumb)}<span><b>${esc(p.name)}</b><small class="muted">${esc([p.category, p.active ? '' : 'Costing only', `${p.parts.length} item${p.parts.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 '))}</small></span></button>`).join('')}</div>
     <button class="btn" data-x style="width:100%;margin-top:12px">Cancel</button></div>`;
   o.onclick = (e) => { const b = e.target.closest('[data-rp]'); if (b) { o.remove(); return res(+b.dataset.rp); } if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); } };
   document.body.appendChild(o); if (typeof ivThumbs === 'function') ivThumbs(o); }); }
@@ -3566,8 +3566,8 @@ DZ.edit = async (id) => {
             <button class="btn small" id="dz-rec" style="margin-bottom:10px">${doc.vals?.rec ? 'Use another product' : 'Fill from a product'}</button>
             <label class="field"><span>Recipe name</span><input class="in" data-v="recipe" value="${esc(doc.vals?.recipe ?? '')}"></label>
             <label class="field"><span>Category</span><input class="in" data-v="category" value="${esc(doc.vals?.category ?? '')}"></label>
-            <label class="field"><span>What goes in ${help('One item to a line, with its quantity and unit. Filled from the product; change it here for this card only.')}</span><textarea class="in" data-v="ingredients" rows="5">${esc(doc.vals?.ingredients ?? '')}</textarea></label>
-            <label class="field"><span>Notes</span><textarea class="in" data-v="method" rows="3">${esc(doc.vals?.method ?? '')}</textarea></label>`) : ''}
+            <label class="field"><span>What goes in ${help('One item to a line, with its quantity and unit. Filled from the product; change it here for this card only.')}</span><textarea class="in" data-v="ingredients" rows="${Math.min(14, Math.max(4, String(doc.vals?.ingredients || '').split('\n').length + 1))}">${esc(doc.vals?.ingredients ?? '')}</textarea></label>
+            <label class="field"><span>Notes</span><textarea class="in" data-v="method" rows="${Math.min(8, Math.max(3, Math.ceil(String(doc.vals?.method || '').length / 40) + 1))}">${esc(doc.vals?.method ?? '')}</textarea></label>`) : ''}
         ${post ? fsec('Post details', `
             <button class="btn small" id="dz-piece" style="margin-bottom:10px">${doc.vals?.piece ? 'Use another portfolio piece' : 'Fill from a portfolio piece'}</button>
             <label class="field"><span>Title</span><input class="in" data-v="title" value="${esc(doc.vals?.title ?? '')}"></label>

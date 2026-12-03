@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 641;
+const APP_BUILD = 642;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13580,6 +13580,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 642, when: '2026-12-04T20:00', added: [
+    'Recipe cards: the What goes in and Notes boxes in Design Studio grow with the recipe, and Fill from a product marks costing-only products.'],
+    test: 'Open a recipe card with a long recipe › Page: the What goes in box should show most of the list without scrolling.' },
   { build: 641, when: '2026-12-04T19:00', added: [
     'Recipe cards: make one from a product (its editor › Make a recipe card) and it opens in Design Studio with its picture, items with their quantities and units, and notes. Three layouts, and it’s kept with your designs.',
     'Recipe book: the book button in Products and recipes prints every recipe you tick, one to a page, in one look. Costs stay in the table’s prints.'],
