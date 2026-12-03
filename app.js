@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 629;
+const APP_BUILD = 630;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -132,6 +132,23 @@ const WS = {
     this.list = this.list.filter(x => x !== w); if (this.last === w.id) this.last = null;
     await this.save();
   },
+  /* A copy of a workspace under a new name: its database goes in as the new one's snapshot (loaded the first time it
+     opens, flagged dup so it isn't reported as a recovery) and its media folder is copied file by file. The copy is
+     kept on this device only (never linked to Google Drive) and is never a practice workspace. */
+  async duplicate(src, name) {
+    if (src === this.cur) await Snapshot.save();
+    const bytes = await DB.exportBytes(this.dbPath(src)); if (!bytes?.length) throw new Error('That workspace has nothing in it to copy.');
+    const w = await this.create(name); if (src.mode) w.mode = src.mode; w.dup = true;
+    try { const root = await navigator.storage.getDirectory();
+      const sw = await (await (await root.getDirectoryHandle('snapshots', { create: true })).getFileHandle(this.snapName(w), { create: true })).createWritable(); await sw.write(bytes); await sw.close();
+      const copy = async (from, to) => { for await (const [n, h] of from.entries()) {
+        if (h.kind === 'directory') await copy(h, await to.getDirectoryHandle(n, { create: true }));
+        else { const o = await (await to.getFileHandle(n, { create: true })).createWritable(); await o.write(await h.getFile()); await o.close(); } } };
+      let m = null; try { m = await root.getDirectoryHandle(this.mediaName(src)); } catch {}
+      if (m) await copy(m, await root.getDirectoryHandle(this.mediaName(w), { create: true }));
+    } catch (e) { await this.remove(w).catch(() => {}); throw e; }
+    await this.save(); return w;
+  },
   // Switching reloads the page so no state from the previous workspace can leak into the next.
   switchTo(id) {
     try { sessionStorage.setItem('ws-open', id || ''); sessionStorage.setItem('ws-start', id ? '' : '1'); } catch {}
@@ -139,6 +156,15 @@ const WS = {
   }
 };
 // A database "has data" once migrations have created app_meta (sqlite_sequence alone doesn't count).
+// Asks for the copy's name, makes it and offers to open it. From the workspace list (draw redraws it) or Settings.
+async function wsDupAsk(src, draw) {
+  const n = await askText(`Name for the copy of “${src.name}”:`, src.name + ' (copy)'); if (!n?.trim()) return;
+  toast('Copying the workspace…', 20000);
+  try { const w = await WS.duplicate(src, n.trim()); toast('Copy made: ' + w.name, 3000); draw?.();
+    if (await ask(`Open “${w.name}” now?
+
+It has everything ${src.name} had: clients, bookings, settings, designs and photos${src.cloud ? '. It stays on this device, not in Google Drive' : ''}. A workspace password comes across too.`)) { Dirty.set(false); await Snapshot.save().catch(() => {}); WS.switchTo(w.id); } }
+  catch (e) { toast('Could not copy it: ' + e.message, 6000); } }
 const hasData = async () => !!(await DB.one(`SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'app_meta'`));
 
 /* Append-only. Never edit a past entry; add a new one. SCHEMA_VERSION = MIGRATIONS.length.
@@ -3716,6 +3742,8 @@ const VIEWS = {
           ${Practice.get() ? '<button class="btn small" id="s-pfresh" data-tip="Replace it with a new one, full of fresh made-up data">Start fresh</button><button class="btn small danger" id="s-pdel">Delete</button>' : ''}</span></div>
       <div class="card su-again"><div><b>Workspace password</b><span class="muted">${WsPass.on() ? 'On: asked each time this workspace opens.' : 'Off. Add one so others can\'t open this workspace.'}</span></div>
         <button class="btn small" id="s-pass">${WsPass.on() ? 'Change' : 'Set'}</button></div>
+      ${WS.cur?.test ? '' : `<div class="card su-again"><div><b>Duplicate workspace</b><span class="muted">A copy of this workspace with everything in it, under a new name: to start a second artist from your setup, or try something out safely.</span></div>
+        <button class="btn small" id="s-wsdup">Duplicate</button></div>`}
       <div class="card su-again"><div><b>NFC tags and QR codes</b><span class="muted">${[TagSet.pw() ? 'Tag password set' : 'No tag password', TagSet.only() ? 'only this workspace\u2019s tags' : '', TagSet.ask() ? 'asks before opening' : ''].filter(Boolean).join(', ')}. Clear or lock tags, and scan.</span></div>
         <a class="btn small" href="#tags">Open</a></div>
       <div class="card su-again" data-biz data-tat><div><b>Quote calibration</b><span class="muted">Your rates, speeds, pain, styles and more, used by every quote. Export it or load one here too.</span></div>
@@ -3837,6 +3865,7 @@ const VIEWS = {
       $('#s-tour').onclick = () => tourOffer();
       $('#s-pass').onclick = () => WsPass.change();
       const sp = $('#s-practice'); if (sp) sp.onclick = () => Practice.open();
+      const sdu = $('#s-wsdup'); if (sdu) sdu.onclick = () => wsDupAsk(WS.cur);
       const pb = $('#s-pback'); if (pb) pb.onclick = () => { Dirty.set(false); Snapshot.save().finally(() => WS.switchTo(Practice.back())); };
       const pf = $('#s-pfresh'); if (pf) pf.onclick = async () => { if (await ask('Start the practice workspace fresh?\n\nThe one you have now is deleted and a new one made, full of fresh made-up data.')) { Dirty.set(false); await Snapshot.save().catch(() => {}); Practice.fresh(); } };
       const pd = $('#s-pdel'); if (pd) pd.onclick = () => Practice.drop();
@@ -3950,7 +3979,7 @@ const VIEWS = {
    stylus calibration (pressure, tilt, tune-in), lesson progress, Google sync, the password, backup dates, the quick
    strips, sizes of panels and tables, and anything pointing at one client or design (those ids differ elsewhere). */
 const SETX_GROUPS = [
-  ['start', 'Workspace type', 'Full studio, piercing only or design only, and whether piercing is on.', ['ws_mode', 'pc_on']],
+  ['start', 'Workspace type', 'Full studio, piercing only or design only, and whether piercing and point of sale are on.', ['ws_mode', 'pc_on', 'pos_on']],
   ['profile', 'Profile', 'Artist and studio name, logo, currency, country code, contact number and socials.', ['artist_name', 'studio_name', 'studio_logo_ref', 'currency', 'country_code', 'artist_phone', 'artist_instagram', 'artist_facebook', 'artist_tiktok']],
   ['week', 'Your week', 'Hours, most tattoos a day, time between bookings, days off, reminders and follow-ups, and how day ends are kept.', ['day_start', 'day_end', 'max_per_day', 'booking_gap', 'days_off', 'notify_lead', 'notify_day', 'followup_weeks', 'de_days', 'de_parts', 'de_note']],
   ['home', 'Home screen', 'Its app shortcuts (not ones to a client or design), icon size, what it shows, and the reminders.', ['home_apps', 'home_show', 'home_ico', 'news_off', 'bd_days', 'de_remind', 'bk_remind']],
@@ -13496,6 +13525,12 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 630, when: '2026-12-04T08:30', added: [
+    'Duplicate a workspace: in Settings, or the ⋯ beside it on the choose workspace screen. The copy takes everything (clients, bookings, settings, designs and photos) under a new name.',
+    'Making a new workspace: tick Point of sale too and it starts with the till switched on.',
+    'Practice studio: point of sale is on, with an aftercare kit and merch built from stock, a week of sales, a voided sale and a voided line.',
+    'Tour: the Point of sale and Workspaces stops mention the new options.'],
+    test: ['Settings › Duplicate workspace: name the copy, open it, and check your clients and photos are there. Delete it after.', 'Start the practice studio fresh and look through POS: Sales, POS stats and Day end should have figures in.'] },
   { build: 629, when: '2026-12-04T07:30', added: [
     'On a phone, Save and Cancel (and other bars that stay at the top) no longer slip under the top bar on pages whose title has its own row.',
     'Field labels with “(optional)” now stay on one line instead of breaking in two.'],
@@ -15320,6 +15355,7 @@ function showStart() {
           <button class="btn small icon-btn ${menu === w.id ? 'on' : ''}" data-wsmenu="${w.id}" aria-label="More">⋯</button>
           ${menu === w.id ? `<div class="row tpl-acts">
             <button class="btn small" data-wsren="${w.id}">Rename</button>
+            ${w.test ? '' : `<button class="btn small" data-wsdup="${w.id}" data-tip="Make a copy of this workspace under a new name">Duplicate</button>`}
             <button class="btn small" data-wssave="${w.id}" data-tip="Save this workspace as a file to share or keep safe">Save file</button>
             ${w.cloud ? `<button class="btn small" data-wsunlink="${w.id}" data-tip="Keep using it on this device only. The copy in your Drive stays there.">Stop using Drive</button>`
               : w.test || !GOOGLE_ON ? '' : `<button class="btn small" data-wsup="${w.id}" data-tip="Keep this workspace in your Google Drive so your other devices can open it">Move to Google Drive</button>`}
@@ -15357,7 +15393,7 @@ function showStart() {
     if (t.id === 'st-protect') { await storageProtect(); toast(storageSafe ? 'Storage protected.' : 'The browser declined. Installing the app to your home screen usually allows it.', 5000); return draw(); }
     if (id('data-ws')) { o.remove(); return startWorkspace(WS.get(id('data-ws'))); }
     if (id('data-wsmenu')) { menu = menu === id('data-wsmenu') ? null : id('data-wsmenu'); return draw(); }
-    const w = WS.get(id('data-wsren') || id('data-wssave') || id('data-wsdel') || id('data-wsup') || id('data-wsunlink'));
+    const w = WS.get(id('data-wsren') || id('data-wsdup') || id('data-wssave') || id('data-wsdel') || id('data-wsup') || id('data-wsunlink'));
     if (w && id('data-wsup')) {
       if (!WS.gid && !(await cloudSetup())) return;
       if (!await ask(`Move "${w.name}" to your Google Drive?\n\nIt stays on this device too. Your other devices can then link to it from this screen.`)) return;
@@ -15370,6 +15406,7 @@ function showStart() {
       if (w.cloud.lastHolder === Cloud.device().id) { try { await Cloud.auth(); await Cloud.setLock(w, false); } catch {} }
       delete w.cloud; await WS.save(); menu = null; return draw();
     }
+    if (w && id('data-wsdup')) return wsDupAsk(w, draw);
     if (w && id('data-wsren')) { const n = await askText('Workspace name:', w.name); if (n?.trim()) { w.name = n.trim(); await WS.save(); draw(); } return; }
     if (w && id('data-wssave')) { try { await exportBackup(w); } catch (err) { toast('Could not save: ' + err.message, 5000); } return; }
     if (w && id('data-wsdel')) {
@@ -15404,12 +15441,13 @@ function showStart() {
       const n = await askText('Name for the new workspace (e.g. the artist\'s name):', '');
       if (!n?.trim()) return;
       const mode = await new Promise((res) => { const d = document.createElement('div'); d.id = 'merge-dlg'; d.style.zIndex = 99;
-        d.innerHTML = `<div class="card"><h2>What is it for?</h2><div class="dz-ex">
+        d.innerHTML = `<div class="card"><h2>What is it for?</h2>
+          <label class="toggle" style="margin-bottom:10px"><input type="checkbox" id="wm-pos"><span>Point of sale too <small class="muted" style="display:block;font-size:12px;text-transform:none;letter-spacing:0">Tick first, then pick below. A till for aftercare, jewellery and merch, with its own stats and day end. Not for design only.</small></span></label><div class="dz-ex">
           <button data-wm="full"><b>Full studio</b><small>Clients, bookings, quotes, stats, stock and rules, with all the design tools too</small></button>
           <button data-wm="piercing"><b>Piercing only</b><small>For a body piercer: clients, bookings, jewellery stock, piercing pay and stats, consent and aftercare, with the design studio, sketchpad, reel maker and portfolio</small></button>
           <button data-wm="design"><b>Design only</b><small>Just the design side: design studio, stencil maker, bend tool, simulator, split, reel maker, forms, notes and portfolio</small></button></div>
           <p class="muted" style="font-size:12px;margin:8px 2px 0">You can change it later in More › Settings.</p><button class="btn" data-wm="" style="width:100%;margin-top:10px">Cancel</button></div>`;
-        d.onclick = (e) => { const b = e.target.closest('[data-wm]'); if (!b && e.target !== d) return; d.remove(); res(b?.dataset.wm || null); }; document.body.appendChild(d); });
+        d.onclick = (e) => { if (e.target.closest('label.toggle')) return; const b = e.target.closest('[data-wm]'); if (!b && e.target !== d) return; const pos = d.querySelector('#wm-pos').checked; d.remove(); res(b?.dataset.wm ? { m: b.dataset.wm, pos } : null); }; document.body.appendChild(d); });
       if (!mode) return;
       const os = await DevOS.ask(); if (!os) return; DevOS.set(os);
       /* Start fresh, or fill it in from a file: settings only (from a settings file or a backup), or a backup's work too.
@@ -15424,7 +15462,7 @@ function showStart() {
           if (k === 'settings' || k === 'work') { const f = await xPickFile(k === 'work' ? '.inkforge,.sqlite,.db' : '.inksettings,.inkforge,.sqlite,.db,application/json'); if (!f) return; d.remove(); return res({ kind: k, file: f }); }
           d.remove(); res(k ? { kind: k } : null); }; document.body.appendChild(d); });
       if (!seed) return;
-      const nw = await WS.create(n.trim()); nw.fresh = true; if (mode === 'design' || mode === 'piercing') nw.mode = mode; await WS.save(); WS.seed = seed.file ? seed : null; o.remove(); return startWorkspace(nw);
+      const nw = await WS.create(n.trim()); nw.fresh = true; if (mode.m === 'design' || mode.m === 'piercing') nw.mode = mode.m; if (mode.pos && mode.m !== 'design') nw.pos = true; await WS.save(); WS.seed = seed.file ? seed : null; o.remove(); return startWorkspace(nw);
     }
   });
   o.addEventListener('change', async (e) => {
@@ -15473,7 +15511,7 @@ async function startWorkspace(w, fileBytes) {
     if (fileBytes) await restoreBackup(fileBytes);
     else if (!(await hasData())) {
       const snap = await Snapshot.load();
-      if (snap) { await DB.importBytes(snap); recovered = true; }
+      if (snap) { await DB.importBytes(snap); recovered = !w.dup; }
     }
     await migrate();
     await Settings.load();
@@ -15516,7 +15554,8 @@ async function startWorkspace(w, fileBytes) {
       render(); }
     else { await Practice.refresh(); render(); }
   }
-  if (w.mode && !Settings.get('ws_mode')) await Settings.set('ws_mode', w.mode);   /* the type chosen when it was made, kept in the workspace itself */
+  if (w.mode && !Settings.get('ws_mode')) await Settings.set('ws_mode', w.mode);
+  if (w.pos) { await Settings.set('pos_on', '1'); delete w.pos; await WS.save(); }   /* Point of sale ticked when it was made */   /* the type chosen when it was made, kept in the workspace itself */
   if (w.fresh && WS.seed) { const sd = WS.seed; WS.seed = null;   /* a new workspace started from a file */
     const got = await setxImport(sd.file).catch((err) => { toast('Could not load the settings: ' + err.message, 5000); return false; });
     if (sd.kind === 'work') { w.fromWork = true; await openMerge(sd.file, true); }   /* the backup's own work becomes this one's own */
@@ -15525,6 +15564,7 @@ async function startWorkspace(w, fileBytes) {
   if (w.fresh && Settings.get('setup_done') !== '1' && !w.fromWork) runSetup();   /* not over a backup's work being brought in */
   Practice.tidy().catch(() => {}); Tour.resume();
   if (recovered) toast('Your data was missing on start-up and has been restored from the last automatic save.', 8000);
+  if (w.dup) { delete w.dup; await WS.save(); }
   else if (fileBytes) { toast(`Opened "${w.name}".`); Snapshot.soon(); }
   else Snapshot.soon();
 }

@@ -141,7 +141,7 @@ const TOUR_STEPS = [
   { id: 'pos', route: 'pos', sel: '#view', title: 'Point of sale',
     pre: () => { if (WS.cur?.test) Settings.set('pos_on', '1'); render(); },
     text: 'A till for what you sell: aftercare kits, jewellery packs, merchandise. Its own stats and day end, apart from tattoos and piercing.',
-    more: 'Switch it on in Settings. In Products and recipes, build each product from your stock (a stud, its bag and a sticker, say): InkForge works out what it costs you, and a markup suggests a price. Products kept for costing only never reach the till. The till has a keypad, discounts, VAT and payment methods, takes the recipe off stock when it sells, and every void asks why. Ring products up with an NFC tag, a QR code or a barcode scanner.' },
+    more: 'Switch it on in Settings, or tick Point of sale too when making a new workspace. In Products and recipes, build each product from your stock (a stud, its bag and a sticker, say): InkForge works out what it costs you, and a markup suggests a price. Products kept for costing only never reach the till. The till has a keypad, discounts, VAT and payment methods, takes the recipe off stock when it sells, and every void asks why. Ring products up with an NFC tag, a QR code or a barcode scanner.' },
   { id: 'piercing', route: 'piercing', sel: '#view', title: 'Piercing',
     pre: () => { if (WS.cur?.test) Settings.set('pc_on', '1'); render(); },
     text: 'Body piercing as its own side of the studio: its stock, pay, stats, consent and aftercare, apart from tattoos.',
@@ -171,7 +171,7 @@ const TOUR_STEPS = [
     more: 'A backup holds all your data, photos and reel videos: Save workspace file puts it in your Downloads, Share sends it on. On a computer in Chrome or Edge, Backup folder picks a folder to back up into with one tap (and from the reminder), keeping the 10 newest; choose one inside Google Drive, OneDrive or Dropbox and it reaches the cloud too. When another device leaves a newer backup there, Home offers Sync to pick what to bring in. The home screen reminds you once a backup is due (every 7 days unless you change Backup reminder). Save settings file keeps just your set-up (profile, week, home screen, rates, pay, loyalty, vouchers, tools, simulator) to make another workspace match, choosing which parts to load. Load settings reads a whole backup too, and a new workspace can start from either. You can merge another backup in (a section at a time, with the same previews as each Import button: what is new or changed, tick what comes in, tag clients, bookings and stock), and run first-time setup or this tour again from Settings. InkForge works best installed from Chrome or Edge: they give it the most room and let it protect your data. The space depends on the device\'s free space and is shared by every workspace on it.' },
   { id: 'workspace', route: 'settings', sel: '#db-badge', title: 'Workspaces',
     text: 'Tap here to switch between studios or artists.',
-    more: 'Each workspace has its own clients, bookings and settings. Keep one per artist, and give any of them a password in Settings so others can\'t open it. A new workspace can be a full studio or design only (just the design tools, forms, notes and portfolio); switch it any time under Settings, Workspace type.' },
+    more: 'Each workspace has its own clients, bookings and settings. Keep one per artist, and give any of them a password in Settings so others can\'t open it. A new workspace can be a full studio or design only (just the design tools, forms, notes and portfolio); switch it any time under Settings, Workspace type. Duplicate (in Settings, or the ⋯ beside a workspace in the list) makes a full copy under a new name, to start a second artist from your setup.' },
   { id: 'end', basic: 1, title: 'That\'s the tour',
     text: 'Keep playing in this practice workspace, or go back to yours and this one is deleted.',
     more: 'The practice workspace is full of made-up clients, bookings, quotes, portfolio pieces and stock, so you can try printing, quoting, receipts and everything else without touching your real data. It shows in orange and never syncs with Google. Only one is kept: delete it or start it fresh from Settings, and taking the tour again makes a new one.' }
@@ -485,6 +485,36 @@ const Practice = {
         await q(`INSERT INTO pc_vouchers (code, kind, amount, client_id, from_name, status, months, issued_at, paid_at, paid_amount, pay_method, expires_at, sent_at, message, prog) VALUES ('EAR450', 'bday', 450, ?, 'Sam', 'open', 6, ?, ?, 450, 'Card', ?, ?, 'Happy birthday: go get that helix!', ?)`,
           [await id('Taylor'), day(-8), day(-8), day(172), day(-7), ps]); });
     } catch (e) { console.warn('Practice piercing loyalty and vouchers:', e); }
+    /* Point of sale: merch and aftercare built from stock (one product kept for costing only), VAT included at 15%,
+       a week of sales with stock taken off, one sale voided and one line taken off before paying */
+    try { await q(`INSERT INTO inventory_items (name, category, unit, qty, min_qty, cost) VALUES ('Aftercare bag', 'Merch', 'bag', 60, 20, 4), ('Sticker sheet', 'Merch', 'sheet', 40, 10, 9), ('Studio T-shirt', 'Merch', 'shirt', 12, 4, 140)`);
+      const inv = async (n) => (await DB.one('SELECT id, cost FROM inventory_items WHERE name = ?', [n])) || {};
+      const P = {};
+      for (const [name, cat, price, act, parts] of [['Aftercare kit', 'Aftercare', 120, 1, [['Aftercare balm', 1], ['Aftercare bag', 1], ['Sticker sheet', 1]]],
+        ['Studio cap', 'Merch', 250, 1, [['Studio cap', 1]]], ['Studio T-shirt', 'Merch', 350, 1, [['Studio T-shirt', 1]]], ['Sticker sheet', 'Merch', 30, 1, [['Sticker sheet', 1]]],
+        ['Wrap and gloves (one tattoo)', 'Costing', null, 0, [['Cling wrap', 0.1], ['Nitrile gloves (M)', 0.04]]]]) {
+        await q('INSERT INTO pos_products (name, category, price, active, notes) VALUES (?, ?, ?, ?, ?)', [name, cat, price, act, act ? null : 'Kept for costing only: what the wrap and gloves on one tattoo cost']);
+        const pid = await last(); let cost = 0;
+        for (const [k, [n, qty]] of parts.entries()) { const it = await inv(n); cost += (+it.cost || 0) * qty; await q('INSERT INTO pos_parts (product_id, inv_id, name, qty, sort) VALUES (?, ?, ?, ?, ?)', [pid, it.id || null, n, qty, k]); }
+        P[name] = { pid, price, cat, cost: Math.round(cost * 100) / 100, parts };
+      }
+      await Settings.set('pos_vat', '15'); await Settings.set('pos_vat_incl', '1'); await Settings.set('pos_on', '1');
+      const sale = async (daysAgo, hm, lines, method, o = {}) => { const tot = lines.reduce((t, [n, k]) => t + P[n].price * k, 0), cost = lines.reduce((t, [n, k]) => t + P[n].cost * k, 0), vat = Math.round(tot * 15 / 115 * 100) / 100;
+        const when = `datetime('now', 'start of day', '-${daysAgo} days', '+${hm} hours')`;
+        await q(`INSERT INTO pos_sales (created_at, subtotal, discount, vat_rate, vat_incl, vat, total, cost, method, tendered, change) VALUES (${when}, ?, 0, 15, 1, ?, ?, ?, ?, ?, ?)`, [tot, vat, tot, Math.round(cost * 100) / 100, method, o.tend ?? null, o.tend != null ? o.tend - tot : null]);
+        const sid = await last();
+        for (const [n, k] of lines) { const x = P[n]; await q('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, x.pid, n, k, x.price, x.cost, x.cat]);
+          for (const [pn, pq] of x.parts) { const it = await inv(pn); if (!it.id) continue; await q('UPDATE inventory_items SET qty = qty - ? WHERE id = ?', [pq * k, it.id]); await q('INSERT INTO pos_moves (sale_id, inv_id, qty) VALUES (?, ?, ?)', [sid, it.id, pq * k]); } }
+        if (o.voidWhy) { for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [sid])) await q('UPDATE inventory_items SET qty = qty + ? WHERE id = ?', [m.qty, m.inv_id]);
+          await q(`UPDATE pos_sales SET status = 'void', void_reason = ?, voided_at = created_at WHERE id = ?`, [o.voidWhy, sid]);
+          await q(`INSERT INTO pos_voids (at, name, qty, amount, reason, sale_id) VALUES (${when}, 'Whole sale', 1, ?, ?, ?)`, [tot, o.voidWhy, sid]); }
+        return sid; };
+      await sale(6, 11.5, [['Aftercare kit', 1]], 'Card'); await sale(5, 15, [['Studio T-shirt', 1], ['Sticker sheet', 2]], 'Cash', { tend: 450 });
+      await sale(4, 12, [['Aftercare kit', 2]], 'EFT'); await sale(3, 16.25, [['Studio cap', 1]], 'Card', { voidWhy: 'Client changed their mind' });
+      await sale(2, 10.5, [['Aftercare kit', 1], ['Studio cap', 1]], 'Card'); await sale(1, 14, [['Sticker sheet', 3]], 'Cash', { tend: 100 });
+      const s0 = await sale(0, 10, [['Aftercare kit', 1], ['Studio T-shirt', 1]], 'Card');
+      await q(`INSERT INTO pos_voids (at, name, qty, amount, reason, sale_id) VALUES (datetime('now', 'start of day', '+10 hours'), 'Studio cap', 1, 250, 'Rung up by mistake', ?)`, [s0]);   /* taken off before paying */
+    } catch (e) { console.warn('Practice point of sale:', e); }
     // Cancelled bookings, and so an unreliable client
     for (const [n, hm, who, desc, by, why] of [[-9, '11:00', 'Morgan', 'Back piece, session 1', 'noshow', 'No reply on the day'], [-25, '14:00', 'Morgan', 'Back piece consult', 'client', 'Sick'],
       [-3, '10:00', 'Drew', 'Small anchor', 'client', 'Work came up'], [3, '15:00', 'Jordan', 'Script, first tattoo', 'me', 'Artist unwell: rebook']])
@@ -510,6 +540,8 @@ const Practice = {
     const n = Math.round((new Date(ymd(new Date()) + 'T00:00') - new Date(a + 'T00:00')) / 864e5); if (n <= 0) return;
     await DB.run(`UPDATE bookings SET start_at = strftime('%Y-%m-%dT%H:%M', start_at, '+${n} days')`);
     await DB.run(`UPDATE portfolio_items SET made_on = date(made_on, '+${n} days') WHERE made_on IS NOT NULL`);
+    await DB.run(`UPDATE pos_sales SET created_at = datetime(created_at, '+${n} days'), voided_at = CASE WHEN voided_at IS NULL THEN NULL ELSE datetime(voided_at, '+${n} days') END`).catch(() => {});
+    await DB.run(`UPDATE pos_voids SET at = datetime(at, '+${n} days')`).catch(() => {});
     for (const [f, k] of [['Sam', 2], ['Taylor', 5]]) { const d = addDays(new Date(), k); await DB.run('UPDATE clients SET dob = ? WHERE first_name = ? AND dob IS NOT NULL', [`1992-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, f]); }
     await Settings.set('test_anchor', ymd(new Date()));
   }
