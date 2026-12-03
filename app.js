@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 643;
+const APP_BUILD = 644;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1071,7 +1071,7 @@ const Media = {
 async function photoCrop(file, o = {}) {
   const out = o.out || 640, bmp = await createImageBitmap(file), iw = bmp.width, ih = bmp.height;
   const w = document.createElement('div'); w.id = 'crop-dlg';
-  w.innerHTML = `<div class="card crop-card"><h2 style="margin:0 0 4px">${esc(o.title || 'Fit the photo')}</h2><p class="muted" style="margin:0 0 10px;font-size:13px">Drag to move it; pinch, scroll or slide to zoom.</p>
+  w.innerHTML = `<div class="card crop-card"><h2 style="margin:0 0 4px">${esc(o.title || 'Fit the photo')}</h2><p class="muted" style="margin:0 0 10px;font-size:13px">${o.whole ? 'Left like this, the whole photo is kept as it is, without the white. Zoom in to crop it square.' : 'Drag to move it; pinch, scroll or slide to zoom.'}</p>
     <div class="crop-box${o.round ? ' round' : ''}"><canvas></canvas></div>
     <div class="row crop-zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M8 11h6M20 20l-4.5-4.5"/></svg><input type="range" min="0" max="1000" value="0" aria-label="Zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M8 11h6M11 8v6M20 20l-4.5-4.5"/></svg></div>
     <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-cr="x">Cancel</button><button class="btn" data-cr="fit" data-tip="Show the whole photo">Whole photo</button><span style="flex:1"></span><button class="btn primary" data-cr="ok">Use photo</button></div></div>`;
@@ -1079,7 +1079,7 @@ async function photoCrop(file, o = {}) {
   const cv = w.querySelector('canvas'), box = w.querySelector('.crop-box'), sl = w.querySelector('input'), S = box.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
   cv.width = cv.height = Math.round(S * dpr); const x = cv.getContext('2d');
   const fit = Math.min(S / iw, S / ih), cover = Math.max(S / iw, S / ih), maxS = cover * 6;
-  let s = cover, cx = 0, cy = 0;   /* scale, and the photo's centre from the frame's centre, in screen px */
+  let s = o.whole ? fit : cover, cx = 0, cy = 0;   /* scale, and the photo's centre from the frame's centre, in screen px. o.whole: start on the whole photo */
   const toSl = () => { sl.value = Math.round(1000 * Math.log(s / fit) / Math.log(maxS / fit)); };
   const clamp = () => { s = Math.min(maxS, Math.max(fit, s)); const mx = Math.max(0, (iw * s - S) / 2), my = Math.max(0, (ih * s - S) / 2);
     cx = Math.min(mx, Math.max(-mx, cx)); cy = Math.min(my, Math.max(-my, cy)); };
@@ -1102,6 +1102,9 @@ async function photoCrop(file, o = {}) {
   return new Promise((res) => { w.addEventListener('click', (e) => { const a = e.target.closest('[data-cr]')?.dataset.cr; if (!a) return;
     if (a === 'fit') { s = fit; cx = cy = 0; clamp(); toSl(); return draw(); }
     w.remove(); if (a === 'x') { bmp.close?.(); return res(null); }
+    /* o.whole and left on the whole photo: kept in its own shape (no white bands), out px on its long side */
+    if (o.whole && Math.abs(s - fit) < 1e-6) { const k = Math.min(1, out / Math.max(iw, ih)), oc = document.createElement('canvas'); oc.width = Math.round(iw * k); oc.height = Math.round(ih * k);
+      const c = oc.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(bmp, 0, 0, oc.width, oc.height); bmp.close?.(); return oc.toBlob(res, 'image/jpeg', 0.88); }
     const oc = document.createElement('canvas'); oc.width = oc.height = out; draw(oc.getContext('2d'), out / S, S); bmp.close?.(); oc.toBlob(res, 'image/jpeg', 0.88); }); });
 }
 
@@ -13580,6 +13583,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 644, when: '2026-12-04T10:00', added: [
+    'Product photos start on the whole photo and are kept uncropped unless you zoom in, so recipe cards print all of it. Photos added before this were cropped: add them again to show them whole.'],
+    test: 'Open a product › Change photo, pick a wide photo and tap Use photo without zooming, then make a recipe card: the whole photo should show.' },
   { build: 643, when: '2026-12-04T21:00', added: [
     'Recipe cards show the whole picture, not cropped corner to corner. Pick Whole picture or Fill the box in the card’s Page › Recipe.',
     'The card’s picture box is square, the same shape as product photos, which now save sharper (1200 px) and show the recommended size.'],
@@ -14933,7 +14939,7 @@ async function posEdit(id) {
   const draw = () => { const c = cost(), m = posMargin(+S.price, c), sug = S.markup != null && S.markup !== '' ? Math.round(c * (1 + +S.markup / 100) * 100) / 100 : null;
     f.innerHTML = `<div class="form-foot row"><a class="btn" href="#pos-products">Cancel</a>${isNew ? '' : '<button type="button" class="btn danger" id="pos-del">Delete</button>'}<button type="submit" class="btn primary" style="flex:1">Save</button></div>
       ${fsec('Product<small>What the till shows</small>', `<div class="inv-ph-row"><button type="button" class="inv-ph big" id="pos-ph" aria-label="Product photo" data-tip="A photo for the till">${ivThumb(S.photo || S.stockPhoto, true)}</button>
-          <div class="inv-ph-act"><button type="button" class="btn small" id="pos-ph-add">${S.photo ? 'Change photo' : 'Add photo'}</button>${S.photo ? '<button type="button" class="btn small" id="pos-ph-del">Remove</button>' : ''}<span class="muted" style="font-size:12px">${S.photo ? 'Shown on the till and in the list' : S.stockPhoto ? 'Using the first stock item\u2019s photo. Add one of its own for the till.' : 'Shown on the till and in the list'}</span><span class="muted" style="font-size:12px">Square, at least 1200 × 1200 px: the same shape as the recipe card’s picture, so it prints sharp and whole.</span></div></div>
+          <div class="inv-ph-act"><button type="button" class="btn small" id="pos-ph-add">${S.photo ? 'Change photo' : 'Add photo'}</button>${S.photo ? '<button type="button" class="btn small" id="pos-ph-del">Remove</button>' : ''}<span class="muted" style="font-size:12px">${S.photo ? 'Shown on the till and in the list' : S.stockPhoto ? 'Using the first stock item\u2019s photo. Add one of its own for the till.' : 'Shown on the till and in the list'}</span><span class="muted" style="font-size:12px">At least 1200 px. Square fills the recipe card’s picture box; any other shape shows whole, uncropped. Zoom in only if you want it cropped.</span></div></div>
         <label class="field"><span>Name</span><input class="in" name="name" value="${esc(S.name)}" required placeholder="e.g. Aftercare kit"></label>
         <label class="field"><span>Category <span class="muted">(optional)</span></span><input class="in" name="category" list="pos-cats" value="${esc(S.category || '')}" placeholder="e.g. Aftercare, Jewellery"><datalist id="pos-cats">${[...new Set([...cats, 'Aftercare', 'Jewellery', 'Merchandise'])].map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
         <label class="field"><span>Barcode <span class="muted">(optional)</span></span><input class="in" name="code" value="${esc(S.code || '')}" maxlength="40" placeholder="Scan or type the number on the pack" autocomplete="off"></label>
@@ -14970,7 +14976,7 @@ async function posEdit(id) {
     const rm = e.target.closest('[data-prm]'); if (rm) { keep(); S.parts.splice(+rm.dataset.prm, 1); return draw(); }
     if (e.target.closest('#pos-ph-del')) { keep(); S.photo = null; draw(); return ivThumbs(f); }
     if (e.target.closest('#pos-ph-add, #pos-ph')) { keep(); const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
-      try { const cut = await photoCrop(file, { out: 1200, title: 'Fit the product' }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
+      try { const cut = await photoCrop(file, { out: 1200, title: 'Fit the product', whole: true }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
     if (e.target.closest('#pos-tag')) { if (Dirty.on && !await ask('Leave without saving?\n\nChanges to this product aren\u2019t saved yet.')) return; Dirty.set(false); Object.assign(TAGP, { kind: 'posprod', v: { i: +id }, name: S.name.slice(0, 40), lbl: {}, p: false }); location.hash = 'tag/posprod'; return; }
     if (e.target.closest('#pos-card')) { if (Dirty.on) return toast('Save your changes first, then make its card.', 3000); return posRecipeCard(+id); }
     const mk = e.target.closest('#pos-make, #pos-brk'); if (mk) { if (Dirty.on) return toast('Save your changes first, then make some up.', 3000);
