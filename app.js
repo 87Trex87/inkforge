@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 622;
+const APP_BUILD = 623;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13494,6 +13494,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 623, when: '2026-12-04T04:30', added: [
+    'Products and recipes: the quantity box now fits a decimal like 12.5 on a tablet.',
+    'Recipe lines from piercing stock now say so, and an item with no cost says which stock list to set it in.'],
+    test: 'With piercing on, add a piercing stock item to a POS recipe: it should read Piercing stock. Type 12.5 as a quantity on a tablet: it should show in full.' },
   { build: 622, when: '2026-12-04T04:00', added: [
     'POS stats and day end on a phone: amounts and counts stay on one line, with long names wrapping beside them.',
     'POS day end: stock sold past what was counted now reads “none left, 1 short” instead of a minus.',
@@ -14610,7 +14614,7 @@ async function posEdit(id) {
         <p class="muted tag-note">Off: kept for costing only. It never shows in the till or the stats.</p>
         ${!isNew && S.active ? '<button type="button" class="btn small" id="pos-tag" style="margin-top:8px">NFC tag or QR code to ring it up</button>' : ''}`)}
       ${fsec(`Recipe<small>The stock items that go into one, and how many of each</small>`, `${S.parts.length ? `<div class="pos-parts">${S.parts.map((x, i) => `<div class="pos-part ${x.gone ? 'gone' : ''}">
-          <span class="pos-pn"><b>${esc(x.name)}</b><span class="muted">${x.gone ? 'No longer in stock: remove it or pick it again' : x.cost != null ? posMoney(x.cost) + ' each' + (x.unit ? ' / ' + esc(x.unit) : '') : 'No cost set in Inventory'}</span></span>
+          <span class="pos-pn"><b>${esc(x.name)}</b><span class="muted">${x.pc_id && !x.gone && !wsPierce() ? 'Piercing stock \u00b7 ' : ''}${x.gone ? 'No longer in stock: remove it or pick it again' : x.cost != null ? posMoney(x.cost) + ' each' + (x.unit ? ' / ' + esc(x.unit) : '') : 'No cost set in ' + (x.pc_id && !wsPierce() ? 'Piercing stock' : 'Inventory')}</span></span>
           <span class="ivc-r"><button type="button" class="ivc-b" data-pq="${i}:-1" aria-label="Fewer">\u2212</button><input class="in pos-qty" type="number" inputmode="decimal" min="0" step="any" data-pqi="${i}" value="${x.qty}"><button type="button" class="ivc-b" data-pq="${i}:1" aria-label="More">+</button></span>
           <span class="pos-pt">${x.cost != null ? posMoney(x.cost * x.qty) : '\u2014'}</span>
           <button type="button" class="btn small icon-btn" data-prm="${i}" aria-label="Remove" data-tip="Remove from the recipe"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('')}</div>` : '<p class="muted">No items yet. A single item resold as it is works too: add just that one.</p>'}
