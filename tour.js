@@ -138,6 +138,10 @@ const TOUR_STEPS = [
     text: 'Tattoos, hours and earnings, and your own take-home.',
     more: 'Side cards show vouchers, loyalty discounts, cancellations and no-shows, and deposits held for upcoming bookings. Day end (the button at the top) gathers everything since you last filed one into a report for the owner or yourself: tattoos and takings, bookings made and cancelled, new clients, rewards and stock. Pick what goes in, print it as a PDF, send it or save a spreadsheet, then mark it filed. Every tattoo up to now has to be completed first; it keeps up to 31 days, and the home screen reminds you. Pick a period, see averages per tattoo and per hour, how clients found you and your top referrers. With Your pay on (commission or chair rent, in Settings), it shows your take-home, the studio\'s share or rent, supplies, pay days and the next pay day; loyalty discounts come off your share or are shared. The table icon lists every tattoo with the columns and filters you choose, totals, CSV and print.' },
   /* Piercing: switched on in the practice workspace only, for these stops */
+  { id: 'pos', route: 'pos', sel: '#view', title: 'Point of sale',
+    pre: () => { if (WS.cur?.test) Settings.set('pos_on', '1'); render(); },
+    text: 'A till for what you sell: aftercare kits, jewellery packs, merchandise. Its own stats and day end, apart from tattoos and piercing.',
+    more: 'Switch it on in Settings. In Products and recipes, build each product from your stock (a stud, its bag and a sticker, say): InkForge works out what it costs you, and a markup suggests a price. Products kept for costing only never reach the till. The till has a keypad, discounts, VAT and payment methods, takes the recipe off stock when it sells, and every void asks why. Ring products up with an NFC tag, a QR code or a barcode scanner.' },
   { id: 'piercing', route: 'piercing', sel: '#view', title: 'Piercing',
     pre: () => { if (WS.cur?.test) Settings.set('pc_on', '1'); render(); },
     text: 'Body piercing as its own side of the studio: its stock, pay, stats, consent and aftercare, apart from tattoos.',

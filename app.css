@@ -3076,7 +3076,8 @@ a.stat { color: inherit; text-decoration: none; } a.stat:hover { background: var
 .inv-buy { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--teal); cursor: pointer; }   /* inventory: buy online */
 .inv-buy svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; } .inv-buy:hover { background: rgba(31,181,168,.12); }
 .it-buy { color: var(--teal); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
-body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: its button only when it's on; a piercing-only workspace hides the tattoo side */
+body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }
+body:not(.pos-on) .nav-btn.nav-pos { display: none !important; }   /* piercing: its button only when it's on; a piercing-only workspace hides the tattoo side */
 .ws-piercing [data-tat] { display: none !important; }
 .pc-soon { display: grid; gap: 4px; margin-top: 14px; border-style: dashed; } .pc-soon b { font-size: 15px; }
 .cal-dept { margin: 0 0 10px; max-width: 360px; } .cal-dept button { flex: 1; }   /* Book: all, tattoo or piercing */
@@ -3112,7 +3113,68 @@ body:not(.pc-on) .nav-btn.nav-pc { display: none !important; }   /* piercing: it
 .scan-vid video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-frame { position: absolute; inset: 18%; border: 3px solid var(--teal); border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
 .scan-nfc { color: var(--teal); }
-:root { --app-build: 619; }
+/* Point of sale */
+.pos-soon { margin: 4px 4px 0; font-size: 12.5px; }
+.pos-seg { margin-bottom: 12px; }
+.pos-list { display: grid; gap: 8px; }
+.pos-row { display: flex; gap: 12px; align-items: center; padding: 12px 14px; color: inherit; text-decoration: none; }
+.pos-row.off { opacity: .7; }
+.pos-rm { flex: 1; min-width: 0; display: grid; gap: 2px; } .pos-rm > .muted { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-rn { display: grid; text-align: right; gap: 2px; flex: none; } .pos-rn .muted { font-size: 12px; }
+.pos-badge { justify-self: start; font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--bg3); color: var(--muted, #9aa); margin-top: 2px; }
+.pos-badge.warn { color: #f0b35a; }
+.pos-parts { display: grid; gap: 6px; }
+.pos-part { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 12px; background: var(--bg3); }
+.pos-part.gone .pos-pn .muted { color: #f0b35a; }
+.pos-pn { display: grid; min-width: 0; } .pos-pn b { overflow-wrap: anywhere; } .pos-pn .muted { font-size: 12px; }
+.pos-qty { width: 64px; text-align: center; padding-left: 4px; padding-right: 4px; }
+.pos-pt { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.pos-tot { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+@media (max-width: 600px) { .pos-part { grid-template-columns: minmax(0, 1fr) auto; } .pos-part .ivc-r { grid-column: 1; } .pos-pt { grid-column: 2; grid-row: 2; } .pos-part > .btn { grid-column: 2; grid-row: 1; justify-self: end; } }
+.pos-pick .card { width: min(520px, 100%); max-height: 86dvh; display: flex; flex-direction: column; }
+.pos-pl { overflow-y: auto; margin-top: 8px; display: grid; gap: 4px; min-height: 120px; }
+.pos-pi { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; padding: 9px 10px; border-radius: 10px; background: var(--bg3); border: 1px solid transparent; color: inherit; cursor: pointer; }
+.pos-pi:hover { border-color: var(--teal); } .pos-pi > span:first-child { display: grid; min-width: 0; } .pos-pi .muted { font-size: 12px; }
+.pos-pc { flex: none; font-size: 12.5px; display: flex; gap: 6px; align-items: center; } .pos-pc i { font-style: normal; color: var(--teal); font-weight: 700; }
+/* Till */
+.till { display: grid; gap: 12px; }
+.till-tabs { display: none; }
+.till-prods, .till-side { min-width: 0; display: grid; gap: 10px; align-content: start; }
+.till-cats { display: flex; gap: 6px; flex-wrap: wrap; }
+.till-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.till-p { display: grid; gap: 4px; align-content: space-between; min-height: 76px; padding: 10px; text-align: left; border-radius: 14px; background: var(--bg2); border: 1px solid var(--line); color: inherit; cursor: pointer; }
+.till-p:hover { border-color: var(--teal); } .till-p b { overflow-wrap: anywhere; } .till-p span { color: var(--teal); font-weight: 600; }
+.till-basket { display: grid; gap: 4px; padding: 10px; }
+.till-l { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; background: none; border: 1px solid transparent; color: inherit; text-align: left; cursor: pointer; }
+.till-l.on { border-color: var(--teal); background: var(--bg3); } .till-l > span { display: grid; min-width: 0; } .till-l .muted { font-size: 12px; }
+.till-sums { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; display: grid; gap: 3px; font-size: 13.5px; }
+.till-sums > div { display: flex; justify-content: space-between; gap: 10px; } .till-sums a { color: var(--teal); font-size: 12px; }
+.till-total { display: flex; justify-content: space-between; align-items: baseline; font-size: 17px; } .till-total b { font-size: 21px; }
+.till-pad { padding: 10px; display: grid; gap: 8px; }
+.till-key { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 10px; border-radius: 10px; background: var(--bg3); }
+.till-key .muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .till-key b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.till-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.till-keys button { min-height: 46px; font-size: 19px; border-radius: 10px; background: var(--bg3); border: 1px solid var(--line); color: inherit; cursor: pointer; }
+.till-keys button:active { background: var(--teal); color: #000; }
+.till-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; } .till-acts .btn { padding-left: 4px; padding-right: 4px; font-size: 12.5px; }
+.till-pay { display: grid; grid-template-columns: 1fr 2fr; gap: 6px; } .till-pay .btn { min-height: 48px; } .till-pay .primary { font-size: 16px; }
+.till-last { font-size: 12.5px; margin: 0 4px; } .till-last a { color: var(--teal); }
+@media (min-width: 900px) { .till { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; } .till-side { position: sticky; top: 0; } }
+@media (max-width: 899px) { .till-tabs { display: flex; } .till[data-tab="p"] .till-side, .till[data-tab="b"] .till-prods { display: none; } }
+.pos-why .card { width: min(440px, 100%); }
+.pos-whys { display: grid; gap: 6px; } .pos-whys .btn { text-align: left; justify-content: flex-start; }
+.pos-meth { margin-bottom: 10px; } .pos-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.pos-neg { color: #f07a6a; }
+.pos-sale { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; } .pos-sale.off { opacity: .65; } .pos-sale .pos-rm > .muted { white-space: normal; }
+.pos-sale .pos-rn { justify-items: end; }
+.pos-vlist { display: grid; gap: 6px; font-size: 13px; } .pos-vlist > div { display: flex; justify-content: space-between; gap: 10px; }
+.pos-stw { display: grid; gap: 12px; margin-top: 12px; } @media (min-width: 900px) { .pos-stw { grid-template-columns: 1fr 1fr; align-items: start; } }
+.pos-bar { display: grid; grid-template-columns: minmax(0, 7em) 1fr auto; gap: 8px; align-items: center; font-size: 13px; margin: 5px 0; } .pos-bn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-bt { height: 8px; border-radius: 99px; background: var(--bg3); overflow: hidden; } .pos-bt i { display: block; height: 100%; background: var(--teal); border-radius: 99px; }
+.pos-ptab { display: grid; gap: 2px; font-size: 13px; } .pos-ptab > div { display: grid; grid-template-columns: minmax(0, 1fr) 3.2em 6.5em 6.5em; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); }
+.pos-ptab > div > span:first-child { overflow-wrap: anywhere; } .pos-ptab > div > span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; } .pos-ph { color: var(--muted, #9aa); font-size: 11.5px; }
+@media (max-width: 420px) { .pos-ptab > div { grid-template-columns: minmax(0, 1fr) 2.6em 5.6em 5.6em; font-size: 12px; gap: 6px; } }
+:root { --app-build: 620; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

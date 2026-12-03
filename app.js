@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 619;
+const APP_BUILD = 620;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -500,7 +500,47 @@ const MIGRATIONS = [
      parent_id INTEGER REFERENCES pc_vouchers(id) ON DELETE SET NULL, passed_from INTEGER REFERENCES clients(id) ON DELETE SET NULL,
      used_booking INTEGER REFERENCES bookings(id) ON DELETE SET NULL, used_at TEXT, used_amount REAL, left_to TEXT, left_amount REAL,
      prog TEXT, deleted_at TEXT, del_reason TEXT, del_prev TEXT, left_studio REAL, remind_days INTEGER);
-   CREATE INDEX idx_pcvou_client ON pc_vouchers (client_id);`
+   CREATE INDEX idx_pcvou_client ON pc_vouchers (client_id);`,
+  /* Point of sale, phase 1: products for the till, each a recipe (bill of materials) of stock items from tattoo
+     stock (inv_id) or piercing stock (pc_id) with how many of each. active = 1: in the till; 0: kept for costing only. */
+  `CREATE TABLE pos_products (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL, category TEXT, price REAL, markup REAL, active INTEGER NOT NULL DEFAULT 1,
+     notes TEXT, sort INTEGER, code TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+   CREATE TABLE pos_parts (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER NOT NULL REFERENCES pos_products(id) ON DELETE CASCADE,
+     inv_id INTEGER REFERENCES inventory_items(id) ON DELETE SET NULL,
+     pc_id INTEGER REFERENCES pc_items(id) ON DELETE SET NULL,
+     name TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, sort INTEGER);
+   CREATE INDEX idx_pos_parts_prod ON pos_parts (product_id);`,
+  /* Point of sale, phase 2: sales from the till (status paid or void), their lines, the stock each took (pos_moves,
+     so a void puts back exactly what went), and lines taken off before paying, with why (pos_voids). Amounts are the
+     sale's currency; vat is the part of total that is VAT. */
+  `CREATE TABLE pos_sales (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     subtotal REAL NOT NULL DEFAULT 0, disc_type TEXT, disc_val REAL, discount REAL NOT NULL DEFAULT 0,
+     vat_rate REAL, vat_incl INTEGER NOT NULL DEFAULT 1, vat REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
+     method TEXT, tendered REAL, change REAL, note TEXT,
+     status TEXT NOT NULL DEFAULT 'paid', void_reason TEXT, voided_at TEXT, day_end_id INTEGER);
+   CREATE TABLE pos_sale_lines (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     sale_id INTEGER NOT NULL REFERENCES pos_sales(id) ON DELETE CASCADE,
+     product_id INTEGER REFERENCES pos_products(id) ON DELETE SET NULL,
+     name TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, price REAL NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, category TEXT);
+   CREATE TABLE pos_moves (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     sale_id INTEGER NOT NULL REFERENCES pos_sales(id) ON DELETE CASCADE,
+     inv_id INTEGER REFERENCES inventory_items(id) ON DELETE SET NULL,
+     pc_id INTEGER REFERENCES pc_items(id) ON DELETE SET NULL, qty REAL NOT NULL);
+   CREATE TABLE pos_voids (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT NOT NULL DEFAULT (datetime('now')), name TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, amount REAL NOT NULL DEFAULT 0,
+     reason TEXT, sale_id INTEGER REFERENCES pos_sales(id) ON DELETE SET NULL);
+   CREATE INDEX idx_pos_sales_at ON pos_sales (created_at);
+   CREATE INDEX idx_pos_lines_sale ON pos_sale_lines (sale_id);`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -1296,6 +1336,8 @@ const ICON = {
   sizes: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1.5"/><circle cx="7.5" cy="8" r="2"/><circle cx="14" cy="9" r="3"/><circle cx="10" cy="16.5" r="3.5"/></svg>',
   tour: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>',
   bend: '<svg viewBox="0 0 24 24"><path d="M3 9c5-5 13-5 18 0M5 15c4-3.5 10-3.5 14 0"/><path d="M3 9l2 6M21 9l-2 6"/></svg>',
+  pos: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="9" rx="1.5"/><path d="M8 7h8"/><path d="M3 12h18l-1 8H4z"/><path d="M8 16h2M14 16h2"/></svg>',
+  recipe: '<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h7"/></svg>',
   cup: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12L5.6 5.6M12 12l6.4-6.4M12 12v9" stroke-dasharray="2 2"/><path d="M4 12a8 8 0 0 0 16 0"/></svg>',
   design: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15l3-4 3 3 2-2 3 3"/><circle cx="8.5" cy="9" r="1.2"/></svg>',
   cake: '<svg viewBox="0 0 24 24"><path d="M4 20h16v-7H4zM4 15c2 1 4 1 4-1 0 2 4 2 4 0 0 2 4 2 4 0 0 2 2 2 4 1M12 13V9M12 6v.5"/></svg>',
@@ -2561,6 +2603,45 @@ const VIEWS = {
     render: () => '<div id="bt"></div>',
     mount() { BT.mount(); }
   },
+  pos: {
+    title: () => 'Point of sale',
+    render: () => `<div class="home desk">${posHome()}</div>`
+  },
+  'pos-products': {
+    title: () => 'Products and recipes',
+    render: () => '<div id="posp"></div>',
+    mount() { posList(); }
+  },
+  'pos-till': {
+    title: () => 'Till',
+    render: () => '<div id="till"></div>',
+    mount() { tillDraw(); }
+  },
+  'pos-sales': {
+    title: () => 'Sales',
+    render: () => '<div id="pos-sl"></div>',
+    mount() { posSales(); }
+  },
+  'pos-stats': {
+    title: () => 'POS stats',
+    render: () => '<div id="poss"></div>',
+    mount() { posStats(); }
+  },
+  'pos-dayend': {
+    title: () => 'Day end',
+    render: () => '<div id="posde" class="pcde"></div>',
+    mount() { posDeDraw(); }
+  },
+  'pos-set': {
+    title: () => 'Till settings',
+    render: () => '<div id="pos-st"></div>',
+    mount() { posSetDraw(); }
+  },
+  'pos-edit': {
+    title: (id) => id === 'new' ? 'New product' : 'Product',
+    render: () => '<form id="pos-form" class="card pro" autocomplete="off"></form>',
+    mount(id) { posEdit(id); }
+  },
   tags: {
     title: () => 'Tag settings',
     render: () => '<div id="tags"></div>',
@@ -3613,6 +3694,8 @@ const VIEWS = {
         <span class="seg" style="flex:none">${[['full', 'Full studio'], ['piercing', 'Piercing only'], ['design', 'Design only']].map(([v, n]) => `<button data-wsmode="${v}" class="${wsMode() === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
       ${wsMode() === 'full' ? `<div class="card su-again"><div><b>Piercing</b><span class="muted">${pcOn() ? 'On: the Piercing button in the main strip holds its stock, pay, stats, consent and aftercare, apart from tattoos. Clients and bookings are shared.' : 'Off. Add body piercing beside tattooing: its own button with jewellery stock, pay, stats, consent and aftercare. Clients and bookings are shared.'}</span></div>
         <label class="toggle" style="flex:none"><input type="checkbox" id="s-pcon" ${pcOn() ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${wsDesign() ? '' : `<div class="card su-again"><div><b>Point of sale</b><span class="muted">${posOn() ? 'On: the POS button in the main strip holds your products and their recipes, for aftercare kits, jewellery packs and anything else you sell.' : 'Off. Sell products made from your stock (aftercare kits, jewellery with its bag and sticker), each with its cost worked out from a recipe.'}</span></div>
+        <label class="toggle" style="flex:none"><input type="checkbox" id="s-poson" ${posOn() ? 'checked' : ''}><span></span></label></div>`}
       <div class="card su-again"><div><b>This device</b><span class="muted">Fits the app to the device: on an iPad, the Apple Pencil can\u2019t select the screen or swipe out of full screen while you draw. Kept on this device only.</span></div>
         <span class="seg" style="flex:none">${OS_LIST.map(([v, n]) => `<button data-osset="${v}" class="${DevOS.get() === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
       <div class="card su-again"><div><b>Pull down to refresh</b><span class="muted">Pulling the page down reloads InkForge and drops whatever is open. Off: a Refresh button sits beside full screen instead. Kept on this device only.</span></div>
@@ -3734,6 +3817,7 @@ const VIEWS = {
         if (m === 'design' && !await ask('Make this a design-only workspace?\n\nClients, bookings, quotes, stats, stock and rules are hidden (nothing is deleted), and the design tools come to the front. You can switch back any time.')) return;
         if (m === 'piercing' && !await ask('Make this a piercing-only workspace?\n\nThe tattoo side (quotes, tattoo stock and stats, pay, loyalty, vouchers, the simulator, stencils and the other tattoo tools) is hidden; nothing is deleted. The design studio, sketchpad, reel maker, rule book, forms and portfolio stay. You can switch back any time.')) return;
         await Settings.set('ws_mode', m); if (WS.cur) { WS.cur.mode = m; await WS.save(); } render(); toast(m === 'design' ? 'Design workspace.' : m === 'piercing' ? 'Piercing workspace.' : 'Full studio workspace.', 1800); });
+      $('#s-poson')?.addEventListener('change', async (e) => { await Settings.set('pos_on', e.target.checked ? '1' : ''); render(); toast(e.target.checked ? 'Point of sale on: find it in the main strip.' : 'Point of sale off: nothing is deleted.', 2200); });
       $('#s-pcon')?.addEventListener('change', async (e) => { await Settings.set('pc_on', e.target.checked ? '1' : ''); render(); toast(e.target.checked ? 'Piercing on: find it in the main strip.' : 'Piercing off: nothing is deleted.', 2200); });
       settingsTabs();
       const save = (k) => (e) => Settings.set(k, e.target.value.trim());
@@ -3874,6 +3958,7 @@ const SETX_GROUPS = [
   ['vouchers', 'Vouchers', 'On or off, the voucher settings, the message, the guide and the card designs.', ['vou_on', 'vou_cfg', 'vou_msg', 'vou_guide', /^vou_design/]],
   ['pcprices', 'Piercing price list', 'Your piercing prices, pair prices and the note under the list.', ['pc_prices']],
   ['pcloyalty', 'Piercing loyalty', 'The piercing loyalty program: on or off, rewards and tiers, messages, guide and card designs.', ['pcloy_on', 'pcloy_cfg', 'pcloy_msg', 'pcloy_guide', /^pcloy_design/]],
+  ['pos', 'Point of sale', 'Whether the point of sale is on, VAT, payment methods, void reasons and the day end log.', ['pos_on', 'pos_vat', 'pos_vat_incl', 'pos_voids', 'pos_methods', 'pos_de_at', 'pos_de_log']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
@@ -4431,6 +4516,7 @@ const MERGE_SECTIONS = [
   ['inventory', 'Inventory', 'Stock items and stock takes'],
   ['pcstock', 'Piercing stock', 'Jewellery, supplies and their stock takes'],
   ['rules', 'Rule book', 'Your studio rules'],
+  ['pos', 'Point of sale', 'Till products, recipes, sales and voids'],
   ['quotes', 'Saved quotes', 'Quotes saved to finish or book later'],
   ['loyalty', 'Loyalty rewards', 'Rewards clients have earned, used and passed on'],
   ['vouchers', 'Vouchers', 'Gift vouchers sold, sent, used and split'],
@@ -4457,6 +4543,9 @@ const MERGE_TABLES = {
   stock_takes: { section: 'inventory' },
   stock_take_lines: { section: 'inventory', fk: { take_id: 'stock_takes', item_id: 'inventory_items' } },
   pc_items: { section: 'pcstock' }, pc_takes: { section: 'pcstock' },
+  pos_sales: { section: 'pos' }, pos_sale_lines: { section: 'pos', fk: { sale_id: 'pos_sales', product_id: 'pos_products' } },
+  pos_moves: { section: 'pos', fk: { sale_id: 'pos_sales', inv_id: 'inventory_items', pc_id: 'pc_items' } }, pos_voids: { section: 'pos', fk: { sale_id: 'pos_sales' } },
+  pos_products: { section: 'pos' }, pos_parts: { section: 'pos', fk: { product_id: 'pos_products', inv_id: 'inventory_items', pc_id: 'pc_items' } },
   pc_take_lines: { section: 'pcstock', fk: { take_id: 'pc_takes', item_id: 'pc_items' } },
   rules: { section: 'rules' },
   quotes: { section: 'quotes', fk: { booking_id: 'bookings' }, refs: ['design_ref'] },
@@ -13405,6 +13494,13 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 620, when: '2026-12-04T03:00', added: [
+    'New: Point of sale. Switch it on in Settings and a POS button joins the main strip, with its own till, stats and day end, apart from tattoos and piercing.',
+    'Products and recipes: build each product from your tattoo or piercing stock (an aftercare kit, a stud with its bag and sticker). It works out what one costs you; a markup suggests the price, and it shows the profit. Keep some for costing only: they never reach the till or the stats.',
+    'The till: tap products or use the keypad (quantities, open items, % or amount off), with VAT, payment methods and change for cash. A sale takes its recipe off stock. Every void, of a line or a paid sale, asks why; a voided sale puts its stock back.',
+    'POS stats (takings, profit, products, categories, voids) and a POS day end to share, save as PDF and file.',
+    'Ring products up with an NFC tag or QR code, or give them a barcode for a barcode scanner or the camera. Till settings hold VAT, payment methods and your void reasons.'],
+    test: 'Switch on Point of sale in Settings. Make a product from a few stock items with a markup, ring two up in the till with a discount, pay cash and check the change and the stock. Void it from Sales, then look at POS stats and Day end.' },
   { build: 619, when: '2026-12-04T02:00', added: [
     'NFC tag page: the steps are numbered properly. On iPhone, iPad and computers it goes straight to printing a QR code; on Android, writing to a tag comes first, then the QR code.',
     'On an Android phone whose browser can’t write tags, it now says to open InkForge in Chrome, and the link to the tag settings is easier to see.'],
@@ -14382,6 +14478,8 @@ const wsDesign = () => wsMode() === 'design';
    (marked data-tat, and listed in WS_TAT), while the sketchpad, design studio, reel maker, rule book, forms and
    portfolio stay. The Piercing button in the main strip holds everything piercing. */
 const wsPierce = () => wsMode() === 'piercing';
+const posOn = () => !wsDesign() && Settings.get('pos_on') === '1';
+const POS_ONLY = new Set(['pos', 'pos-products', 'pos-edit', 'pos-till', 'pos-sales', 'pos-set', 'pos-stats', 'pos-dayend']);
 const pcOn = () => wsPierce() || (wsMode() === 'full' && Settings.get('pc_on') === '1');
 const WS_TAT = new Set(['quote', 'quote-cal', 'quotes', 'quotes-table', 'stats', 'stats-table', 'day-end', 'pay', 'inventory', 'inventory-table', 'inv-edit', 'stocktake',
   'loyalty', 'loy-new', 'loy-guide', 'vouchers', 'vou-new', 'vou-guide', 'tattoo', 'stencil', 'bend', 'cup', 'split', 'sizes']);
@@ -14426,17 +14524,359 @@ const lyw = (t) => LYS.pc ? pcWords(t) : t;
 const vyw = (t) => VYS.pc ? pcWords(t) : t;
 const ivWith = async (S, f) => { const o = IVS; IVS = S; try { return await f(); } finally { IVS = o; } };
 /* a page this workspace doesn't have (a shortcut to it is left out; opening it leads home) */
-const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; const m = wsMode(); return (m === 'design' && WS_BIZ.has(k)) || (m === 'piercing' && WS_TAT.has(k)) || (PC_ONLY.has(k) && !pcOn()); };
+const wsHidden = (go) => { const k = String(go || '').split('/')[0] || 'home'; const m = wsMode(); return (m === 'design' && WS_BIZ.has(k)) || (m === 'piercing' && WS_TAT.has(k)) || (PC_ONLY.has(k) && !pcOn()) || (POS_ONLY.has(k) && !posOn()); };
 /* ---------- Router ---------- */
 const NAV_PARENT = { settings: 'more', client: 'clients', 'client-edit': 'clients', 'clients-table': 'clients', 'booking-edit': 'book', bookings: 'book',
   quote: 'more', 'quote-cal': 'more', 'quotes-table': 'more', 'stats-table': 'more', 'inventory-table': 'more', 'rules-table': 'more', stats: 'more', inventory: 'more', 'inv-edit': 'more', stocktake: 'more', rules: 'more', 'rule-edit': 'more', loyalty: 'more', pay: 'more',
   reel: 'studio', reels: 'studio', stencil: 'studio', sizes: 'studio', sketches: 'studio', tattoo: 'studio', portfolio: 'studio', pf: 'studio', 'pf-edit': 'studio',
   forms: 'studio', 'form-edit': 'studio', 'form-sign': 'studio', signed: 'studio', designs: 'studio', design: 'studio', bend: 'studio', cup: 'studio', split: 'studio', tag: 'more', tags: 'more',
+  'pos-products': 'pos', 'pos-edit': 'pos', 'pos-till': 'pos', 'pos-sales': 'pos', 'pos-set': 'pos', 'pos-stats': 'pos', 'pos-dayend': 'pos',
   'pc-stock': 'piercing', 'pc-stats': 'piercing', 'pc-care': 'piercing', 'pc-dayend': 'piercing', 'pc-loyalty': 'piercing', 'pc-loy-new': 'piercing', 'pc-loy-guide': 'piercing', 'pc-vouchers': 'piercing', 'pc-vou-new': 'piercing', 'pc-vou-guide': 'piercing', 'pc-table': 'piercing', 'pc-edit': 'piercing', 'pc-take': 'piercing',
   'loy-new': 'more', 'loy-guide': 'more', vouchers: 'more', 'vou-new': 'more', 'vou-guide': 'more', 'day-end': 'more' };   /* piercing pages add theirs: NAV_PARENT[...] = 'piercing' */
 Object.assign(VIEWS, { 'pc-vouchers': VIEWS.vouchers, 'pc-vou-new': VIEWS['vou-new'], 'pc-vou-guide': VIEWS['vou-guide'] });   /* piercing vouchers: the same screens on their own program (VYS) */
 Object.assign(VIEWS, { 'pc-loyalty': VIEWS.loyalty, 'pc-loy-new': VIEWS['loy-new'], 'pc-loy-guide': VIEWS['loy-guide'] });   /* piercing loyalty: the same screens on its own program (LYS) */
 Object.assign(VIEWS, { 'pc-stock': VIEWS.inventory, 'pc-table': VIEWS['inventory-table'], 'pc-edit': VIEWS['inv-edit'], 'pc-take': VIEWS.stocktake });   /* piercing stock: the same screens on its own store (IVS) */
+/* ---------- Point of sale (phase 1: products and recipes) ----------
+   A product is what the till sells: a recipe (bill of materials) of stock items, from tattoo stock and piercing
+   stock, with how many of each. Its cost is the sum of each item's cost per unit times how many; the sell price is
+   set by hand or from a markup on that cost. A product that isn't for sale is kept for costing only and never shows
+   in the till or the stats. The till, sales, voids, stats and day end come in the next phases. */
+const posHome = () => deskGroup('Selling', [deskApp('pos', 'Till', 'pos-till'), deskApp('saved', 'Sales', 'pos-sales')])
+  + deskGroup('Earnings', [deskApp('stats', 'POS stats', 'pos-stats'), deskApp('stats', 'Day end', 'pos-dayend')])
+  + deskGroup('Products', [deskApp('recipe', 'Products and recipes', 'pos-products')])
+  + deskGroup('Settings', [deskApp('settings', 'Till settings', 'pos-set')]);
+const POSV = { q: '', f: 'all' };
+const posMoney = (v) => v == null || v === '' || isNaN(v) ? '\u2014' : (Settings.get('currency') || '') + (Math.round(+v * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });   /* always cents, as a till shows them */
+// Every product with its parts' costs from stock (a part whose stock item is gone counts as no cost).
+async function posProducts() {
+  const ps = await DB.all('SELECT * FROM pos_products ORDER BY active DESC, coalesce(sort, 1e9), name COLLATE NOCASE');
+  const parts = await DB.all(`SELECT p.*, coalesce(i.cost, c.cost) AS cost, coalesce(i.name, c.name) AS live_name, coalesce(i.unit, c.unit) AS unit, (p.inv_id IS NOT NULL AND i.id IS NULL) OR (p.pc_id IS NOT NULL AND c.id IS NULL) OR (p.inv_id IS NULL AND p.pc_id IS NULL) AS gone
+    FROM pos_parts p LEFT JOIN inventory_items i ON i.id = p.inv_id LEFT JOIN pc_items c ON c.id = p.pc_id ORDER BY coalesce(p.sort, p.id)`);
+  for (const p of ps) { p.parts = parts.filter(x => x.product_id === p.id); p.cost = p.parts.reduce((t, x) => t + (+x.cost || 0) * (+x.qty || 0), 0); p.noCost = p.parts.some(x => x.cost == null || x.gone); }
+  return ps; }
+const posMargin = (price, cost) => price > 0 ? Math.round((price - cost) / price * 100) : null;
+async function posList() {
+  const el = $('#posp'); if (!el) return; const all = await posProducts(), q = POSV.q.trim().toLowerCase();
+  const rows = all.filter(p => (POSV.f === 'all' || (POSV.f === 'sale' ? p.active : !p.active)) && (!q || [p.name, p.category, ...p.parts.map(x => x.live_name || x.name)].some(s => String(s || '').toLowerCase().includes(q))));
+  el.innerHTML = `<div class="search-bar"><input class="in" id="pos-q" type="search" placeholder="Search products\u2026" value="${esc(POSV.q)}" autocomplete="off">
+      ${tagBtn('posprod')}<a class="btn primary icon-btn" href="#pos-edit/new" data-tip="New product" aria-label="New product"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a></div>
+    <div class="seg pos-seg" id="pos-f">${[['all', 'All'], ['sale', 'For sale'], ['cost', 'Costing only']].map(([k, n]) => `<button data-pf="${k}" class="${POSV.f === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    ${rows.length ? `<div class="pos-list">${rows.map(p => { const m = posMargin(+p.price, p.cost);
+      return `<a class="card pos-row ${p.active ? '' : 'off'}" href="#pos-edit/${p.id}"><div class="pos-rm"><b>${esc(p.name)}</b><span class="muted">${p.parts.length ? p.parts.map(x => `${+x.qty !== 1 ? (+x.qty) + ' \u00d7 ' : ''}${esc(x.live_name || x.name)}`).join(', ') : 'No items yet'}</span>
+        ${p.active ? '' : '<span class="pos-badge">Costing only</span>'}${p.noCost ? '<span class="pos-badge warn">Some items have no cost</span>' : ''}</div>
+        <div class="pos-rn"><b>${posMoney(p.price)}</b><span class="muted">cost ${posMoney(p.cost)}${m != null ? ` \u00b7 ${m}%` : ''}</span></div></a>`; }).join('')}</div>`
+    : `<div class="card muted" style="text-align:center;padding:24px">${all.length ? 'Nothing matches.' : 'No products yet. Tap + to make one: pick the stock items that go into it, and InkForge works out what it costs you.'}</div>`}`;
+  const qi = $('#pos-q'); qi.oninput = () => { POSV.q = qi.value; clearTimeout(posList.t); posList.t = setTimeout(() => posList().then(() => { const n = $('#pos-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }), 250); };
+  el.querySelector('#pos-f').onclick = (e) => { const b = e.target.closest('[data-pf]'); if (b) { POSV.f = b.dataset.pf; posList(); } }; }
+/* Choosing stock items: tattoo stock and (with piercing on) piercing stock, searchable, each with its cost per unit. */
+function posPick() { return new Promise(async (res) => {
+  const t = await DB.all('SELECT id, name, category, unit, cost, qty FROM inventory_items WHERE coalesce(active, 1) = 1 ORDER BY name COLLATE NOCASE'), c = pcOn() || wsPierce() ? await DB.all('SELECT id, name, category, unit, cost, qty FROM pc_items WHERE coalesce(active, 1) = 1 ORDER BY name COLLATE NOCASE') : [];
+  const items = [...(wsPierce() ? [] : t.map(x => ({ ...x, src: 'inv' }))), ...c.map(x => ({ ...x, src: 'pc' }))];
+  const o = document.createElement('div'); o.id = 'merge-dlg'; o.className = 'pos-pick';
+  o.innerHTML = `<div class="card"><div class="row" style="align-items:center;gap:8px"><h2 style="margin:0;flex:1">Add stock items</h2><button class="btn small" data-x>Done</button></div>
+    <input class="in" type="search" placeholder="Search stock\u2026" id="posk-q" style="margin-top:10px" autocomplete="off"><div class="pos-pl" id="posk-l"></div>
+    <p class="muted tag-note">Tap an item to add one to the recipe. Tap again for more.</p></div>`;
+  document.body.appendChild(o); const got = [];
+  const draw = () => { const q = $('#posk-q').value.trim().toLowerCase(), r = items.filter(x => !q || `${x.name} ${x.category || ''}`.toLowerCase().includes(q)).slice(0, 200);
+    $('#posk-l').innerHTML = r.length ? r.map(x => { const n = got.filter(g => g.src === x.src && g.id === x.id).length;
+      return `<button class="pos-pi" data-k="${x.src}:${x.id}"><span><b>${esc(x.name)}</b><span class="muted">${[x.src === 'pc' && !wsPierce() ? 'Piercing stock' : '', x.category].filter(Boolean).map(esc).join(' \u00b7 ')}</span></span><span class="pos-pc">${x.cost != null ? posMoney(x.cost) + (x.unit ? ' / ' + esc(x.unit) : '') : '<span class="muted">no cost</span>'}${n ? `<i>+${n}</i>` : ''}</span></button>`; }).join('')
+      : `<p class="muted" style="padding:12px">${items.length ? 'Nothing matches.' : 'No stock yet: add items in Inventory first.'}</p>`; };
+  draw(); $('#posk-q').oninput = draw; setTimeout(() => $('#posk-q')?.focus(), 50);
+  o.addEventListener('click', (e) => { if (e.target.closest('[data-x]') || e.target === o) { o.remove(); return res(got); }
+    const b = e.target.closest('[data-k]'); if (!b) return; const [src, id] = b.dataset.k.split(':'), x = items.find(y => y.src === src && y.id === +id); if (x) { got.push(x); draw(); } }); }); }
+async function posEdit(id) {
+  const f = $('#pos-form'); if (!f) return; const isNew = id === 'new';
+  const p = isNew ? { name: '', category: '', price: null, markup: null, active: 1, notes: '', parts: [] } : (await posProducts()).find(x => x.id === +id);
+  if (!p) { location.hash = 'pos-products'; return; }
+  const S = { ...p, parts: p.parts.map(x => ({ inv_id: x.inv_id, pc_id: x.pc_id, name: x.live_name || x.name, qty: +x.qty, cost: x.cost, unit: x.unit, gone: !!x.gone })) };
+  const cats = (await DB.all('SELECT DISTINCT category FROM pos_products WHERE category IS NOT NULL AND category <> \'\' ORDER BY category')).map(r => r.category);
+  const cur = Settings.get('currency');
+  const cost = () => S.parts.reduce((t, x) => t + (+x.cost || 0) * (+x.qty || 0), 0);
+  const draw = () => { const c = cost(), m = posMargin(+S.price, c), sug = S.markup != null && S.markup !== '' ? Math.round(c * (1 + +S.markup / 100) * 100) / 100 : null;
+    f.innerHTML = `<div class="form-foot row"><a class="btn" href="#pos-products">Cancel</a>${isNew ? '' : '<button type="button" class="btn danger" id="pos-del">Delete</button>'}<button type="submit" class="btn primary" style="flex:1">Save</button></div>
+      ${fsec('Product<small>What the till shows</small>', `<label class="field"><span>Name</span><input class="in" name="name" value="${esc(S.name)}" required placeholder="e.g. Aftercare kit"></label>
+        <label class="field"><span>Category <span class="muted">(optional)</span></span><input class="in" name="category" list="pos-cats" value="${esc(S.category || '')}" placeholder="e.g. Aftercare, Jewellery"><datalist id="pos-cats">${[...new Set([...cats, 'Aftercare', 'Jewellery', 'Merchandise'])].map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+        <label class="field"><span>Barcode <span class="muted">(optional)</span></span><input class="in" name="code" value="${esc(S.code || '')}" maxlength="40" placeholder="Scan or type the number on the pack" autocomplete="off"></label>
+        <label class="toggle" style="margin-top:8px"><input type="checkbox" name="active" ${S.active ? 'checked' : ''}><span>For sale in the till</span></label>
+        <p class="muted tag-note">Off: kept for costing only. It never shows in the till or the stats.</p>
+        ${!isNew && S.active ? '<button type="button" class="btn small" id="pos-tag" style="margin-top:8px">NFC tag or QR code to ring it up</button>' : ''}`)}
+      ${fsec(`Recipe<small>The stock items that go into one, and how many of each</small>`, `${S.parts.length ? `<div class="pos-parts">${S.parts.map((x, i) => `<div class="pos-part ${x.gone ? 'gone' : ''}">
+          <span class="pos-pn"><b>${esc(x.name)}</b><span class="muted">${x.gone ? 'No longer in stock: remove it or pick it again' : x.cost != null ? posMoney(x.cost) + ' each' + (x.unit ? ' / ' + esc(x.unit) : '') : 'No cost set in Inventory'}</span></span>
+          <span class="ivc-r"><button type="button" class="ivc-b" data-pq="${i}:-1" aria-label="Fewer">\u2212</button><input class="in pos-qty" type="number" inputmode="decimal" min="0" step="any" data-pqi="${i}" value="${x.qty}"><button type="button" class="ivc-b" data-pq="${i}:1" aria-label="More">+</button></span>
+          <span class="pos-pt">${x.cost != null ? posMoney(x.cost * x.qty) : '\u2014'}</span>
+          <button type="button" class="btn small icon-btn" data-prm="${i}" aria-label="Remove" data-tip="Remove from the recipe"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('')}</div>` : '<p class="muted">No items yet. A single item resold as it is works too: add just that one.</p>'}
+        <button type="button" class="btn" id="pos-add" style="margin-top:8px">+ Add stock items</button>
+        <div class="pos-tot"><span>Cost of one</span><b>${posMoney(c)}</b></div>`)}
+      ${fsec(`Price<small>What the client pays${cur ? ' (' + esc(cur) + ')' : ''}</small>`, `<div class="two"><label class="field"><span>Markup on cost (%)</span><input class="in" name="markup" type="number" inputmode="decimal" min="0" step="any" value="${S.markup ?? ''}" placeholder="e.g. 100"></label>
+        <label class="field"><span>Sell price</span><input class="in" name="price" type="number" inputmode="decimal" min="0" step="any" value="${S.price ?? ''}" placeholder="${sug != null ? sug : ''}"></label></div>
+        ${sug != null && +S.price !== sug ? `<button type="button" class="btn small" id="pos-sug">Use ${posMoney(sug)} (cost + ${+S.markup}%)</button>` : ''}
+        <div class="pos-tot"><span>Profit on one</span><b>${S.price > 0 ? posMoney(+S.price - c) + (m != null ? ` (${m}% margin)` : '') : '\u2014'}</b></div>`)}
+      ${fsec('Notes<small>Optional</small>', `<textarea class="in" name="notes" rows="2" placeholder="e.g. Bag, sticker and the stud, packed together">${esc(S.notes || '')}</textarea>`, { fold: true, open: !!S.notes })}`;
+    Dirty.set(true); };
+  const keep = () => { const d = new FormData(f); S.name = d.get('name') || ''; S.category = d.get('category') || ''; S.active = d.get('active') ? 1 : 0; S.notes = d.get('notes') || ''; S.code = (d.get('code') || '').trim(); S.price = d.get('price') === '' ? null : +d.get('price'); S.markup = d.get('markup') === '' ? null : +d.get('markup'); };
+  draw(); Dirty.set(false);
+  f.oninput = (e) => { const qi = e.target.dataset.pqi; if (qi != null) { S.parts[+qi].qty = Math.max(0, +e.target.value || 0); const c = cost(); } keep(); Dirty.set(true);
+    if (e.target.name === 'price' || e.target.name === 'markup' || qi != null) { clearTimeout(posEdit.t); posEdit.t = setTimeout(() => { const a = document.activeElement, n = a?.name, qq = a?.dataset?.pqi, at = a?.selectionStart; draw();
+      const back = n ? f.elements[n] : qq != null ? f.querySelector(`[data-pqi="${qq}"]`) : null; if (back) { back.focus(); try { back.setSelectionRange(at, at); } catch {} } }, 500); } };
+  f.onclick = async (e) => {
+    const q = e.target.closest('[data-pq]'); if (q) { keep(); const [i, d] = q.dataset.pq.split(':').map(Number); S.parts[i].qty = Math.max(0, Math.round((S.parts[i].qty + d) * 1000) / 1000); return draw(); }
+    const rm = e.target.closest('[data-prm]'); if (rm) { keep(); S.parts.splice(+rm.dataset.prm, 1); return draw(); }
+    if (e.target.closest('#pos-tag')) { if (Dirty.on && !await ask('Leave without saving?\n\nChanges to this product aren\u2019t saved yet.')) return; Dirty.set(false); Object.assign(TAGP, { kind: 'posprod', v: { i: +id }, name: S.name.slice(0, 40), lbl: {}, p: false }); location.hash = 'tag/posprod'; return; }
+    if (e.target.closest('#pos-sug')) { keep(); S.price = Math.round(cost() * (1 + +S.markup / 100) * 100) / 100; return draw(); }
+    if (e.target.closest('#pos-add')) { keep(); const got = await posPick();
+      for (const x of got) { const ex = S.parts.find(y => (x.src === 'inv' ? y.inv_id : y.pc_id) === x.id && !y.gone); if (ex) ex.qty += 1; else S.parts.push({ inv_id: x.src === 'inv' ? x.id : null, pc_id: x.src === 'pc' ? x.id : null, name: x.name, qty: 1, cost: x.cost, unit: x.unit }); }
+      return draw(); }
+    if (e.target.closest('#pos-del')) { if (!await ask(`Delete \u201c${S.name || 'this product'}\u201d?\n\nIts recipe goes too. Your stock isn\u2019t touched.`)) return;
+      await DB.run('DELETE FROM pos_products WHERE id = ?', [+id]); Dirty.set(false); toast('Product deleted.'); location.hash = 'pos-products'; } };
+  f.onsubmit = async (e) => { e.preventDefault(); keep(); if (!S.name.trim()) return toast('Give it a name.');
+    let pid = isNew ? null : +id;
+    if (S.code && (await DB.one('SELECT id FROM pos_products WHERE code = ? AND id <> ?', [S.code, isNew ? 0 : +id]))) return toast('Another product already has that barcode.', 3000);
+    if (isNew) { await DB.run('INSERT INTO pos_products (name, category, price, markup, active, notes, code) VALUES (?, ?, ?, ?, ?, ?, ?)', [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null]); pid = (await DB.one('SELECT last_insert_rowid() AS id')).id; }
+    else await DB.run("UPDATE pos_products SET name = ?, category = ?, price = ?, markup = ?, active = ?, notes = ?, code = ?, updated_at = datetime('now') WHERE id = ?", [S.name.trim(), S.category.trim() || null, S.price, S.markup, S.active, S.notes.trim() || null, S.code || null, pid]);
+    await DB.run('DELETE FROM pos_parts WHERE product_id = ?', [pid]);
+    let i = 0; for (const x of S.parts) await DB.run('INSERT INTO pos_parts (product_id, inv_id, pc_id, name, qty, sort) VALUES (?, ?, ?, ?, ?, ?)', [pid, x.inv_id, x.pc_id, x.name, x.qty, i++]);
+    Dirty.set(false); toast(S.active ? 'Saved: it\u2019s in the till.' : 'Saved for costing only.'); location.hash = 'pos-products'; }; }
+
+/* ---------- Point of sale (phase 2: the till) ----------
+   Tap a product to add it (the keypad's number first sets how many). The keypad also sets a line's quantity, adds
+   an open item at a typed price, gives a discount (% or an amount off the sale) and takes the cash handed over. Pay
+   saves the sale, takes each recipe's stock items off stock (kept in pos_moves) and shows the change. Taking a line
+   off the basket, or voiding a paid sale, asks why; a voided sale puts its stock back. VAT is set in Till settings:
+   prices include it (the VAT is worked out of the total) or have it added. */
+const POS_VOIDS0 = ['Rung up by mistake', 'Client changed their mind', 'Wrong item or price', 'Damaged or faulty', 'Training or test'];
+const posVoids = () => { try { const v = JSON.parse(Settings.get('pos_voids') || 'null'); return Array.isArray(v) && v.length ? v : POS_VOIDS0; } catch { return POS_VOIDS0; } };
+const POS_METH0 = ['Cash', 'Card', 'EFT', 'Other'];
+const posMethods = () => { try { const v = JSON.parse(Settings.get('pos_methods') || 'null'); return Array.isArray(v) && v.length ? v : POS_METH0; } catch { return POS_METH0; } };
+const posVat = () => { const r = +Settings.get('pos_vat') || 0; return { rate: r > 0 ? r : 0, incl: Settings.get('pos_vat_incl') !== '0' }; };
+const r2 = (v) => Math.round((+v || 0) * 100) / 100;
+const TILL = { lines: [], sel: -1, key: '', disc: null, tab: 'p', cat: '', q: '', last: null };
+// The basket's sums: subtotal of lines, the discount, VAT (in or added) and what's to pay.
+function tillSums() { const sub = r2(TILL.lines.reduce((t, l) => t + l.price * l.qty, 0)), d = TILL.disc;
+  const disc = !d ? 0 : r2(Math.min(sub, d.type === 'pct' ? sub * d.val / 100 : d.val)), V = posVat(), net = r2(sub - disc);
+  const vat = !V.rate ? 0 : V.incl ? r2(net * V.rate / (100 + V.rate)) : r2(net * V.rate / 100), total = V.incl ? net : r2(net + vat);
+  return { sub, disc, vat, total, V, cost: r2(TILL.lines.reduce((t, l) => t + (l.cost || 0) * l.qty, 0)) }; }
+// A reason from the list (or typed), or null when cancelled.
+function posReason(title, sub) { return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg'; o.className = 'pos-why';
+  o.innerHTML = `<div class="card"><h2 style="margin-top:0">${esc(title)}</h2>${sub ? `<p class="muted" style="margin-top:-4px">${esc(sub)}</p>` : ''}<div class="pos-whys">${posVoids().map((r, i) => `<button class="btn" data-w="${i}">${esc(r)}</button>`).join('')}<button class="btn" data-w="o">Something else\u2026</button></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-w="x">Cancel</button></div></div>`;
+  document.body.appendChild(o); const done = (v) => { o.remove(); res(v); };
+  o.onclick = async (e) => { const b = e.target.closest('[data-w]'); if (!b && e.target !== o) return; const w = b?.dataset.w ?? 'x'; if (w === 'x') return done(null);
+    if (w === 'o') { o.remove(); const t = await ask('Why?', ''); return res(t && t.trim() ? t.trim().slice(0, 120) : null); } done(posVoids()[+w]); }; }); }
+async function tillDraw() {
+  const el = $('#till'); if (!el) return; const prods = (await posProducts()).filter(p => p.active), cats = [...new Set(prods.map(p => p.category).filter(Boolean))];
+  if (TILL.cat && !cats.includes(TILL.cat)) TILL.cat = '';
+  const q = TILL.q.trim().toLowerCase(), shown = prods.filter(p => (!TILL.cat || p.category === TILL.cat) && (!q || `${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
+  const S = tillSums(), n = TILL.lines.reduce((t, l) => t + l.qty, 0), K = [['7'], ['8'], ['9'], ['4'], ['5'], ['6'], ['1'], ['2'], ['3'], ['.'], ['0'], ['bk', '\u232b']];
+  el.innerHTML = `<div class="till" data-tab="${TILL.tab}">
+    <div class="seg till-tabs"><button data-tt="p" class="${TILL.tab === 'p' ? 'on' : ''}">Products</button><button data-tt="b" class="${TILL.tab === 'b' ? 'on' : ''}">Basket${n ? ` (${+n.toFixed(3)}) \u00b7 ${posMoney(S.total)}` : ''}</button></div>
+    <section class="till-prods">
+      <div class="search-bar"><input class="in" id="till-q" type="search" placeholder="Search products\u2026" value="${esc(TILL.q)}" autocomplete="off"><button class="btn icon-btn" data-ta="scan" data-tip="Scan a product\u2019s tag, QR code or barcode" aria-label="Scan"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg></button></div>
+      ${cats.length ? `<div class="till-cats"><button class="chip ${TILL.cat ? '' : 'on'}" data-tc="">All</button>${cats.map(c => `<button class="chip ${TILL.cat === c ? 'on' : ''}" data-tc="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+      ${shown.length ? `<div class="till-grid">${shown.map(p => `<button class="till-p" data-tp="${p.id}"><b>${esc(p.name)}</b><span>${p.price != null ? posMoney(p.price) : 'No price'}</span></button>`).join('')}</div>`
+        : `<div class="card muted" style="text-align:center;padding:20px">${prods.length ? 'Nothing matches.' : 'No products for sale yet. Make some in <a href="#pos-products">Products and recipes</a>, or ring up an amount with the keypad and Open item.'}</div>`}
+    </section>
+    <section class="till-side">
+      <div class="card till-basket">${TILL.lines.length ? TILL.lines.map((l, i) => `<button class="till-l ${i === TILL.sel ? 'on' : ''}" data-tl="${i}"><span><b>${esc(l.name)}</b><span class="muted">${+l.qty} \u00d7 ${posMoney(l.price)}</span></span><b>${posMoney(l.price * l.qty)}</b></button>`).join('')
+        : '<p class="muted" style="margin:6px 4px">Tap a product to add it. Type a number first to add that many.</p>'}
+        <div class="till-sums"><div><span>Subtotal</span><span>${posMoney(S.sub)}</span></div>
+          ${S.disc ? `<div><span>Discount${TILL.disc.type === 'pct' ? ' ' + TILL.disc.val + '%' : ''} <a href="#" data-ta="nodisc">remove</a></span><span>\u2212${posMoney(S.disc)}</span></div>` : ''}
+          ${S.V.rate ? `<div class="muted"><span>VAT ${S.V.rate}%${S.V.incl ? ' (included)' : ''}</span><span>${posMoney(S.vat)}</span></div>` : ''}
+          <div class="till-total"><span>To pay</span><b>${posMoney(S.total)}</b></div></div></div>
+      <div class="card till-pad">
+        <div class="till-key"><span class="muted">${TILL.sel >= 0 && TILL.lines[TILL.sel] ? 'Line: ' + esc(TILL.lines[TILL.sel].name) : 'Keypad'}</span><b>${esc(TILL.key) || '0'}</b></div>
+        <div class="till-keys">${K.map(([k, lab]) => `<button data-tk="${k}">${lab || k}</button>`).join('')}</div>
+        <div class="till-acts"><button class="btn" data-ta="qty" ${TILL.sel >= 0 ? '' : 'disabled'}>Qty</button><button class="btn" data-ta="open">Open item</button>
+          <button class="btn" data-ta="pct">% off</button><button class="btn" data-ta="amt">Amount off</button>
+          <button class="btn" data-ta="clr">Clear</button><button class="btn danger" data-ta="void" ${TILL.sel >= 0 ? '' : 'disabled'}>Void line</button></div>
+        <div class="till-pay"><button class="btn" data-ta="cancel" ${TILL.lines.length ? '' : 'disabled'}>Void sale</button><button class="btn primary" data-ta="pay" ${TILL.lines.length ? '' : 'disabled'}>Pay ${TILL.lines.length ? posMoney(S.total) : ''}</button></div>
+      </div>
+      ${TILL.last ? `<p class="muted till-last">Last sale: ${posMoney(TILL.last.total)} ${esc(TILL.last.method)}${TILL.last.change ? ', change ' + posMoney(TILL.last.change) : ''}. <a href="#pos-sales">Sales</a></p>` : ''}
+    </section></div>`;
+  const qi = $('#till-q'); qi.oninput = () => { TILL.q = qi.value; clearTimeout(tillDraw.t); tillDraw.t = setTimeout(() => tillDraw().then(() => { const x = $('#till-q'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }), 200); };
+  el.onclick = async (e) => { const t = e.target;
+    const tt = t.closest('[data-tt]'); if (tt) { TILL.tab = tt.dataset.tt; return tillDraw(); }
+    const tc = t.closest('[data-tc]'); if (tc) { TILL.cat = tc.dataset.tc; return tillDraw(); }
+    const tp = t.closest('[data-tp]'); if (tp) { const p = prods.find(x => x.id === +tp.dataset.tp); if (!p) return; if (p.price == null) return toast('Set a price for it in Products and recipes first.');
+      const k = +TILL.key || 1, ex = TILL.lines.findIndex(l => l.pid === p.id && l.price === +p.price);
+      if (ex >= 0) { TILL.lines[ex].qty = r2(TILL.lines[ex].qty + k); TILL.sel = ex; } else { TILL.lines.push({ pid: p.id, name: p.name, price: +p.price, cost: r2(p.cost), qty: k, cat: p.category || null }); TILL.sel = TILL.lines.length - 1; }
+      TILL.key = ''; return tillDraw(); }
+    const tl = t.closest('[data-tl]'); if (tl) { TILL.sel = TILL.sel === +tl.dataset.tl ? -1 : +tl.dataset.tl; return tillDraw(); }
+    const tk = t.closest('[data-tk]'); if (tk) { const k = tk.dataset.tk; if (k === 'bk') TILL.key = TILL.key.slice(0, -1); else if (k === '.' ? !TILL.key.includes('.') : TILL.key.replace('.', '').length < 14) TILL.key = (TILL.key === '0' && k !== '.' ? '' : TILL.key) + (k === '.' && !TILL.key ? '0.' : k); return tillDraw(); }
+    const ta = t.closest('[data-ta]'); if (!ta) return; e.preventDefault(); const a = ta.dataset.ta, v = +TILL.key;
+    if (a === 'clr') { TILL.key = ''; return tillDraw(); }
+    if (a === 'nodisc') { TILL.disc = null; return tillDraw(); }
+    if (a === 'qty') { const l = TILL.lines[TILL.sel]; if (!l) return; if (!(v > 0)) return toast('Type how many on the keypad, then Qty.'); if (v < l.qty && !await tillVoid(l, r2(l.qty - v))) return; l.qty = v; TILL.key = ''; return tillDraw(); }
+    if (a === 'open') { if (!(v > 0)) return toast('Type the price on the keypad, then Open item.'); const nm = await ask('What is it?', 'Open item'); if (nm == null) return;
+      TILL.lines.push({ pid: null, name: nm.trim() || 'Open item', price: r2(v), cost: 0, qty: 1, cat: null }); TILL.sel = TILL.lines.length - 1; TILL.key = ''; return tillDraw(); }
+    if (a === 'pct') { if (!(v > 0 && v <= 100)) return toast('Type the percentage (1 to 100), then % off.'); TILL.disc = { type: 'pct', val: v }; TILL.key = ''; return tillDraw(); }
+    if (a === 'amt') { if (!(v > 0)) return toast('Type the amount on the keypad, then Amount off.'); TILL.disc = { type: 'amt', val: r2(v) }; TILL.key = ''; return tillDraw(); }
+    if (a === 'void') { const l = TILL.lines[TILL.sel]; if (!l || !await tillVoid(l, l.qty)) return; TILL.lines.splice(TILL.sel, 1); TILL.sel = -1; return tillDraw(); }
+    if (a === 'cancel') { const why = await posReason('Void the whole sale?', `Everything in the basket (${posMoney(tillSums().total)}) is taken off. Why?`); if (!why) return;
+      for (const l of TILL.lines) await DB.run('INSERT INTO pos_voids (name, qty, amount, reason) VALUES (?, ?, ?, ?)', [l.name, l.qty, r2(l.price * l.qty), why]);
+      Object.assign(TILL, { lines: [], sel: -1, key: '', disc: null }); toast('Sale voided.'); return tillDraw(); }
+    if (a === 'pay') return tillPay();
+    if (a === 'scan') return tagScan(); };
+  if (!tillDraw.keys) { tillDraw.keys = true; addEventListener('keydown', (e) => { if (location.hash !== '#pos-till' || e.ctrlKey || e.metaKey || e.altKey || modalTop() || e.target.closest?.('input, textarea, select')) return;
+    const k = e.key === 'Backspace' ? 'bk' : /^[0-9.]$/.test(e.key) ? e.key : null; if (k) { e.preventDefault(); $(`#till [data-tk="${k}"]`)?.click(); } else if (e.key === 'Escape' && TILL.key) { TILL.key = ''; tillDraw(); }
+    else if (e.key === 'Enter' && TILL.key.length >= 4 && !TILL.key.includes('.')) { e.preventDefault(); posRing(0, TILL.key); } }); } }   /* a barcode scanner types the code and presses Enter */
+// A line coming off before payment: why, logged in pos_voids.
+async function tillVoid(l, qty) { const why = await posReason(`Void ${+qty} \u00d7 ${l.name}?`, 'Why is it coming off?'); if (!why) return false;
+  await DB.run('INSERT INTO pos_voids (name, qty, amount, reason) VALUES (?, ?, ?, ?)', [l.name, qty, r2(l.price * qty), why]); return true; }
+// Paying: the method, the cash handed over (from the keypad or a quick amount) and the change.
+function tillPay() { const S = tillSums(); if (!TILL.lines.length) return; const ms = posMethods(), o = document.createElement('div'); o.id = 'merge-dlg'; o.className = 'pos-why';
+  let m = ms[0], tend = +TILL.key > 0 ? r2(+TILL.key) : null; const quick = [...new Set([S.total, ...[10, 20, 50, 100, 200, 500].map(u => Math.ceil(S.total / u) * u)])].filter(x => x >= S.total).slice(0, 5);
+  const draw = () => { const cash = /cash/i.test(m), ch = cash && tend != null ? r2(tend - S.total) : null;
+    o.innerHTML = `<div class="card"><h2 style="margin-top:0">Pay ${posMoney(S.total)}</h2>
+      <div class="seg pos-meth">${ms.map(x => `<button data-pm="${esc(x)}" class="${x === m ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+      ${cash ? `<div class="lbl">Cash handed over</div><div class="pos-quick">${quick.map(x => `<button class="chip ${tend === x ? 'on' : ''}" data-pq="${x}">${posMoney(x)}</button>`).join('')}</div>
+        <input class="in" id="pay-t" type="number" inputmode="decimal" min="0" step="any" value="${tend ?? ''}" placeholder="${S.total}" style="margin-top:8px">
+        <div class="till-total" style="margin-top:10px"><span>Change</span><b class="${ch != null && ch < 0 ? 'pos-neg' : ''}">${ch == null ? '\u2014' : ch < 0 ? 'Short ' + posMoney(-ch) : posMoney(ch)}</b></div>` : ''}
+      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" data-px="0">Back</button><button class="btn primary" data-px="1">Complete sale</button></div></div>`;
+    const ti = o.querySelector('#pay-t'); if (ti) ti.oninput = () => { tend = ti.value === '' ? null : r2(+ti.value); const c = o.querySelector('.till-total b'), cc = tend == null ? null : r2(tend - S.total); c.className = cc != null && cc < 0 ? 'pos-neg' : ''; c.textContent = cc == null ? '\u2014' : cc < 0 ? 'Short ' + posMoney(-cc) : posMoney(cc); }; };
+  draw(); document.body.appendChild(o);
+  o.onclick = async (e) => { const pm = e.target.closest('[data-pm]'); if (pm) { m = pm.dataset.pm; return draw(); }
+    const pq = e.target.closest('[data-pq]'); if (pq) { tend = +pq.dataset.pq; return draw(); }
+    const x = e.target.closest('[data-px]'); if (!x && e.target !== o) return; if (!x || x.dataset.px === '0') return o.remove();
+    const cash = /cash/i.test(m); if (cash && tend != null && tend < S.total) return toast('That\u2019s less than the total.');
+    x.disabled = true; const change = cash && tend != null ? r2(tend - S.total) : null; await posSave(S, m, cash ? tend : null, change); o.remove();
+    toast(change ? `Sale done. Change: ${posMoney(change)}` : 'Sale done.', 4000); tillDraw(); }; }
+async function posSave(S, method, tendered, change) {
+  await DB.run(`INSERT INTO pos_sales (subtotal, disc_type, disc_val, discount, vat_rate, vat_incl, vat, total, cost, method, tendered, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [S.sub, TILL.disc?.type || null, TILL.disc?.val ?? null, S.disc, S.V.rate || null, S.V.incl ? 1 : 0, S.vat, S.total, S.cost, method, tendered, change]);
+  const sid = (await DB.one('SELECT last_insert_rowid() AS id')).id;
+  const parts = await DB.all(`SELECT * FROM pos_parts WHERE product_id IN (${TILL.lines.filter(l => l.pid).map(l => +l.pid).join(',') || 0})`);
+  for (const l of TILL.lines) { await DB.run('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, l.pid, l.name, l.qty, l.price, l.cost || 0, l.cat]);
+    for (const p of parts.filter(x => x.product_id === l.pid)) { const q = r2(p.qty * l.qty * 1000) / 1000; if (!q || (!p.inv_id && !p.pc_id)) continue;
+      if (p.inv_id) await DB.run("UPDATE inventory_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.inv_id]); else await DB.run("UPDATE pc_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.pc_id]);
+      await DB.run('INSERT INTO pos_moves (sale_id, inv_id, pc_id, qty) VALUES (?, ?, ?, ?)', [sid, p.inv_id, p.pc_id, q]); } }
+  TILL.last = { id: sid, total: S.total, method, change }; Object.assign(TILL, { lines: [], sel: -1, key: '', disc: null }); return sid; }
+// Voiding a paid sale: why, its stock put back, kept in the list marked void (never deleted).
+async function posVoidSale(id) { const s = await DB.one('SELECT * FROM pos_sales WHERE id = ?', [id]); if (!s || s.status === 'void') return false;
+  const why = await posReason(`Void sale ${posMoney(s.total)}?`, 'Its stock is put back, and it stays in the list marked as void. Why?'); if (!why) return false;
+  for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [id])) { if (m.inv_id) await DB.run("UPDATE inventory_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.inv_id]); else if (m.pc_id) await DB.run("UPDATE pc_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.pc_id]); }
+  await DB.run("UPDATE pos_sales SET status = 'void', void_reason = ?, voided_at = datetime('now') WHERE id = ?", [why, id]);
+  await DB.run('INSERT INTO pos_voids (name, qty, amount, reason, sale_id) VALUES (?, 1, ?, ?, ?)', ['Whole sale', s.total, why, id]); return true; }
+const POSS = { day: null };
+async function posSales() {
+  const el = $('#pos-sl'); if (!el) return; const day = POSS.day || new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const sales = await DB.all("SELECT * FROM pos_sales WHERE date(created_at, 'localtime') = ? ORDER BY id DESC", [day]), lines = sales.length ? await DB.all(`SELECT * FROM pos_sale_lines WHERE sale_id IN (${sales.map(s => s.id).join(',')}) ORDER BY id`) : [];
+  const voids = await DB.all("SELECT * FROM pos_voids WHERE date(at, 'localtime') = ? ORDER BY id DESC", [day]), paid = sales.filter(s => s.status === 'paid');
+  const tm = (t) => new Date(t.replace(' ', 'T') + 'Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  el.innerHTML = `<div class="search-bar"><input class="in" type="date" id="pos-day" value="${day}"><a class="btn primary" href="#pos-till">Till</a></div>
+    <div class="loy-use"><div><b>${posMoney(paid.reduce((t, s) => t + s.total, 0))}</b><span>taken</span></div><div><b>${paid.length}</b><span>sale${paid.length === 1 ? '' : 's'}</span></div><div><b>${voids.length}</b><span>void${voids.length === 1 ? '' : 's'}</span></div></div>
+    ${sales.length ? `<div class="pos-list">${sales.map(s => `<div class="card pos-sale ${s.status === 'void' ? 'off' : ''}"><div class="pos-rm"><b>${tm(s.created_at)} \u00b7 ${esc(s.method || '')}${s.status === 'void' ? ' \u00b7 <span class="pos-neg">Void</span>' : ''}</b>
+        <span class="muted">${lines.filter(l => l.sale_id === s.id).map(l => `${+l.qty !== 1 ? +l.qty + ' \u00d7 ' : ''}${esc(l.name)}`).join(', ')}</span>
+        ${s.discount ? `<span class="muted">Discount ${posMoney(s.discount)}</span>` : ''}${s.status === 'void' ? `<span class="muted">Why: ${esc(s.void_reason || '')}</span>` : ''}</div>
+        <div class="pos-rn"><b>${posMoney(s.total)}</b>${s.status === 'paid' ? `<button class="btn small" data-vs="${s.id}">Void</button>` : ''}</div></div>`).join('')}</div>` : '<div class="card muted" style="text-align:center;padding:20px">No sales on this day.</div>'}
+    ${voids.length ? `<div class="mgrp" style="margin-top:14px">Voids</div><div class="card pos-vlist">${voids.map(v => `<div><span>${tm(v.at)} \u00b7 ${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${esc(v.name)}<span class="muted"> \u00b7 ${esc(v.reason || '')}</span></span><b>${posMoney(v.amount)}</b></div>`).join('')}</div>` : ''}`;
+  $('#pos-day').onchange = (e) => { POSS.day = e.target.value || null; posSales(); };
+  el.onclick = async (e) => { const b = e.target.closest('[data-vs]'); if (b && await posVoidSale(+b.dataset.vs)) { toast('Sale voided: its stock is back.'); posSales(); } }; }
+// Till settings: VAT, payment methods and the void reasons.
+function posSetDraw() {
+  const el = $('#pos-st'); if (!el) return; const V = posVat();
+  el.innerHTML = `<div class="tag-page">
+    <div class="card"><h2 style="margin-top:0">VAT</h2>
+      <label class="field"><span>VAT rate (%)</span><input class="in" id="ps-vat" type="number" inputmode="decimal" min="0" max="50" step="any" value="${V.rate || ''}" placeholder="None, e.g. 15"></label>
+      <label class="toggle" style="margin-top:8px"><input type="checkbox" id="ps-incl" ${V.incl ? 'checked' : ''}><span>Prices include VAT</span></label>
+      <p class="muted tag-note">On: the VAT is worked out of the price (shown on the sale). Off: it\u2019s added on top at the till.</p></div>
+    <div class="card"><h2 style="margin-top:0">Payment methods</h2><p class="muted tag-note" style="margin-top:0">One per line. Any with \u201ccash\u201d in it asks for the cash handed over and works out the change.</p>
+      <textarea class="in" id="ps-meth" rows="4" style="margin-top:8px">${esc(posMethods().join('\n'))}</textarea></div>
+    <div class="card"><h2 style="margin-top:0">Void reasons</h2><p class="muted tag-note" style="margin-top:0">One per line: offered whenever something is voided. \u201cSomething else\u201d is always there too.</p>
+      <textarea class="in" id="ps-void" rows="6" style="margin-top:8px">${esc(posVoids().join('\n'))}</textarea></div>
+    <div class="row" style="gap:8px"><button class="btn primary" id="ps-save">Save</button><button class="btn" id="ps-reset">Back to the defaults</button></div></div>`;
+  const list = (s) => [...new Set(s.split('\n').map(x => x.trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
+  $('#ps-save').onclick = async () => { const r = +$('#ps-vat').value; if (r < 0 || r > 50) return toast('VAT between 0 and 50%.');
+    await Settings.set('pos_vat', r > 0 ? String(r) : ''); await Settings.set('pos_vat_incl', $('#ps-incl').checked ? '1' : '0');
+    const ms = list($('#ps-meth').value), vs = list($('#ps-void').value); await Settings.set('pos_methods', ms.length ? JSON.stringify(ms) : ''); await Settings.set('pos_voids', vs.length ? JSON.stringify(vs) : '');
+    toast('Till settings saved.'); posSetDraw(); };
+  $('#ps-reset').onclick = async () => { if (!await ask('Reset payment methods and void reasons to the defaults?\n\nVAT stays as it is.')) return; await Settings.set('pos_methods', ''); await Settings.set('pos_voids', ''); posSetDraw(); }; }
+
+/* ---------- Point of sale (phase 3: stats and day end) ----------
+   Only paid sales count; voided ones and voids are shown apart. Takings are what clients paid (VAT included);
+   profit is takings less VAT less what the stock in them cost. Products kept for costing only never sell, so they
+   never show here. The day end is everything since the last POS day end filed (pos_de_at), apart from tattoo and
+   piercing, filed to its own log (pos_de_log). */
+async function posData(fromU, toU) {
+  const sales = await DB.all('SELECT * FROM pos_sales WHERE datetime(created_at) > datetime(?) AND datetime(created_at) <= datetime(?) ORDER BY created_at', [fromU, toU]);
+  const paid = sales.filter(s => s.status === 'paid'), ids = paid.map(s => s.id).join(',') || '0';
+  const lines = await DB.all(`SELECT * FROM pos_sale_lines WHERE sale_id IN (${ids})`);
+  const voids = await DB.all('SELECT * FROM pos_voids WHERE datetime(at) > datetime(?) AND datetime(at) <= datetime(?) ORDER BY at', [fromU, toU]);
+  const sum = (L, k) => r2(L.reduce((t, x) => t + (+x[k] || 0), 0)), total = sum(paid, 'total'), vat = sum(paid, 'vat'), cost = sum(paid, 'cost');
+  const by = (L, key, val) => { const m = new Map(); for (const x of L) { const k = key(x), e = m.get(k) || { k, n: 0, a: 0, q: 0, c: 0 }; e.n++; e.a = r2(e.a + val(x)); m.set(k, e); } return [...m.values()].sort((a, b) => b.a - a.a); };
+  const pay = by(paid, s => s.method || 'Not recorded', s => +s.total);
+  // products: sold quantity, takings (their share of each sale after its discount) and profit
+  const share = new Map(paid.map(s => [s.id, s.subtotal > 0 ? (s.total - s.vat) / s.subtotal : 0])), paidShare = new Map(paid.map(s => [s.id, s.subtotal > 0 ? s.total / s.subtotal : 0]));   /* each line's part of what was paid (after the sale's discount), and of that less VAT */
+  const prod = new Map(); for (const l of lines) { const k = l.name, e = prod.get(k) || { k, cat: l.category, q: 0, a: 0, p: 0 }, net = l.price * l.qty * (share.get(l.sale_id) || 0);
+    e.q = r2(e.q + l.qty); e.a = r2(e.a + l.price * l.qty * (paidShare.get(l.sale_id) || 0)); e.p = r2(e.p + net - l.cost * l.qty); prod.set(k, e); }
+  const cats = new Map(); for (const e of prod.values()) { const k = e.cat || 'No category', c = cats.get(k) || { k, q: 0, a: 0 }; c.q = r2(c.q + e.q); c.a = r2(c.a + e.a); cats.set(k, c); }
+  return { sales, paid, lines, voids, total, vat, cost, disc: sum(paid, 'discount'), profit: r2(total - vat - cost), avg: paid.length ? r2(total / paid.length) : 0,
+    voidSales: sales.filter(s => s.status === 'void'), voidAmt: sum(voids, 'amount'), pay, prods: [...prod.values()].sort((a, b) => b.a - a.a), cats: [...cats.values()].sort((a, b) => b.a - a.a) }; }
+const POSST = { period: 'today', from: '', to: '' };
+const posLocalDay = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function posRange() { const now = new Date(), s0 = (d) => { d.setHours(0, 0, 0, 0); return d; }, P = POSST.period; let a, b = now;
+  if (P === 'today') a = s0(new Date()); else if (P === 'week') { a = s0(new Date()); a.setDate(a.getDate() - ((a.getDay() + 6) % 7)); }
+  else if (P === 'month') a = s0(new Date(now.getFullYear(), now.getMonth(), 1)); else if (P === 'year') a = s0(new Date(now.getFullYear(), 0, 1)); else if (P === 'all') a = new Date(2000, 0, 1);
+  else { a = s0(new Date((POSST.from || posLocalDay()) + 'T00:00')); b = new Date((POSST.to || posLocalDay()) + 'T23:59:59'); }
+  const u = (d) => d.toISOString().slice(0, 19).replace('T', ' '); return { fromU: u(a), toU: u(b), a, b }; }
+async function posStats() {
+  const el = $('#poss'); if (!el) return; const P = posRange(), R = await posData(P.fromU, P.toU);
+  const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, dt = (d) => d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const bar = (L, max) => L.map(e => `<div class="pos-bar"><span class="pos-bn">${esc(e.k)}</span><span class="pos-bt"><i style="width:${max ? Math.max(2, e.a / max * 100) : 0}%"></i></span><b>${posMoney(e.a)}</b></div>`).join('');
+  el.innerHTML = `<div class="seg st-period" id="poss-p">${[['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All'], ['custom', 'Custom']].map(([k, l]) => `<button data-pp="${k}" class="${POSST.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="row st-head"><a class="btn small" href="#pos-dayend" style="order:2;margin-left:auto">Day end</a>${POSST.period === 'custom' ? `<input class="in" type="date" id="poss-f" value="${POSST.from || posLocalDay()}"><span class="muted">to</span><input class="in" type="date" id="poss-t" value="${POSST.to || posLocalDay()}">` : `<span class="muted">${POSST.period === 'all' ? 'Everything' : dt(P.a) + (POSST.period === 'today' ? '' : ' to ' + dt(P.b))}</span>`}</div>
+    <div class="loy-use"><div><b>${posMoney(R.total)}</b><span>taken</span></div><div><b>${R.paid.length}</b><span>sale${R.paid.length === 1 ? '' : 's'}</span></div><div><b>${posMoney(R.avg)}</b><span>average sale</span></div><div><b>${posMoney(R.profit)}</b><span>profit</span></div></div>
+    <div class="pos-stw">
+      <div class="card"><h2>Takings ${help('Takings are what clients paid, VAT included. Profit is takings less VAT less what the stock in them cost (from each recipe at the time of the sale).')}</h2>
+        ${R.pay.map(e => stat(esc(e.k), `${posMoney(e.a)} \u00b7 ${e.n}`)).join('') || '<p class="muted">No sales yet.</p>'}
+        ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.vat ? stat('VAT in takings', posMoney(R.vat)) : ''}${stat('Stock cost', posMoney(R.cost))}${stat('<b>Profit</b>', `<b>${posMoney(R.profit)}</b>`)}</div>
+      ${R.cats.length > 1 ? `<div class="card"><h2>By category</h2>${bar(R.cats, R.cats[0]?.a)}</div>` : ''}
+      <div class="card"><h2>Products</h2>${R.prods.length ? `<div class="pos-ptab"><div class="pos-ph"><span>Product</span><span>Sold</span><span>Takings</span><span>Profit</span></div>${R.prods.map(e => `<div><span>${esc(e.k)}</span><span>${+e.q}</span><span>${posMoney(e.a)}</span><span class="${e.p < 0 ? 'pos-neg' : ''}">${posMoney(e.p)}</span></div>`).join('')}</div>` : '<p class="muted">Nothing sold yet.</p>'}</div>
+      <div class="card"><h2>Voids</h2>${stat('Taken off before paying', `${R.voids.filter(v => !v.sale_id).length} \u00b7 ${posMoney(r2(R.voids.filter(v => !v.sale_id).reduce((t, v) => t + v.amount, 0)))}`)}${stat('Paid sales voided', `${R.voidSales.length} \u00b7 ${posMoney(r2(R.voidSales.reduce((t, s) => t + s.total, 0)))}`)}
+        ${R.voids.length ? (() => { const m = new Map(); for (const v of R.voids) m.set(v.reason || 'No reason', (m.get(v.reason || 'No reason') || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => stat('<span class="muted">' + esc(k) + '</span>', n)).join(''); })() : ''}</div></div>`;
+  el.onclick = (e) => { const b = e.target.closest('[data-pp]'); if (b) { POSST.period = b.dataset.pp; posStats(); } };
+  el.onchange = (e) => { if (e.target.id === 'poss-f') POSST.from = e.target.value; if (e.target.id === 'poss-t') POSST.to = e.target.value; posStats(); }; }
+const posDeLog = () => { try { return JSON.parse(Settings.get('pos_de_log') || '[]'); } catch { return []; } };
+async function posDayEnd() { const from = Settings.get('pos_de_at') || new Date(new Date().setHours(0, 0, 0, 0)).toISOString(), to = new Date().toISOString(), u = (d) => d.slice(0, 19).replace('T', ' ');
+  const R = await posData(u(from), u(to)); const ids = [...new Set((await DB.all(`SELECT inv_id, pc_id FROM pos_moves WHERE sale_id IN (${R.paid.map(s => s.id).join(',') || 0})`)).map(m => m.inv_id ? 'i' + m.inv_id : 'p' + m.pc_id))];
+  const low = ids.length ? [...await DB.all(`SELECT name, qty, min_qty, unit FROM inventory_items WHERE id IN (${ids.filter(x => x[0] === 'i').map(x => +x.slice(1)).join(',') || 0}) AND min_qty > 0 AND qty <= min_qty`),
+    ...await DB.all(`SELECT name, qty, min_qty, unit FROM pc_items WHERE id IN (${ids.filter(x => x[0] === 'p').map(x => +x.slice(1)).join(',') || 0}) AND min_qty > 0 AND qty <= min_qty`)] : [];
+  return { ...R, from, to, low }; }
+const posDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), who = Settings.get('studio_name') || Settings.get('artist_name') || '';
+  return [`# Point of sale day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${posMoney(e.a)} (${e.n})`), `- Total: ${posMoney(R.total)} from ${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}`,
+    ...(R.disc ? [`- Discounts given: ${posMoney(R.disc)}`] : []), ...(R.vat ? [`- VAT in takings: ${posMoney(R.vat)}`] : []), `- Stock cost: ${posMoney(R.cost)}`, `- Profit: ${posMoney(R.profit)}`,
+    '', '## Sold', '', ...(R.prods.length ? R.prods.map(e => `- ${+e.q} \u00d7 ${e.k}: ${posMoney(e.a)}`) : ['- Nothing']),
+    ...(R.voids.length ? ['', '## Voids', '', ...R.voids.map(v => `- ${tm(v.at.replace(' ', 'T') + 'Z')}: ${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${v.name}, ${posMoney(v.amount)} (${v.reason || 'no reason'})`)] : []),
+    ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${fmtQty(i.qty)}${i.unit ? ' ' + i.unit : ''} (min ${fmtQty(i.min_qty)})`)] : []),
+    ...(note ? ['', '## Notes', '', note] : [])].join('\n'); };
+async function posDeDraw() { const el = $('#posde'); if (!el) return; const R = await posDayEnd(), note = $('#posde-note')?.value || '';
+  const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  el.innerHTML = `<div class="card"><h2>Since ${esc(tm(R.from))} ${help('Everything sold at the till since the last POS day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo and piercing day ends.')}</h2>
+      ${R.pay.map(e => stat(esc(e.k), `${posMoney(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total</b>', `<b>${posMoney(R.total)}</b>`)}
+      ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.vat ? stat('VAT in takings', posMoney(R.vat)) : ''}${stat('Profit', posMoney(R.profit))}</div>
+    <div class="card"><h2>Sold <span class="muted" style="font-weight:400">${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}</span></h2>${R.prods.length ? R.prods.map(e => stat(`${+e.q} \u00d7 ${esc(e.k)}`, posMoney(e.a))).join('') : '<p class="muted" style="margin:4px 0">Nothing yet.</p>'}</div>
+    ${R.voids.length ? `<div class="card"><h2>Voids <span class="muted" style="font-weight:400">${R.voids.length}</span></h2>${R.voids.map(v => stat(`${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${esc(v.name)} <span class="muted">\u00b7 ${esc(v.reason || '')}</span>`, posMoney(v.amount))).join('')}</div>` : ''}
+    ${R.low.length ? `<div class="card"><h2>Running low</h2>${R.low.map(i => stat(esc(i.name), `${fmtQty(i.qty)} left (min ${fmtQty(i.min_qty)})`)).join('')}</div>` : ''}
+    <div class="card"><label class="field" style="margin:0"><span>Notes for the report</span><textarea class="in" id="posde-note" rows="2" placeholder="optional">${esc(note)}</textarea></label></div>
+    <div class="row pcde-acts"><button class="btn" id="posde-share">Share</button><button class="btn" id="posde-pdf">Save PDF</button><button class="btn primary" id="posde-file">File it</button></div>
+    ${posDeLog().length ? `<div class="letter">Filed</div><div class="card">${posDeLog().slice(0, 10).map(x => stat(esc(tm(x.at)), `${x.n} sale${x.n === 1 ? '' : 's'} \u00b7 ${posMoney(x.total)}`)).join('')}</div>` : ''}`;
+  const txt = () => posDeText(R, $('#posde-note').value.trim());
+  $('#posde-share').onclick = () => shareText(txt(), 'Day end copied.');
+  $('#posde-pdf').onclick = () => { const name = 'pos-day-end-' + ymd(new Date()) + '.pdf'; xSave(new File([pagesPdf(dzMmTextPages(txt()))], name, { type: 'application/pdf' }), 'Day end', 'Saved ' + name); };
+  $('#posde-file').onclick = async () => { if (!await ask(`File this POS day end?\n\n${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}, ${posMoney(R.total)}. The next one starts from now.`)) return;
+    await Settings.set('pos_de_log', JSON.stringify([{ at: R.to, from: R.from, n: R.paid.length, total: R.total, profit: R.profit }, ...posDeLog()].slice(0, 120))); await Settings.set('pos_de_at', R.to); toast('Filed.', 1400); posDeDraw(); }; }
+
+/* ---------- Point of sale (phase 4: ringing up by tag, QR code or barcode) ----------
+   A till product tag (kind u, { i: product id }) adds one of that product to the till. A product's barcode (its
+   code) is matched when the till's camera scan reads a shop barcode, and when a USB or Bluetooth barcode scanner
+   types it into the till and presses Enter. */
+async function posRing(id, code) {
+  const p = (await posProducts()).find(x => x.active && (id ? x.id === id : code && String(x.code || '').trim() === String(code).trim()));
+  if (!p) { toast(id ? 'That product isn\u2019t for sale in the till any more.' : `No product has the barcode ${code}.`, 3500); return false; }
+  if (p.price == null) { toast(`\u201c${p.name}\u201d has no price yet: set one in Products and recipes.`, 3500); return false; }
+  const ex = TILL.lines.findIndex(l => l.pid === p.id && l.price === +p.price);
+  if (ex >= 0) { TILL.lines[ex].qty = r2(TILL.lines[ex].qty + 1); TILL.sel = ex; } else { TILL.lines.push({ pid: p.id, name: p.name, price: +p.price, cost: r2(p.cost), qty: 1, cat: p.category || null }); TILL.sel = TILL.lines.length - 1; }
+  TILL.key = ''; toast(`Added ${p.name}.`, 1600); if (location.hash === '#pos-till') tillDraw(); return true; }
+
 /* ---------- Tags: NFC and QR shortcuts ----------
    A tag (an NFC sticker or a printed QR code) holds a link back into InkForge with what to fill in: scanning it opens
    a create screen (a new stock item, a quote) with those details already chosen, ready to finish and save. The link is
@@ -14454,6 +14894,7 @@ const TAG_KINDS = {
   voucher: { name: 'Voucher', route: 'vou-new', form: '#vn-form', back: 'vouchers', what: 'the new voucher screen', ph: 'e.g. R500 gift voucher' },
   pcvoucher: { name: 'Piercing voucher', route: 'pc-vou-new', form: '#vn-form', back: 'pc-vouchers', what: 'the new piercing voucher screen', ph: 'e.g. R300 gift voucher' },
   reward: { name: 'Loyalty reward', route: 'loy-new', form: '#ln-form', back: 'loyalty', what: 'the new reward screen', ph: 'e.g. Birthday gift' },
+  posprod: { name: 'Till product', route: 'pos-till', ring: true, what: 'the till, with the product rung up' },
   pcreward: { name: 'Piercing loyalty reward', route: 'pc-loy-new', form: '#ln-form', back: 'pc-loyalty', what: 'the new piercing reward screen', ph: 'e.g. Birthday gift' } };
 const TAG_QZ = ['title', 'job', 'jobLvl', 'place', 'side', 'w', 'h', 'sized', 'colour', 'detail', 'detailSet', 'style', 'styleSet', 'lettering', 'text', 'letter'];   /* what a quote tag keeps */
 const TAGP = { kind: null, name: '', v: null, lbl: {}, p: false };   /* the tag being programmed */
@@ -14461,9 +14902,9 @@ let TAGM = null, TAG_FILL = null;   /* TAGM: choosing what a tag fills in, on th
 const tagEnc = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /* The short form, to fit the smallest stickers (an NTAG213 holds about 137 bytes): #t/<kind letter>?field=value&...,
    with _n the tag's name. The longer base64 form (build 612) is still read. */
-const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q', client: 'c', booking: 'b', rule: 'r', voucher: 'v', pcvoucher: 'w', reward: 'l', pcreward: 'm' };
+const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q', client: 'c', booking: 'b', rule: 'r', voucher: 'v', pcvoucher: 'w', reward: 'l', pcreward: 'm', posprod: 'u' };
 const tagShort = (o) => '#t/' + TAG_K1[o.k] + (o.n || o.p || o.w || Object.keys(o.v || {}).length ? '?' + new URLSearchParams([...(o.n ? [['_n', o.n]] : []), ...(o.p ? [['_p', '1']] : []), ...(o.w ? [['_w', o.w]] : []), ...Object.entries(o.v || {}).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, v]) => [k, v === true ? '1' : v === false ? '0' : String(v)])]).toString().replace(/\+/g, '%20') : '');
-const tagDec = (s) => { const m = /^([spqcbrvwlm])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
+const tagDec = (s) => { const m = /^([spqcbrvwlmu])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
     let p = 0, w = ''; for (const [a, b] of new URLSearchParams(m[2] || '')) { if (a === '_n') { n = b; continue; } if (a === '_p') { p = 1; continue; } if (a === '_w') { w = b; continue; } v[a] = k !== 'quote' ? b : a === 'lettering' ? b === '1' : /^-?\d+(\.\d+)?$/.test(b) && a !== 'title' && a !== 'text' ? +b : b; }
     if (k === 'quote') { if (v.w || v.h) v.sized = true; if (v.detail !== undefined) v.detailSet = true; if (v.style) v.styleSet = true; }
     return { k, ...(n ? { n } : {}), ...(p ? { p } : {}), ...(w ? { w } : {}), v }; }
@@ -14493,7 +14934,9 @@ async function tagScan() {
   const close = () => { if (stop) return; stop = true; ac.abort(); stream?.getTracks().forEach(t => t.stop()); o.remove(); removeEventListener('hashchange', close); };
   addEventListener('hashchange', close);   /* leaving the page turns the camera off too */
   o.addEventListener('click', (e) => { if (e.target === o || e.target.closest('[data-sx]')) close(); });
-  const got = (text) => { const i = text.indexOf('#t/'); if (i < 0) { msg('Not an InkForge code' + (text ? ': ' + text.slice(0, 80) : '.')); return false; }
+  const got = (text) => { const i = text.indexOf('#t/');
+    if (i < 0 && posOn() && /^[\w-]{3,40}$/.test(text.trim())) { close(); posRing(0, text.trim()).then(ok => { if (ok) tagGo('pos-till'); }); return true; }   /* a product's barcode */
+    if (i < 0) { msg('Not an InkForge code' + (text ? ': ' + text.slice(0, 80) : '.')); return false; }
     close(); sessionStorage.setItem('tag_pending', text.slice(i + 3)); tagPending(true); return true; };
   if (nfc) try { const r = new NDEFReader(); await r.scan({ signal: ac.signal });
     r.onreading = (ev) => { const rec = ev.message.records.find(x => x.recordType === 'url' || x.recordType === 'absolute-url'); got(rec ? new TextDecoder().decode(rec.data) : ''); }; } catch {}
@@ -14502,7 +14945,8 @@ async function tagScan() {
   catch { return msg('The camera isn\u2019t allowed. Allow it for this site in the browser\u2019s settings, then try again.'); }
   if (stop) return stream.getTracks().forEach(t => t.stop());
   const v = o.querySelector('video'); v.srcObject = stream; try { await v.play(); } catch {}
-  const det = new BarcodeDetector({ formats: ['qr_code'] }); let last = '';
+  let fm = ['qr_code']; if (posOn()) try { fm = (await BarcodeDetector.getSupportedFormats()).filter(x => /^(qr_code|ean_13|ean_8|upc_a|upc_e|code_128|code_39)$/.test(x)); } catch {}   /* with the POS on, shop barcodes too */
+  const det = new BarcodeDetector({ formats: fm.length ? fm : ['qr_code'] }); let last = '';
   const loop = async () => { if (stop) return; try { const c = await det.detect(v); if (c[0] && c[0].rawValue !== last) { last = c[0].rawValue; if (got(last)) return; } } catch {} setTimeout(loop, 200); };
   loop(); }
 // The settings page for tags.
@@ -14559,6 +15003,7 @@ async function tagOpen(t, K, asked) {
   else if (!asked && TagSet.ask() && !await ask(`Open ${K.what} from this tag${t.n ? ' (\u201c' + t.n + '\u201d)' : ''}?`)) return home();
   if (K.quote) { const v = {}; for (const k of TAG_QZ) if (t.v?.[k] !== undefined) v[k] = t.v[k];   /* a fresh quote with the tag's choices */
     for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, JSON.parse(JSON.stringify(QZ_RESET)), v, { seen: QZ_STEPS.length - 1 }); }
+  if (K.ring) return tagGo(await posRing(+t.v?.i) ? K.route : 'pos-till');
   TAG_FILL = t; TAGM = null; tagGo(K.route); }
 // After a screen mounts: fill in a scanned tag's details, or show the bar while choosing what a tag fills in.
 function tagAfterMount(key) {
@@ -14604,6 +15049,7 @@ function tagQrCanvas(text, label, px = 8) { const M = dzQr(text, 'L'); if (!M) r
 async function tagDraw(kind) {
   const el = $('#tag'); if (!el) return; const K = TAG_KINDS[kind]; if (!K) { location.hash = 'home'; return; }
   if (TAGP.kind !== kind) { TAGP.kind = kind; TAGP.v = null; TAGP.name = ''; }
+  const plist = K.ring ? (await posProducts()).filter(p => p.active) : [];
   const dev = tagDev(), nfcOk = dev === 'android' && tagNfc(), v = TAGP.v, has = v && Object.keys(v).length;
   const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), ...(TAGP.p && TagSet.pw() ? { p: 1 } : {}), ...(TagSet.only() ? { w: TagSet.code() } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 6;   /* the URL record and its headers */
   const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/^\.\w+-/, '').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
@@ -14611,7 +15057,7 @@ async function tagDraw(kind) {
     <div class="card tag-what">
       <h2 style="margin-top:0">NFC tags and QR codes</h2>
       <p>An <b>NFC tag</b> is a small sticker, card or keyring with a chip inside. Hold a phone against it and the phone reads it: no battery, no app needed. A <b>QR code</b> does the same for a phone camera.</p>
-      <p>InkForge writes a shortcut on it: scan it and <b>${K.what}</b> opens with the details you chose already filled in. Add the rest and save.</p>
+      <p>${K.ring ? 'InkForge writes a shortcut on it: scan it and <b>the till opens with that product rung up</b>, like a barcode. Scan it again for another.' : `InkForge writes a shortcut on it: scan it and <b>${K.what}</b> opens with the details you chose already filled in. Add the rest and save.`}</p>
       <details class="tag-help"><summary>Turning on NFC (Android)</summary>
         <p>Most Android phones have NFC but it may be off. Open <b>Settings</b> and search for <b>NFC</b>, or go to <b>Connected devices \u203a Connection preferences \u203a NFC</b> (Samsung: <b>Settings \u203a Connections \u203a NFC and contactless payments</b>). Switch it on. The reader is usually on the back, near the camera: hold the tag there for a second.</p>
         <p>Writing tags needs <b>Chrome</b> on Android. Blank <b>NTAG215</b> or <b>NTAG216</b> stickers work well and cost little.</p></details>
@@ -14621,7 +15067,11 @@ async function tagDraw(kind) {
       <div class="seg" id="tag-dev">${[['android', 'Android'], ['ios', 'iPhone or iPad'], ['pc', 'Windows or Mac']].map(([k2, n]) => `<button type="button" data-tdev="${k2}" class="${dev === k2 ? 'on' : ''}" style="flex:1">${n}</button>`).join('')}</div>
       ${dev !== 'android' ? '<p class="muted tag-note">NFC isn\u2019t available here: use the QR code below. Phones and tablets scan it with the camera.</p>' : !tagNfc() ? '<p class="muted tag-note">This browser can\u2019t write NFC tags. Open InkForge in Chrome on this phone, or use the QR code below.</p>' : ''}
     </div>
-    <div class="card">
+    ${K.ring ? `<div class="card"><div class="lbl" style="margin-top:0">1. Which product</div>
+      <select class="in" id="tag-prod"><option value="">Choose a product\u2026</option>${plist.map(p => `<option value="${p.id}" ${+v?.i === p.id ? 'selected' : ''}>${esc(p.name)}${p.price != null ? ' \u00b7 ' + posMoney(p.price) : ''}</option>`).join('')}</select>
+      ${plist.length ? '' : '<p class="muted tag-note">No products for sale yet: make one in POS \u203a Products and recipes.</p>'}
+      <p class="muted tag-note">Scanning it opens the till with one of it added, like a barcode. Stick it on the shelf, the jar or the price card.</p>
+      ${TagSet.pw() ? `<label class="toggle" style="margin-top:8px"><input type="checkbox" id="tag-pw" ${TAGP.p ? 'checked' : ''}><span>Needs the tag password to open</span></label>` : ''}</div>` : `<div class="card">
       <div class="lbl" style="margin-top:0">1. What it fills in</div>
       <label class="field"><span>Name on the tag <span class="muted">(optional)</span></span><input class="in" id="tag-name" maxlength="40" value="${esc(TAGP.name)}" placeholder="${K.ph || (kind === 'quote' ? 'e.g. Small fine-line wrist piece' : 'e.g. RL 3 needles')}" autocomplete="off"></label>
       ${has ? `<ul class="tag-vals">${rows}</ul>` : `<p class="muted tag-note">Nothing chosen yet: the tag would open ${K.what} empty.</p>`}
@@ -14629,7 +15079,7 @@ async function tagDraw(kind) {
       ${has ? '<button class="btn" data-tag="clear">Clear</button>' : ''}
       <p class="muted tag-note">Opens ${K.what}: fill in what should be ready, then press Done. Nothing is saved there.</p>
       ${TagSet.pw() ? `<label class="toggle" style="margin-top:8px"><input type="checkbox" id="tag-pw" ${TAGP.p ? 'checked' : ''}><span>Needs the tag password to open</span></label>` : '<p class="muted tag-note">To protect a tag with a password, set one in <a href="#tags">Settings \u203a NFC tags and QR codes</a>.</p>'}
-    </div>
+    </div>`}
     <div class="tag-out">
       ${dev === 'android' ? `<div class="card tag-nfc ${nfcOk ? '' : 'off'}">
         <div class="lbl" style="margin-top:0">2. Write to an NFC tag</div>
@@ -14646,6 +15096,7 @@ async function tagDraw(kind) {
     <p class="muted tag-note">Anyone can scan a tag, so keep client names, phone numbers and prices off them.${kind === 'client' ? ' For a client tag, fill in only what every new client shares (how they found you, say), not their details.' : ''}</p></div>`;
   const qc = tagQrCanvas(url, TAGP.name || K.name, 6), cv = $('#tag-qrc'); if (qc) { cv.width = qc.width; cv.height = qc.height; cv.getContext('2d').drawImage(qc, 0, 0); } else cv.replaceWith(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Too much for a QR code: fill in less.' }));
   $('#tag-pw')?.addEventListener('change', (e) => { TAGP.p = e.target.checked; tagDraw(kind); });
+  $('#tag-prod')?.addEventListener('change', (e) => { const p = plist.find(x => x.id === +e.target.value); TAGP.v = p ? { i: p.id } : null; if (p && (!TAGP.name || plist.some(x => x.name === TAGP.name))) TAGP.name = p.name.slice(0, 40); tagDraw(kind); });
   $('#tag-name').oninput = (e) => { TAGP.name = e.target.value.trim(); clearTimeout(tagDraw.t); tagDraw.t = setTimeout(() => { const p2 = $('#tag-name'), at = p2.selectionStart; tagDraw(kind).then(() => { const n2 = $('#tag-name'); n2.focus(); n2.setSelectionRange(at, at); }); }, 500); };
   const msg = (t) => { const m = $('#tag-nfcmsg'); if (m) m.textContent = t; };
   el.onclick = async (e) => { const d = e.target.closest('[data-tdev]'); if (d) { DevOS.set(d.dataset.tdev === 'pc' ? 'windows' : d.dataset.tdev); return tagDraw(kind); }
@@ -14675,7 +15126,7 @@ function render() {
   if (location.hash !== currentHash && !Dirty.ok()) { history.replaceState(null, '', currentHash || '#'); return; }
   Dirty.set(false);
   if (tagPending()) return;
-  const dsg = wsDesign(); document.body.classList.toggle('ws-design', dsg); document.body.classList.toggle('ws-piercing', wsPierce()); document.body.classList.toggle('pc-on', pcOn()); if (pcOn()) pcSeedForms();
+  const dsg = wsDesign(); document.body.classList.toggle('ws-design', dsg); document.body.classList.toggle('ws-piercing', wsPierce()); document.body.classList.toggle('pc-on', pcOn()); document.body.classList.toggle('pos-on', posOn()); if (pcOn()) pcSeedForms();
   if (wsHidden(location.hash.slice(1))) { const k0 = (location.hash.slice(1) || 'home').split('/')[0];
     toast(PC_ONLY.has(k0) ? 'Piercing is off. Switch it on in More \u203a Settings.' : dsg ? 'Not in a design workspace. Change the workspace type in More \u203a Settings.' : 'Not in a piercing workspace. Change the workspace type in More \u203a Settings.', 3500); location.replace('#home'); return; }
   currentHash = location.hash;
