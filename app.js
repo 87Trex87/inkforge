@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 637;
+const APP_BUILD = 638;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13570,6 +13570,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 638, when: '2026-12-04T14:00', added: [
+    'Calculator on phones and tablets: it fits shorter screens, its buttons are easier to tap, and the converter uses its own keypad, so the phone keyboard no longer covers it.',
+    'Dragging the calculator always leaves its top bar clear of the bottom bar, so you can grab it again.'],
+    test: 'On your phone, open the calculator › Convert, tap a box and use its keypad: the phone keyboard shouldn’t appear. Drag it down as far as it goes: its top bar should stay above the bottom bar.' },
   { build: 637, when: '2026-12-04T13:30', added: [
     'Calculator: the new button at the top, beside full screen, opens a small calculator you can drag anywhere, from any page.',
     'Its Convert tab turns lengths, areas, volumes (ml and fl oz), weights, times and temperatures from one unit to another, and prices excluding VAT to including (using your till’s VAT rate, or 15%).'],
@@ -15461,9 +15465,9 @@ function mcBody() {
   const sel = (id, v) => `<select class="in" id="${id}">${u.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
   const r = mcVat(), a = parseFloat(MC.a), vat = MC.cat === 'vat' && a ? Math.abs(a * (r / 100) / (MC.from === 'Excl' ? 1 : 1 + r / 100)) : 0;
   return `<div class="mc-conv"><div class="mc-cats">${MC_CATS.map(([k, l]) => `<button class="chip ${MC.cat === k ? 'on' : ''}" data-mcc="${k}">${l}</button>`).join('')}</div>
-    <div class="mc-row"><input class="in" id="mc-a" type="text" inputmode="decimal" autocomplete="off" value="${esc(MC.a)}" placeholder="0">${sel('mc-from', MC.from)}</div>
+    <div class="mc-row"><input class="in" id="mc-a" type="text" inputmode="${matchMedia('(pointer: coarse)').matches ? 'none' : 'decimal'}" autocomplete="off" value="${esc(MC.a)}" placeholder="0">${sel('mc-from', MC.from)}</div>
     <button class="mc-swap" data-mcs aria-label="Swap" data-tip="Swap the units">⇅</button>
-    <div class="mc-row"><input class="in" id="mc-b" type="text" inputmode="decimal" autocomplete="off" value="${esc(MC.b)}" placeholder="0">${sel('mc-to', MC.to)}</div>
+    <div class="mc-row"><input class="in" id="mc-b" type="text" inputmode="${matchMedia('(pointer: coarse)').matches ? 'none' : 'decimal'}" autocomplete="off" value="${esc(MC.b)}" placeholder="0">${sel('mc-to', MC.to)}</div>
     ${MC.cat === 'vat' ? `<div class="mc-note">Rate ${r}%${vat ? ` · VAT <b>${esc(Settings.get('currency') || '')}${vat.toFixed(2)}</b>` : ''}${Settings.get('pos_vat') ? '' : ' (set yours in POS › Till settings)'}</div>` : ''}
     <button class="btn small mc-copy" data-mccopy>Copy result</button></div>`; }
 function mcDraw() { const el = $('#minicalc'); if (!el) return;
@@ -15511,19 +15515,19 @@ function mcToggle(show) { let el = $('#minicalc'); show ??= !el || el.hidden;
       const c = t.closest('[data-mcc]'); if (c) { MC.cat = c.dataset.mcc; const u = mcUnits(MC.cat); Object.assign(MC, { from: u[0], to: u[1] || u[0], a: '', b: '', focus: 'a' }); return mcDraw(); }
       if (t.closest('[data-mcs]')) { [MC.from, MC.to, MC.a, MC.b] = [MC.to, MC.from, MC.b, MC.a]; return mcDraw(); }
       if (t.closest('[data-mccopy]')) { const v = MC.b; if (!v) return toast('Nothing to copy yet.'); navigator.clipboard?.writeText(v).then(() => toast('Copied: ' + v)).catch(() => toast(v)); } });
-    el.addEventListener('focusin', (e) => { if (e.target.id === 'mc-a' || e.target.id === 'mc-b') MC.focus = e.target.id.slice(3); });
+    el.addEventListener('focusin', (e) => { if (e.target.id === 'mc-a' || e.target.id === 'mc-b') { MC.focus = e.target.id.slice(3); el.querySelectorAll('.mc-row input').forEach(i => i.classList.toggle('on', i === e.target)); } });
     el.addEventListener('input', (e) => { const id = e.target.id; if (id === 'mc-a' || id === 'mc-b') { MC[id.slice(3)] = e.target.value; mcConv(id.slice(3)); } });
     el.addEventListener('change', (e) => { if (e.target.id === 'mc-from') MC.from = e.target.value; else if (e.target.id === 'mc-to') MC.to = e.target.value; else return; mcConv('a'); });
     /* dragged by its header, kept on screen */
     const hd = el.querySelector('.mc-hd');
-    hd.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; const r = el.getBoundingClientRect(), sx = e.clientX, sy = e.clientY; hd.setPointerCapture(e.pointerId);
-      const mv = (ev) => { const x = Math.min(innerWidth - 60, Math.max(-r.width + 60, r.left + ev.clientX - sx)), y = Math.min(innerHeight - 40, Math.max(0, r.top + ev.clientY - sy));
+    hd.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; const r = el.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, nb = $('#nav')?.getBoundingClientRect(), floor = nb && nb.top > innerHeight / 2 && nb.width > innerWidth / 2 ? nb.top : innerHeight;   /* its header stays clear of the bottom bar, to grab again */ try { hd.setPointerCapture(e.pointerId); } catch {}
+      const mv = (ev) => { const x = Math.min(innerWidth - 60, Math.max(-r.width + 60, r.left + ev.clientX - sx)), y = Math.min(floor - hd.offsetHeight - 4, Math.max(0, r.top + ev.clientY - sy));
         Object.assign(el.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' }); };
       const up = () => { hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); };
       hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up); });
     document.addEventListener('keydown', mcKeys); }
   if (show && !el.style.top) { const n = $('#nav')?.getBoundingClientRect(), atFoot = n && n.top > innerHeight / 2 && n.width > innerWidth / 2;   /* above the bottom bar on phones and tablets, until it's dragged */
-    el.style.bottom = (atFoot ? Math.round(innerHeight - n.top + 12) : 20) + 'px'; }
+    const bot = atFoot ? Math.round(innerHeight - n.top + 12) : 20; el.style.bottom = bot + 'px'; el.style.maxHeight = (innerHeight - bot - 8) + 'px'; }   /* short screens: it scrolls inside rather than going off the top */
   $('#calc-btn')?.classList.toggle('on', !!show); }
 document.getElementById('calc-btn')?.addEventListener('click', () => mcToggle());
 let currentHash = location.hash;
