@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 615;
+const APP_BUILD = 616;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13405,6 +13405,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 616, when: '2026-12-04T00:30', added: [
+    'NFC and QR tags on a phone: while you choose what a tag fills in, the Programming a tag bar now sits at the bottom of the page and no longer covers the screen’s fields or buttons.',
+    'While programming a tag, the screen’s own Save and Cancel are hidden: Done and Cancel in the tag bar do the job.'],
+    test: 'On your phone, open the tag button in Stock, tap Choose what it fills in and scroll the whole screen: every field should be reachable, with the tag bar at the bottom.' },
   { build: 615, when: '2026-12-03T23:30', added: [
     'Scan button beside full screen: opens the camera to read an InkForge QR code (Chrome on Android), and on Android an NFC tag held to the phone works too. On an iPad it explains to use the Camera app.',
     'Settings › NFC tags and QR codes: a tag password (tags marked as needing it ask before they open), only opening tags made in this workspace, and asking before a tag opens a screen.',
@@ -14548,6 +14552,7 @@ async function tagOpen(t, K, asked) {
 function tagAfterMount(key) {
   const full = location.hash.slice(1);
   if (TAGM && full !== TAG_KINDS[TAGM].route) { TAGM = null; $('#tag-bar')?.remove(); }
+  if (!TAGM) document.body.classList.remove('tag-prog');
   if (TAGM) { tagBar(); const f0 = TAG_KINDS[TAGM].form && $(TAG_KINDS[TAGM].form); tagDef = f0 ? tagVals(f0) : {}; }   /* the screen's own starting values aren't kept on the tag */
   const t = TAG_FILL; if (!t || full !== TAG_KINDS[t.k].route) return; TAG_FILL = null; const K = TAG_KINDS[t.k];
   if (K.form) { const f = $(K.form); if (!f) return;
@@ -14557,8 +14562,8 @@ function tagAfterMount(key) {
 /* Choosing what a tag fills in happens on the screen itself: a bar along the top, Done (or the screen's own Save)
    keeps what is filled in, without saving anything. A quote in progress is put back afterwards. */
 function tagBar() { if ($('#tag-bar')) return; const b = document.createElement('div'); b.id = 'tag-bar'; b.className = 'tag-bar';
-  b.innerHTML = `<span><b>Programming a tag.</b> Fill in what it should have ready, then press Done. Nothing is saved.</span><button class="btn small" data-tagb="0">Cancel</button><button class="btn small primary" data-tagb="1">Done</button>`;
-  document.body.appendChild(b); b.onclick = (e) => { const x = e.target.closest('[data-tagb]'); if (x) tagDone(x.dataset.tagb === '1'); }; }
+  b.innerHTML = `<span><b>Programming a tag.</b> Fill in what it should have ready, then press Done. Nothing is saved.</span><span class="tag-bar-b"><button class="btn small" data-tagb="0">Cancel</button><button class="btn small primary" data-tagb="1">Done</button></span>`;
+  $('#view').append(b); document.body.classList.add('tag-prog');   /* at the end of the page, pinned to the bottom as it scrolls: it takes its own room, so nothing of the screen is left under it */ b.onclick = (e) => { const x = e.target.closest('[data-tagb]'); if (x) tagDone(x.dataset.tagb === '1'); }; }
 let tagQzKeep = null, tagDef = {};
 // A form's named fields as text ('1' or '' for a tick box).
 const tagKey = (i) => i.name || (i.id && !/-q$/.test(i.id) ? '.' + i.id : '');   /* named fields, or ones known by id (vouchers, rewards); not search boxes */
@@ -14574,7 +14579,7 @@ function tagDone(keep) { const kind = TAGM, K = TAG_KINDS[kind]; if (!kind) retu
     else { const f = $(K.form); if (f) { const now = tagVals(f); for (const [n, val] of Object.entries(now)) if (val !== tagDef[n]) { v[n] = val; { const el = tagEl(f, n); TAGP.lbl[n] = (el?.closest('label')?.querySelector('span')?.textContent || el?.closest('.fsec')?.querySelector(':scope > h3, :scope > summary')?.firstChild?.textContent || el?.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 40); } } } }
     TAGP.kind = kind; TAGP.v = v; }
   if (K.quote && tagQzKeep) { const o = JSON.parse(tagQzKeep); for (const k of Object.keys(QZ)) delete QZ[k]; Object.assign(QZ, o); tagQzKeep = null; }
-  TAGM = null; $('#tag-bar')?.remove(); Dirty.set(false); location.hash = 'tag/' + kind; }
+  TAGM = null; $('#tag-bar')?.remove(); document.body.classList.remove('tag-prog'); Dirty.set(false); location.hash = 'tag/' + kind; }
 document.addEventListener('submit', (e) => { if (!TAGM || TAG_KINDS[TAGM].quote) return; e.preventDefault(); e.stopImmediatePropagation(); tagDone(true); }, true);
 // A label for each filled-in value, read from the screen's own field labels where they're known.
 const TAG_LBL = { title: 'Tattoo', job: 'Type of work', jobLvl: 'Difficulty', place: 'Placement', side: 'Side', w: 'Width (cm)', h: 'Height (cm)', colour: 'Colour', detail: 'Detail', style: 'Style', lettering: 'Lettering', text: 'Lettering text', letter: 'Lettering size' };
