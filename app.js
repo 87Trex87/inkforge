@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 620;
+const APP_BUILD = 621;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13494,6 +13494,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 621, when: '2026-12-04T03:30', added: [
+    'Till on a phone: long product names now wrap, so prices, the total and the keypad stay on screen.',
+    'Till on a tablet: products and the basket with its keypad now sit side by side, instead of in two tabs.'],
+    test: 'Give a product a long name and ring it up in the till on your phone: the price and To pay should stay fully visible. On a tablet, the products and basket should show together.' },
   { build: 620, when: '2026-12-04T03:00', added: [
     'New: Point of sale. Switch it on in Settings and a POS button joins the main strip, with its own till, stats and day end, apart from tattoos and piercing.',
     'Products and recipes: build each product from your tattoo or piercing stock (an aftercare kit, a stud with its bag and sticker). It works out what one costs you; a markup suggests the price, and it shows the profit. Keep some for costing only: they never reach the till or the stats.',
