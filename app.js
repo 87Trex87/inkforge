@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 642;
+const APP_BUILD = 643;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13580,6 +13580,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 643, when: '2026-12-04T21:00', added: [
+    'Recipe cards show the whole picture, not cropped corner to corner. Pick Whole picture or Fill the box in the card’s Page › Recipe.',
+    'The card’s picture box is square, the same shape as product photos, which now save sharper (1200 px) and show the recommended size.'],
+    test: 'Make a recipe card from a product with a wide photo: the whole photo should show. Page › Recipe › Fill the box should crop it to fill.' },
   { build: 642, when: '2026-12-04T20:00', added: [
     'Recipe cards: the What goes in and Notes boxes in Design Studio grow with the recipe, and Fill from a product marks costing-only products.'],
     test: 'Open a recipe card with a long recipe › Page: the What goes in box should show most of the list without scrolling.' },
@@ -14929,7 +14933,7 @@ async function posEdit(id) {
   const draw = () => { const c = cost(), m = posMargin(+S.price, c), sug = S.markup != null && S.markup !== '' ? Math.round(c * (1 + +S.markup / 100) * 100) / 100 : null;
     f.innerHTML = `<div class="form-foot row"><a class="btn" href="#pos-products">Cancel</a>${isNew ? '' : '<button type="button" class="btn danger" id="pos-del">Delete</button>'}<button type="submit" class="btn primary" style="flex:1">Save</button></div>
       ${fsec('Product<small>What the till shows</small>', `<div class="inv-ph-row"><button type="button" class="inv-ph big" id="pos-ph" aria-label="Product photo" data-tip="A photo for the till">${ivThumb(S.photo || S.stockPhoto, true)}</button>
-          <div class="inv-ph-act"><button type="button" class="btn small" id="pos-ph-add">${S.photo ? 'Change photo' : 'Add photo'}</button>${S.photo ? '<button type="button" class="btn small" id="pos-ph-del">Remove</button>' : ''}<span class="muted" style="font-size:12px">${S.photo ? 'Shown on the till and in the list' : S.stockPhoto ? 'Using the first stock item\u2019s photo. Add one of its own for the till.' : 'Shown on the till and in the list'}</span></div></div>
+          <div class="inv-ph-act"><button type="button" class="btn small" id="pos-ph-add">${S.photo ? 'Change photo' : 'Add photo'}</button>${S.photo ? '<button type="button" class="btn small" id="pos-ph-del">Remove</button>' : ''}<span class="muted" style="font-size:12px">${S.photo ? 'Shown on the till and in the list' : S.stockPhoto ? 'Using the first stock item\u2019s photo. Add one of its own for the till.' : 'Shown on the till and in the list'}</span><span class="muted" style="font-size:12px">Square, at least 1200 × 1200 px: the same shape as the recipe card’s picture, so it prints sharp and whole.</span></div></div>
         <label class="field"><span>Name</span><input class="in" name="name" value="${esc(S.name)}" required placeholder="e.g. Aftercare kit"></label>
         <label class="field"><span>Category <span class="muted">(optional)</span></span><input class="in" name="category" list="pos-cats" value="${esc(S.category || '')}" placeholder="e.g. Aftercare, Jewellery"><datalist id="pos-cats">${[...new Set([...cats, 'Aftercare', 'Jewellery', 'Merchandise'])].map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
         <label class="field"><span>Barcode <span class="muted">(optional)</span></span><input class="in" name="code" value="${esc(S.code || '')}" maxlength="40" placeholder="Scan or type the number on the pack" autocomplete="off"></label>
@@ -14966,7 +14970,7 @@ async function posEdit(id) {
     const rm = e.target.closest('[data-prm]'); if (rm) { keep(); S.parts.splice(+rm.dataset.prm, 1); return draw(); }
     if (e.target.closest('#pos-ph-del')) { keep(); S.photo = null; draw(); return ivThumbs(f); }
     if (e.target.closest('#pos-ph-add, #pos-ph')) { keep(); const file = await new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!file) return;
-      try { const cut = await photoCrop(file, { out: 600, title: 'Fit the product' }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
+      try { const cut = await photoCrop(file, { out: 1200, title: 'Fit the product' }); if (!cut) return; S.photo = await Media.save(cut, 'jpg'); draw(); ivThumbs(f); } catch { toast('Could not read that photo.'); } return; }
     if (e.target.closest('#pos-tag')) { if (Dirty.on && !await ask('Leave without saving?\n\nChanges to this product aren\u2019t saved yet.')) return; Dirty.set(false); Object.assign(TAGP, { kind: 'posprod', v: { i: +id }, name: S.name.slice(0, 40), lbl: {}, p: false }); location.hash = 'tag/posprod'; return; }
     if (e.target.closest('#pos-card')) { if (Dirty.on) return toast('Save your changes first, then make its card.', 3000); return posRecipeCard(+id); }
     const mk = e.target.closest('#pos-make, #pos-brk'); if (mk) { if (Dirty.on) return toast('Save your changes first, then make some up.', 3000);

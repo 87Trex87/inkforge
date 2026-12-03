@@ -1853,7 +1853,7 @@ const dzBurst = (x, y, d, o = {}) => dzS('star', x, y, d, d, { n: 18, inner: 0.8
 const DZ_TEMPLATES = {
   recipe: [
     ['Photo on top', (W, H) => { const m = W * 0.08, ph = H * 0.34;
-      return [dzPh(0, m, m, W - 2 * m, ph, { r: W * 0.025 }),
+      return [dzPh(0, (W - ph) / 2, m, ph, ph, { r: W * 0.025, cover: 0 }),   /* square, like the product photo; the whole picture shows */
         dzT('{category}', m, m + ph + H * 0.03, W - 2 * m, H * 0.017, { c: '@accent', b: 1, caps: 'upper', ls: 3 }),
         dzT('{recipe}', m, m + ph + H * 0.055, W - 2 * m, H * 0.042, { font: '@1', fit: 1 }),
         dzS('rect', m, m + ph + H * 0.12, W * 0.14, 6),
@@ -1864,7 +1864,7 @@ const DZ_TEMPLATES = {
     ['Photo beside', (W, H) => { const m = W * 0.08, cw = (W - 3 * m) / 2;
       return [dzT('{category}', m, m, W - 2 * m, H * 0.017, { c: '@accent', b: 1, caps: 'upper', ls: 3 }),
         dzT('{recipe}', m, m + H * 0.028, W - 2 * m, H * 0.045, { font: '@1', fit: 1 }),
-        dzPh(0, m, m + H * 0.11, cw, cw * 1.25, { r: W * 0.02 }),
+        dzPh(0, m, m + H * 0.11, cw, cw, { r: W * 0.02, cover: 0 }),
         dzT('WHAT GOES IN', 2 * m + cw, m + H * 0.11, cw, H * 0.014, { c: '@soft', b: 1, ls: 3 }),
         { ...dzT('{ingredients}', 2 * m + cw, m + H * 0.135, cw, H * 0.019, { lh: 1.55, fit: 1 }), frame: true, h: cw * 1.25 - H * 0.025, pad: 0 },
         dzS('rect', m, m + H * 0.13 + cw * 1.25, W - 2 * m, 3, { fill: '@soft' }),
@@ -3564,6 +3564,7 @@ DZ.edit = async (id) => {
             <button class="btn small" id="dz-code" style="align-self:flex-end">New code</button></div>`) : ''}
         ${rec ? fsec('Recipe', `
             <button class="btn small" id="dz-rec" style="margin-bottom:10px">${doc.vals?.rec ? 'Use another product' : 'Fill from a product'}</button>
+            ${doc.layers.some(x => x.slot != null) ? `<div class="lbl">Picture</div><div class="seg" style="margin-bottom:10px">${[[0, 'Whole picture'], [1, 'Fill the box']].map(([v, n]) => `<button data-rcov="${v}" class="${(doc.layers.find(x => x.slot != null).cover ? 1 : 0) === v ? 'on' : ''}">${n}</button>`).join('')}</div>` : ''}
             <label class="field"><span>Recipe name</span><input class="in" data-v="recipe" value="${esc(doc.vals?.recipe ?? '')}"></label>
             <label class="field"><span>Category</span><input class="in" data-v="category" value="${esc(doc.vals?.category ?? '')}"></label>
             <label class="field"><span>What goes in ${help('One item to a line, with its quantity and unit. Filled from the product; change it here for this card only.')}</span><textarea class="in" data-v="ingredients" rows="${Math.min(14, Math.max(4, String(doc.vals?.ingredients || '').split('\n').length + 1))}">${esc(doc.vals?.ingredients ?? '')}</textarea></label>
@@ -6057,6 +6058,7 @@ DZ.edit = async (id) => {
     if (t.closest('#dz-code')) { doc.vals.code = Math.random().toString(36).slice(2, 8).toUpperCase(); changed(true); return drawSide(); }
     if (t.closest('#dz-bgrm')) { const b = bgLayer(); if (b) { dropped.add(b.ref); doc.layers = doc.layers.filter(x => x !== b); } doc.bg.img = null; changed(true); return drawSide(); }
     if (t.closest('[data-bgedit]')) { let b = bgLayer(); if (!b && doc.bg?.img) { b = bgPic(doc.bg.img, doc.bg.op ?? 1); doc.bg.img = null; changed(true); } if (b) bgEdit(b); return; }
+    if (d('rcov') != null) { for (const ly of doc.layers) if (ly.slot != null) ly.cover = +d('rcov'); changed(true); return drawSide(); }
     if (t.closest('#dz-rec')) { const pid = await dzRecipePick(); if (!pid) return; dzFillRecipe(doc, await dzRecipe(pid)); changed(true); return drawSide(); }
     if (t.closest('#dz-piece')) { const pid = await dzPortfolioPick(false); if (!pid) return;
       const pc = await dzPiece(pid); for (const ly of doc.layers) if (ly.slot != null) ly.ref = null; dzFillSlots(doc, pc); changed(true); return drawSide(); }
