@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 645;
+const APP_BUILD = 646;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -12845,6 +12845,103 @@ async function xExportOne(kind, id) {
 /* One listener for every export button: it runs before the card or row's own click, so the item doesn't open too. */
 document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-xone]'); if (!b) return; e.preventDefault(); e.stopPropagation();
   const [k, id] = b.dataset.xone.split(':'); xExportOne(k, +id).catch(err => toast('Could not export: ' + err.message, 5000)); }, true);
+/* ---------- Open any InkForge file ----------
+   The top strip's Open file button (or a file dropped on the app): reads any InkForge file, says what it is, where and
+   when it came from and what's in it, without changing anything. From there, Import runs that section's own import
+   (with its preview of what's new, changed or already here), or Go to opens the section. */
+const INK_ICON = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h4"/></svg>';
+const inkPx = (d, ext) => d ? `data:image/${ext === 'png' ? 'png' : ext === 'svg' ? 'svg+xml' : ext === 'webp' ? 'webp' : 'jpeg'};base64,${d}` : '';
+const inkRefPx = (media, ref) => ref && media?.[ref] ? inkPx(media[ref], String(ref).split('.').pop()) : '';
+const INK_KINDS = {
+  clients: { label: 'Clients', key: 'clients', go: 'clients', imp: (P) => cxImport(P), name: (x) => `${x.first_name || ''} ${x.last_name || ''}`.trim() || 'No name', sub: (x) => [x.phone, x.email, x.category].filter(Boolean).join(' \u00b7 ') },
+  bookings: { label: 'Bookings', key: 'bookings', go: 'book', imp: (P) => bkImport(P), name: (x) => x.name || 'No client', sub: (x) => [fmtDay(String(x.start_at).slice(0, 10)) + ' ' + fmtTime(x.start_at), kindLabel(x), x.description].filter(Boolean).join(' \u00b7 '), pic: (x) => inkPx(x.photos?.[0]?.data, String(x.photos?.[0]?.ref || '').split('.').pop()) },
+  stock: { label: 'Tattoo stock', key: 'items', go: 'inventory', imp: (P) => ivWith(IVS_TAT, () => ivImport(P)), name: (x) => x.name, sub: (x) => [x.category, x.qty != null ? `${fmtQty(+x.qty)} ${x.unit || ''}`.trim() : ''].filter(Boolean).join(' \u00b7 '), pic: (x, P) => inkRefPx(P.media, x.photo_ref) },
+  pcstock: { label: 'Piercing stock', key: 'items', go: 'pc-stock', imp: (P) => ivWith(IVS_PC, () => ivImport(P)), name: (x) => x.name, sub: (x) => [x.category, x.gauge, x.qty != null ? `${fmtQty(+x.qty)} ${x.unit || ''}`.trim() : ''].filter(Boolean).join(' \u00b7 '), pic: (x, P) => inkRefPx(P.media, x.photo_ref) },
+  rules: { label: 'Rules', key: 'rules', go: 'rules', imp: (P) => rxImport(P), name: (x) => x.title, sub: (x) => x.category || '' },
+  portfolio: { label: 'Portfolio', key: 'items', go: 'portfolio', imp: (P) => pxImport(P), name: (x) => x.title || 'Untitled', sub: (x) => [PF_KIND[x.kind], x.placement, `${x.photos?.length || 0} photo${x.photos?.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 '), pic: (x) => inkPx(x.photos?.[0]?.thumb || x.photos?.[0]?.data, x.photos?.[0]?.text || x.photos?.[0]?.ext) },
+  quotes: { label: 'Quotes', key: 'quotes', go: 'quotes', imp: (P) => qxImport(P), name: (x) => x.client_name || 'No name', sub: (x) => [x.summary, x.total != null ? money(+x.total) : ''].filter(Boolean).join(' \u00b7 ') },
+  forms: { label: 'Forms', key: 'forms', go: 'forms', imp: (P) => fxImport(P), name: (x) => x.name, sub: () => 'Form' },
+  designs: { label: 'Designs', key: 'designs', go: 'designs', imp: (P) => dzImportMany(P), name: (x) => x.name || 'Untitled', sub: (x) => DZ_KINDS[x.kind]?.label || x.kind || '', pic: (x) => x.thumb ? inkPx(x.thumb, 'png') : '' },
+  design: { label: 'Design', one: true, go: 'designs', imp: (P) => dzImportMany(P), name: (x) => x.name || 'Untitled', sub: (x) => DZ_KINDS[x.kind]?.label || x.kind || '' },
+  pieces: { label: 'Simulator pieces', key: 'pieces', go: 'tattoo', imp: (P) => txImport(P), name: (x) => x.row?.name || 'Untitled piece', sub: (x) => x.row ? `${+x.row.w_cm} \u00d7 ${+x.row.h_cm} cm` : '', pic: (x) => inkRefPx(x.media, x.row?.thumb_ref) },
+  reels: { label: 'Reels', key: 'reels', go: 'reels', imp: (P) => rlImport(P), name: (x) => x.name || 'Untitled reel', sub: (x) => { try { const n = JSON.parse(x.doc || '{}').clips?.length || 0; return `${n} clip${n === 1 ? '' : 's'}`; } catch { return ''; } }, pic: (x) => inkRefPx(x.media, x.thumb) },
+  'pos-products': { label: 'Products and recipes', key: 'items', go: 'pos-products', imp: (P) => posImport(P), name: (x) => x.name, sub: (x) => [x.price != null ? posMoney(x.price) : '', `${x.parts?.length || 0} item${x.parts?.length === 1 ? '' : 's'} in the recipe`, x.active ? '' : 'costing only'].filter(Boolean).join(' \u00b7 '), pic: (x, P) => inkRefPx(P.media, x.photo_ref) },
+  transfer: { label: 'Vouchers and rewards for another artist', key: 'items', go: 'vouchers', imp: (P, f) => xferImport(f), name: (x) => `${x.pc ? 'Piercing ' : ''}${x.type === 'voucher' ? 'voucher' : 'reward'}${x.row?.code ? ' ' + x.row.code : ''}`, sub: (x) => [x.client ? `${x.client.first_name || ''} ${x.client.last_name || ''}`.trim() : '', x.row?.amount != null ? money(+x.row.amount) : ''].filter(Boolean).join(' \u00b7 ') },
+  vouchers: { label: 'Voucher program', settings: true, go: 'vouchers', imp: (P) => vouImport(P) },
+  loyalty: { label: 'Loyalty program', settings: true, go: 'loyalty', imp: (P) => loyImport(P) },
+  settings: { label: 'Settings', settings: true, go: 'settings', imp: (P, f) => setxImport(f) },
+  quotecal: { label: 'Quote calibration', settings: true, go: 'quote-cal', imp: (P, f) => qcImport(f) },
+  palette: { label: 'Ink palette', settings: true, go: 'tattoo' } };
+/* What a file is: { k, P } for a section file, { k: 'backup', bytes } for a workspace or backup, or { bad } */
+async function inkWhat(f) {
+  const head = new TextDecoder().decode(new Uint8Array(await f.slice(0, 16).arrayBuffer()));
+  if (head.startsWith('SQLite format 3') || head.startsWith(BACKUP_MAGIC)) return { k: 'backup', bytes: new Uint8Array(await f.arrayBuffer()) };
+  let P = null; try { P = JSON.parse(await f.text()); } catch { return { bad: 'It isn\u2019t a file InkForge can read: it\u2019s not a workspace, backup or section file.' }; }
+  if (!P || typeof P !== 'object') return { bad: 'The file is empty or not an InkForge file.' };
+  if (P.inkforge === 'stock' || P.inkforge === 'pcstock') return { k: P.inkforge, P };
+  if (P.inkforge && INK_KINDS[P.inkforge]) return { k: P.inkforge, P };
+  if (P.app === 'InkForge' && P.kind === 'settings') return { k: 'settings', P };
+  if (P.inkforge_quote_calibration) return { k: 'quotecal', P };
+  if (P.inkforge_palette) return { k: 'palette', P };
+  return { bad: P.inkforge ? `It says it\u2019s an InkForge \u201c${P.inkforge}\u201d file, a kind this version doesn\u2019t know. Update InkForge, then try again.` : 'It\u2019s a data file, but not one made by InkForge.' };
+}
+/* Whether each item is already here: by where it came from (the same file brought in before) or by its name. A
+   rough look, to help choose; the section's own import decides exactly. */
+const inkLow = (s) => String(s || '').trim().toLowerCase();
+const INK_HERE = { clients: ["SELECT src_uid AS a, lower(trim(coalesce(first_name,'') || ' ' || coalesce(last_name,''))) AS b FROM clients", (x) => [x.uid, inkLow(`${x.first_name || ''} ${x.last_name || ''}`)]],
+  bookings: ['SELECT src_uid AS a, start_at AS b FROM bookings', (x) => [x.uid, x.start_at]],
+  stock: ['SELECT src_uid AS a, lower(trim(name)) AS b FROM inventory_items', (x) => [x.uid, inkLow(x.name)]], pcstock: ['SELECT src_uid AS a, lower(trim(name)) AS b FROM pc_items', (x) => [x.uid, inkLow(x.name)]],
+  rules: ['SELECT NULL AS a, lower(trim(title)) AS b FROM rules', (x) => [null, inkLow(x.title)]], portfolio: ['SELECT NULL AS a, lower(trim(title)) AS b FROM portfolio_items', (x) => [null, inkLow(x.title)]],
+  quotes: ["SELECT NULL AS a, lower(trim(coalesce(client_name,''))) || '|' || coalesce(total,'') AS b FROM quotes", (x) => [null, inkLow(x.client_name) + '|' + (x.total ?? '')]],
+  forms: ["SELECT NULL AS a, lower(trim(name)) AS b FROM designs WHERE kind = 'form'", (x) => [null, inkLow(x.name)]], designs: ['SELECT NULL AS a, lower(trim(name)) AS b FROM designs', (x) => [null, inkLow(x.name)]],
+  design: ['SELECT NULL AS a, lower(trim(name)) AS b FROM designs', (x) => [null, inkLow(x.name)]], pieces: ['SELECT NULL AS a, lower(trim(name)) AS b FROM tattoo_pieces', (x) => [null, inkLow(x.row?.name)]],
+  reels: ['SELECT NULL AS a, lower(trim(name)) AS b FROM reels', (x) => [null, inkLow(x.name)]], 'pos-products': ['SELECT NULL AS a, lower(trim(name)) AS b FROM pos_products', (x) => [null, inkLow(x.name)]] };
+async function inkHere(k) { const H = INK_HERE[k]; if (!H) return null; const rows = await DB.all(H[0]).catch(() => []), A = new Set(rows.map(r => r.a).filter(Boolean)), B = new Set(rows.map(r => r.b).filter(Boolean));
+  return (x) => { const [a, b] = H[1](x); return (a && A.has(a)) || (b && B.has(b)); }; }
+async function inkOpen(file) {
+  const f = file || await xPickFile('.inkforge,.inkclients,.inkbookings,.inkstock,.inkrules,.inkportfolio,.inkquotes,.inkforms,.inkdesigns,.inkdesign,.inkpieces,.inkreels,.inkpos,.inktransfer,.inkvouchers,.inkloyalty,.inksettings,.inkpalette,.json,.sqlite,.db'); if (!f) return;
+  toast('Reading\u2026', 3000); let W; try { W = await inkWhat(f); } catch (err) { W = { bad: 'It couldn\u2019t be read: ' + err.message }; }
+  const size = f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', K = INK_KINDS[W.k] || {}, P = W.P || {};
+  const fact = (k, v) => v ? `<div class="ink-f"><span>${k}</span><b>${v}</b></div>` : '';
+  let facts = '', list = '', note = '', acts = '', title = K.label || 'File';
+  const mine = P.ws?.uid && P.ws.uid === await wsUid();
+  if (W.bad) { title = 'Not something to open'; note = `<p class="muted">${esc(W.bad)}</p>`; }
+  else if (W.k === 'backup') {
+    let B, T = {}; try { B = parseBackup(W.bytes.slice()); T = await DB.peek(B.db.slice()); } catch (err) { title = 'Not something to open'; note = `<p class="muted">${esc(err.message)}</p>`; }
+    if (B) { title = 'Workspace or backup'; const set = Object.fromEntries((T.settings || []).map(r => [r.key, r.value])), n = (t) => (T[t] || []).length;
+      facts = fact('Workspace', esc(B.name || set.studio_name || set.artist_name || f.name)) + fact('Artist', esc(set.artist_name || '')) + fact('Studio', esc(set.studio_name || '')) + fact('Photos and files', String(B.media.size)) + fact('Size', size)
+        + (set.ws_uid && set.ws_uid === await wsUid() ? fact('Note', 'A copy of this workspace') : '');
+      const rows = [['Clients', n('clients')], ['Bookings', n('bookings')], ['Portfolio pieces', n('portfolio_items')], ['Designs and forms', n('designs')], ['Tattoo stock', n('inventory_items')], ['Piercing stock', n('pc_items')], ['Quotes', n('quotes')], ['Rules', n('rules')], ['Products', n('pos_products')], ['Till sales', n('pos_sales')], ['Vouchers', n('vouchers') + n('pc_vouchers')], ['Loyalty rewards', n('loyalty_rewards') + n('pc_loyalty_rewards')], ['Simulator pieces', n('tattoo_pieces')], ['Reels', n('reels')]].filter(r => r[1]);
+      list = rows.length ? `<div class="ink-grid">${rows.map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>` : '<p class="muted">It\u2019s empty.</p>';
+      note = '<p class="muted ink-n">Merge brings in the sections you pick and skips what you already have. To open it as a workspace of its own, use Open file\u2026 on the choose-workspace screen.</p>';
+      acts = '<button class="btn primary" data-io="merge">Merge into this workspace\u2026</button>'; } }
+  else {
+    const items = K.one ? [P] : K.key ? P[K.key] || [] : [];
+    facts = fact('From', esc(P.ws?.name || P.from || P.studio || '')) + fact('Saved', P.at || P.made ? esc(fmtDay(ymd(new Date(P.at || P.made)))) : '') + fact('In it', K.settings ? '' : `${items.length} ${items.length === 1 ? 'item' : 'items'}`)
+      + fact('Size', size) + fact('File version', P.v ? String(P.v) + (P.build ? ` (build ${esc(String(P.build))})` : '') : '');
+    if (mine) note = '<p class="muted ink-n">This came from this workspace, so importing it changes nothing.</p>';
+    if (K.settings) { const g = W.k === 'settings' ? SETX_GROUPS.filter(x => P.groups?.[x[0]]).map(x => x[1]) : W.k === 'palette' ? [`${P.caps?.length || 0} inks in \u201c${esc(P.name || 'palette')}\u201d`] : W.k === 'quotecal' ? ['Rates, speeds, colour, pain, placements, styles, cover-ups and lettering'] : W.k === 'loyalty' ? ['The program\u2019s rewards and tiers, terms, message, guide' + (Object.keys(P.cards || {}).length ? ' and card designs' : '')] : ['The voucher rules, terms, message and guide' + (Object.keys(P.cards || {}).length ? ' and card designs' : '')];
+      list = `<div class="ink-list">${g.map(s => `<div class="ink-r"><span class="ink-ic">${INK_ICON}</span><span class="ink-t"><b>${esc(s)}</b></span></div>`).join('')}</div>`;
+      if (W.k === 'palette') note = '<p class="muted ink-n">Load it in the simulator: Inks \u203a palettes \u203a Load.</p>'; }
+    else if (items.length) { const shown = items.slice(0, 200), here = mine ? null : await inkHere(W.k), nh = here ? items.filter(here).length : 0;
+      if (here) facts += fact('Already here', nh ? `${nh} of ${items.length}` : 'None: all new');
+      list = `<div class="ink-list">${shown.map(x => { const px = K.pic?.(x, P) || '', h = here?.(x); return `<div class="ink-r">${px ? `<img src="${px}" alt="">` : `<span class="ink-ic">${INK_ICON}</span>`}<span class="ink-t"><b>${esc(K.name(x) || '')}</b><small class="muted">${esc(K.sub?.(x, P) || '')}</small></span>${here ? `<span class="bix ${h ? '' : 'new'}">${h ? 'Here' : 'New'}</span>` : ''}</div>`; }).join('')}</div>${items.length > shown.length ? `<p class="muted">and ${items.length - shown.length} more</p>` : ''}`; }
+    else list = '<p class="muted">There\u2019s nothing in it.</p>';
+    acts = (K.imp && !mine ? `<button class="btn primary" data-io="imp">${K.settings ? 'Use it\u2026' : 'Import\u2026'}</button>` : '') + (K.go ? `<button class="btn" data-io="go">Go to ${esc(INK_SECT[W.k] || K.label)}</button>` : ''); }
+  const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card ink-card"><div class="ink-h"><span class="ink-ic big">${INK_ICON}</span><div><h2>${esc(title)}</h2><small class="muted">${esc(f.name)}</small></div></div>
+    ${facts ? `<div class="ink-facts">${facts}</div>` : ''}${list}${note}
+    <div class="row ink-acts"><button class="btn" data-io="x">Close</button><span style="flex:1"></span>${acts}</div></div>`;
+  o.onclick = async (e) => { const a = e.target.closest('[data-io]')?.dataset.io; if (!a && e.target !== o) return; o.remove(); if (!a || a === 'x') return;
+    if (a === 'merge') return openMerge(f);
+    if (a === 'go') { location.hash = K.go; return; }
+    if (a === 'imp') { try { const r = await K.imp(P, f); if (r && K.go && !K.settings) location.hash = K.go; } catch (err) { toast('Could not import: ' + err.message, 5000); } } };
+  document.body.appendChild(o); }
+const INK_SECT = { stock: 'Stock', pcstock: 'Piercing stock', 'pos-products': 'Products', transfer: 'Vouchers', designs: 'Designs', design: 'Designs', pieces: 'the simulator', quotecal: 'Quote calibration', palette: 'the simulator' };
+document.getElementById('open-btn')?.addEventListener('click', () => { if (!WS.cur) return; inkOpen().catch(err => toast('Could not open it: ' + err.message, 5000)); });
+/* a file dropped anywhere on the app, with a workspace open */
+addEventListener('dragover', (e) => { if (WS.cur && [...(e.dataTransfer?.types || [])].includes('Files') && !e.target.closest?.('input,.dz-stage,canvas,.reel')) e.preventDefault(); });
+addEventListener('drop', (e) => { const f = e.dataTransfer?.files?.[0]; if (!WS.cur || !f || e.defaultPrevented || e.target.closest?.('input,.dz-stage,canvas,.reel')) return; if (!/\.(ink[a-z]+|json|sqlite|db)$/i.test(f.name)) return; e.preventDefault(); inkOpen(f); });
 /* ---------- Where an export reads from ----------
    Every section's export is built by a xxPack(S, ...) function from a source S: this workspace (XS_LOCAL), or a backup
    being merged (xsBackup). So the backup merge goes through exactly the same exports and imports as the section buttons,
@@ -12922,7 +13019,7 @@ async function bkImport(P0) {
       return { n, c, g, same, pastN }; };
     const draw = () => { const k = counts();
       o.innerHTML = `<div class="card bix-card"><h2>Import bookings</h2>
-        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(P.at.slice(0, 10)))}. ${P.bookings.length} booking${P.bookings.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}.</p>
+        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(ymd(new Date(P.at))))}. ${P.bookings.length} booking${P.bookings.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}.</p>
         <div class="bix-opts">
           <div class="field"><span class="lbl">Add them</span><div class="seg" data-bim><button data-v="full" class="${st.ghost ? '' : 'on'}" data-tip="Like your own: in the calendar, stats and openings">For real</button><button data-v="ghost" class="${st.ghost ? 'on' : ''}" data-tip="Shown in the calendar for reference only: not in stats or openings, and read-only">As ghosts</button></div></div>
           ${k.pastN ? `<label class="toggle"><input type="checkbox" data-bipast ${st.past ? 'checked' : ''}><span>Add ${k.pastN} past booking${k.pastN === 1 ? '' : 's'} too</span></label>` : ''}
@@ -12961,7 +13058,8 @@ async function bkImport(P0) {
   for (const g of gone) if (!st.skip.has(g.h.src_uid)) ops.push({ sql: 'DELETE FROM bookings WHERE id = ?', params: [g.h.id] });
   if (ops.length) await DB.tx(ops);
   if (!st.ghost) Gcal.soon();
-  toast(`Imported: ${ops.length} change${ops.length === 1 ? '' : 's'} made.`, 3000);
+  { const c = (re) => ops.filter(o => re.test(o.sql)).length, ad = c(/^INSERT INTO bookings/), up = c(/^UPDATE bookings/), dl = c(/^DELETE FROM bookings/), ph = c(/^INSERT INTO booking_photos/);
+    toast('Imported: ' + ([ad && `${ad} added`, up && `${up} updated`, dl && `${dl} removed`].filter(Boolean).join(', ') || 'nothing changed') + (ph ? ` (${ph} photo${ph === 1 ? '' : 's'})` : '') + '.', 3200); }
   return ops.length;
 }
 /* ---------- Moving clients between workspaces ----------
@@ -13021,7 +13119,7 @@ async function cxImport(P0) {
       return { n: n('new'), c: n('changed'), m: n('match'), g: gone.filter(i => !st.skip.has(i.h.src_uid)).length, same: items.filter(i => i.st === 'same').length }; };
     const draw = () => { const k = counts();
       o.innerHTML = `<div class="card bix-card"><h2>Import clients</h2>
-        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(P.at.slice(0, 10)))}. ${P.clients.length} client${P.clients.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}${P.med ? ', with medical notes' : ''}.</p>
+        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(ymd(new Date(P.at))))}. ${P.clients.length} client${P.clients.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}${P.med ? ', with medical notes' : ''}.</p>
         <div class="bix-opts">
           <label class="toggle"><input type="checkbox" data-cxtag ${st.tagOn ? 'checked' : ''}><span>Tag them</span></label>
           ${st.tagOn ? `<input class="in" data-cxtagn value="${esc(st.tag)}" placeholder="Artist's name" style="max-width:180px"><span class="ink-dots">${BK_TAG_COLS.map(c => `<button class="ink ${st.col === c ? 'on' : ''}" data-cxcol="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</span>` : ''}
@@ -13148,7 +13246,7 @@ async function ivImport(P0) {
       return { n: n('new'), c: n('changed'), m: n('match'), g: gone.filter(i => !st.skip.has(i.h.src_uid)).length, same: items.filter(i => i.st === 'same').length }; };
     const draw = () => { const k = counts();
       o.innerHTML = `<div class="card bix-card"><h2>Import stock</h2>
-        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(P.at.slice(0, 10)))}. ${P.items.length} item${P.items.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}${P.qty ? '' : ', without counts'}${P.cost ? '' : ', without costs'}.</p>
+        <p class="muted" style="margin-top:0">From <b>${esc(P.ws.name)}</b>, saved ${esc(fmtDay(ymd(new Date(P.at))))}. ${P.items.length} item${P.items.length === 1 ? '' : 's'} in the file${k.same ? `, ${k.same} already here and the same` : ''}${P.qty ? '' : ', without counts'}${P.cost ? '' : ', without costs'}.</p>
         <div class="bix-opts">
           <label class="toggle"><input type="checkbox" data-ivtag ${st.tagOn ? 'checked' : ''}><span>Tag them</span></label>
           ${st.tagOn ? `<input class="in" data-ivtagn value="${esc(st.tag)}" placeholder="Artist's name" style="max-width:180px"><span class="ink-dots">${BK_TAG_COLS.map(c => `<button class="ink ${st.col === c ? 'on' : ''}" data-ivcol="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</span>` : ''}
@@ -13292,17 +13390,20 @@ async function pxImport(P0) {
   const L = await xLoad(P0, '.inkportfolio,application/json', 'portfolio', 'items', PX_V, 'portfolio'); if (!L) return 0; const { P } = L;
   const b64 = (d, ext) => new Blob([Uint8Array.from(atob(d), c => c.charCodeAt(0))], { type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : 'image/jpeg' });
   const hashOf = async (blob, ext) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('') + '.' + ext;
-  const refs = new Map((await DB.all('SELECT x.photo_ref, p.* FROM portfolio_photos x JOIN portfolio_items p ON p.id = x.item_id')).map(r => [r.photo_ref, r]));
-  const items = [];
+  /* a piece here is found by its photo; when several share that photo, the one most like the file's, each used once */
+  const refs = new Map(); for (const r of await DB.all('SELECT x.photo_ref, p.* FROM portfolio_photos x JOIN portfolio_items p ON p.id = x.item_id')) { const L = refs.get(r.photo_ref) || []; if (!L.some(o => o.id === r.id)) L.push(r); refs.set(r.photo_ref, L); }
+  const items = [], used = new Set();
   for (const [i, x] of P.items.entries()) {
     if (!PF_KIND[x.kind]) continue;
-    const first = x.photos?.[0], ref = first ? await hashOf(b64(first.data, first.ext), first.ext) : null, h = ref && refs.get(ref);
+    const first = x.photos?.[0], ref = first ? await hashOf(b64(first.data, first.ext), first.ext) : null;
+    const h = ref ? (refs.get(ref) || []).filter(o => !used.has(o.id)).map(o => [o, PX_FIELDS.filter(k => pxNorm(k, o[k]) !== pxNorm(k, x[k])).length]).sort((a, b) => a[1] - b[1])[0]?.[0] : null;
+    if (h) used.add(h.id);
     const diff = h ? PX_FIELDS.filter(k => pxNorm(k, h[k]) !== pxNorm(k, x[k])) : [];
     items.push({ k: 'p' + i, x, h, st: !h ? 'new' : diff.length ? 'changed' : 'same', diff, prev: first ? `data:image/${first.text || first.ext};base64,${first.thumb || first.data}` : '' });
   }
   const same = items.filter(i => i.st === 'same').length;
   const pic = (i) => i.prev ? `<img src="${i.prev}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px">` : '';
-  const skip = await xPreview('Import portfolio', `From <b>${esc(P.ws?.name || 'another workspace')}</b>, saved ${esc(fmtDay(String(P.at || '').slice(0, 10)))}. ${P.items.length} piece${P.items.length === 1 ? '' : 's'} in the file${same ? `, ${same} already here and the same` : ''}.`,
+  const skip = await xPreview('Import portfolio', `From <b>${esc(P.ws?.name || 'another workspace')}</b>, saved ${esc(fmtDay(P.at ? ymd(new Date(P.at)) : ''))}. ${P.items.length} piece${P.items.length === 1 ? '' : 's'} in the file${same ? `, ${same} already here and the same` : ''}.`,
     () => items.filter(i => i.st !== 'same').map(i => [i.k, i.st === 'new' ? '<span class="bix new">New</span>' : '<span class="bix chg">Changed</span>',
       `${pic(i)}<b>${esc(i.x.title || 'Untitled')}</b>`, i.st === 'new' ? esc([PF_KIND[i.x.kind], i.x.placement, `${i.x.photos?.length || 0} photo${i.x.photos?.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '))
         : i.diff.map(d => `<div class="bix-d"><b>${PX_LABEL[d]}:</b> <s>${esc(pxNorm(d, i.h[d]) || '—')}</s> → ${esc(pxNorm(d, i.x[d]) || '—')}</div>`).join('')]), ['What', 'Piece', 'Details']);
@@ -13452,7 +13553,7 @@ async function txImport(P0) {
   let n = 0;
   toast('Importing…', 60000);
   for (const i of items) { if (i.st === 'same' || skip.has(i.k)) continue;
-    const row = JSON.parse(await xUnpackMedia(i.x.media, JSON.stringify(i.r))), K = Object.keys(row).filter(k => cols.has(k) && !TX_SKIP.has(k) && (k !== 'created_at' || i.st === 'new'));
+    const row = JSON.parse(await xUnpackMedia(i.x.media, JSON.stringify(i.r))), K = Object.keys(row).filter(k => cols.has(k) && (k === 'created_at' ? i.st === 'new' : !TX_SKIP.has(k)));   /* a new one keeps its made date: that's how it's known again */
     if (i.st === 'new') await DB.run(`INSERT INTO tattoo_pieces (${K.join(', ')}) VALUES (${K.map(() => '?').join(', ')})`, K.map(k => row[k]));
     else await DB.run(`UPDATE tattoo_pieces SET ${K.map(k => k + ' = ?').join(', ')}, updated_at = datetime('now') WHERE id = ?`, [...K.map(k => row[k]), i.h.id]);
     n++; }
@@ -13616,6 +13717,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 646, when: '2026-12-04T16:00', added: [
+    'Open a file: the folder at the top (or drop a file on the app) shows what any InkForge file holds, who it’s from and when, marks each item New or already here, then imports it or opens its section.',
+    'Imports between workspaces: portfolio pieces sharing a photo are matched correctly, simulator pieces and identical products aren’t brought in twice, and saved dates show your own day.'],
+    test: 'Tap the folder at the top and pick any InkForge file: it should show what’s in it without importing. Import a pieces file twice: the second time should say already here and the same.' },
   { build: 645, when: '2026-12-04T14:00', added: [
     'Deleting is cleaner: a photo still used somewhere else (a design, a product, a stock item) is never removed with the thing you deleted, and files, folders and favourites left by deleted work are tidied away a few seconds after a workspace opens.',
     'Forms can be deleted from their card in Forms, past stock takes from the stock list, and vouchers and loyalty rewards in Deleted can now be deleted for good.'],
@@ -14918,12 +15023,18 @@ async function posImport(P0) {
   const nm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const have = new Map((await DB.all('SELECT id, name FROM pos_products')).map(r => [nm(r.name), r]));
   const stock = { inv: new Map((await DB.all('SELECT id, name FROM inventory_items')).map(r => [nm(r.name), r.id])), pc: new Map((await DB.all('SELECT id, name FROM pc_items')).map(r => [nm(r.name), r.id])) };
-  const items = P.items.filter(x => nm(x.name)).map(x => ({ x, h: have.get(nm(x.name)) || null, miss: (x.parts || []).filter(r => !stock[r.src === 'pc' ? 'pc' : 'inv'].get(nm(r.name))) }));
+  /* one already here with the same price, markup, notes and recipe is the same product: not offered again */
+  const mineP = new Map((await posProducts()).map(p => [p.id, p])), num = (v) => v == null || v === '' ? '' : String(+v);
+  const sig = (p, parts) => [num(p.price), num(p.markup), +!!p.active, String(p.notes || '').trim(), String(p.category || '').trim(), parts.map(r => nm(r.name) + '*' + num(r.qty)).sort().join(',')].join('|');
+  const all = P.items.filter(x => nm(x.name)).map(x => { const h = have.get(nm(x.name)) || null, m = h && mineP.get(h.id);
+    return { x, h, same: !!m && sig(m, m.parts.map(r => ({ name: r.live_name || r.name, qty: r.qty }))) === sig(x, x.parts || []), miss: (x.parts || []).filter(r => !stock[r.src === 'pc' ? 'pc' : 'inv'].get(nm(r.name))) }; });
+  const items = all.filter(i => !i.same), sameN = all.length - items.length;
+  if (!items.length) { toast(`Nothing to import: all ${sameN} product${sameN === 1 ? ' is' : 's are'} already here and the same.`, 3500); return 0; }
   const st = { skip: new Set(items.filter(i => i.h).map(i => i.x.uid)), add: true };   /* ones already here start unticked */
   const ok = await new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
     const draw = () => { const n = items.filter(i => !st.skip.has(i.x.uid)), miss = new Set(n.flatMap(i => i.miss.map(r => nm(r.name))));
       o.innerHTML = `<div class="card bix-card"><h2>Import products</h2>
-        <p class="muted" style="margin-top:0">From <b>${esc(P.ws?.name || 'another workspace')}</b>, saved ${esc(fmtDay(String(P.at || '').slice(0, 10)))}. ${P.items.length} product${P.items.length === 1 ? '' : 's'} in the file.</p>
+        <p class="muted" style="margin-top:0">From <b>${esc(P.ws?.name || 'another workspace')}</b>, saved ${esc(fmtDay(P.at ? ymd(new Date(P.at)) : ''))}. ${P.items.length} product${P.items.length === 1 ? '' : 's'} in the file${sameN ? `, ${sameN} already here and the same` : ''}.</p>
         <div class="bkt-scroll" style="max-height:44vh"><table class="bkt"><thead><tr><th class="c-done"></th><th>What</th><th>Product</th><th>Recipe</th></tr></thead><tbody>${items.map(i => `<tr>
           <td class="c-done"><input type="checkbox" data-pik="${esc(i.x.uid)}" ${st.skip.has(i.x.uid) ? '' : 'checked'}></td>
           <td class="nw">${i.h ? '<span class="bix chg">Already here</span>' : '<span class="bix new">New</span>'}</td>
