@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 618;
+const APP_BUILD = 619;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13405,6 +13405,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 619, when: '2026-12-04T02:00', added: [
+    'NFC tag page: the steps are numbered properly. On iPhone, iPad and computers it goes straight to printing a QR code; on Android, writing to a tag comes first, then the QR code.',
+    'On an Android phone whose browser can’t write tags, it now says to open InkForge in Chrome, and the link to the tag settings is easier to see.'],
+    test: 'Open the tag button in Stock on your phone: the steps should read 1, 2, then Or print a QR code.' },
   { build: 618, when: '2026-12-04T01:30', added: [
     'Scan: the phone’s Back button now closes the scan window and turns the camera off, and leaving the page does too.',
     'Scan with the phone on its side: the camera view now fits the screen.'],
@@ -14627,14 +14631,14 @@ async function tagDraw(kind) {
       ${TagSet.pw() ? `<label class="toggle" style="margin-top:8px"><input type="checkbox" id="tag-pw" ${TAGP.p ? 'checked' : ''}><span>Needs the tag password to open</span></label>` : '<p class="muted tag-note">To protect a tag with a password, set one in <a href="#tags">Settings \u203a NFC tags and QR codes</a>.</p>'}
     </div>
     <div class="tag-out">
-      <div class="card tag-nfc ${nfcOk ? '' : 'off'}">
+      ${dev === 'android' ? `<div class="card tag-nfc ${nfcOk ? '' : 'off'}">
         <div class="lbl" style="margin-top:0">2. Write to an NFC tag</div>
         <button class="btn primary" data-tag="write" ${nfcOk ? '' : 'disabled'}>Write to tag</button>
         <button class="btn" data-tag="read" ${nfcOk ? '' : 'disabled'}>Read a tag</button>
-        <p class="muted tag-note" id="tag-nfcmsg">${nfcOk ? `Press Write, then hold the tag to the back of the phone. This one needs about ${bytes} bytes: ${bytes <= 137 ? 'fits any sticker, even a small NTAG213.' : bytes <= 496 ? 'too big for a small NTAG213 (about 137), fine on an NTAG215 or NTAG216.' : bytes <= 868 ? 'needs an NTAG216 (about 870).' : 'too much for a tag: fill in less, or use the QR code.'} The chip type is usually on the pack.` : 'Only on Android, in Chrome.'}</p>
-      </div>
+        <p class="muted tag-note" id="tag-nfcmsg">${nfcOk ? `Press Write, then hold the tag to the back of the phone. This one needs about ${bytes} bytes: ${bytes <= 137 ? 'fits any sticker, even a small NTAG213.' : bytes <= 496 ? 'too big for a small NTAG213 (about 137), fine on an NTAG215 or NTAG216.' : bytes <= 868 ? 'needs an NTAG216 (about 870).' : 'too much for a tag: fill in less, or use the QR code.'} The chip type is usually on the pack.` : 'This browser can’t write NFC tags: open InkForge in Chrome.'}</p>
+      </div>` : ''}
       <div class="card tag-qr">
-        <div class="lbl" style="margin-top:0">${nfcOk ? 'Or print' : '2. Print'} a QR code</div>
+        <div class="lbl" style="margin-top:0">${dev === 'android' ? 'Or print' : '2. Print'} a QR code</div>
         <div class="tag-qrbox"><canvas id="tag-qrc"></canvas></div>
         <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" data-tag="qrpng">Save PNG</button><button class="btn" data-tag="qrprint">Print</button><button class="btn" data-tag="copy">Copy link</button></div>
       </div>
