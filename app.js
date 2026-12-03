@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 612;
+const APP_BUILD = 613;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13397,6 +13397,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 613, when: '2026-12-03T21:00', added: [
+    'NFC tags: shortcuts are now about half the size, so a simple one fits even a small NTAG213 sticker. Tags written before still work.',
+    'The tag page shows how many bytes this tag needs and which sticker types it fits (NTAG213, 215 or 216).',
+    'If a write doesn’t finish, the message now says why: hold the tag still for about 2 seconds, or the sticker is too small for what’s on it.'],
+    test: 'In Stock, tap the tag button, choose a name and category, press Done and check the size note says it fits an NTAG213. Write it to your blank sticker, holding it still, then scan it.' },
   { build: 612, when: '2026-12-03T20:00', added: [
     'NFC tags and QR codes: a new tag button beside the table button in Stock, Piercing stock and Quotes. It makes a shortcut that opens the new item screen or the quote calculator with details already filled in.',
     'Choose what it fills in on the real screen, then write it to an NFC sticker (Chrome on Android) or print its QR code (any phone). Scan it, add the rest and save.',
@@ -14414,8 +14419,16 @@ const TAG_QZ = ['title', 'job', 'jobLvl', 'place', 'side', 'w', 'h', 'sized', 'c
 const TAGP = { kind: null, name: '', v: null, lbl: {} };   /* the tag being programmed */
 let TAGM = null, TAG_FILL = null;   /* TAGM: choosing what a tag fills in, on the real screen; TAG_FILL: a scanned tag waiting for its screen */
 const tagEnc = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const tagDec = (s) => { try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch { return null; } };
-const tagUrl = (o) => location.origin + location.pathname + '#t/' + tagEnc(o);
+/* The short form, to fit the smallest stickers (an NTAG213 holds about 137 bytes): #t/<kind letter>?field=value&...,
+   with _n the tag's name. The longer base64 form (build 612) is still read. */
+const TAG_K1 = { stock: 's', pcstock: 'p', quote: 'q' };
+const tagShort = (o) => '#t/' + TAG_K1[o.k] + (o.n || Object.keys(o.v || {}).length ? '?' + new URLSearchParams([...(o.n ? [['_n', o.n]] : []), ...Object.entries(o.v || {}).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, v]) => [k, v === true ? '1' : v === false ? '0' : String(v)])]).toString().replace(/\+/g, '%20') : '');
+const tagDec = (s) => { const m = /^([spq])(?:\?(.*))?$/.exec(s); if (m) { const k = Object.keys(TAG_K1).find(x => TAG_K1[x] === m[1]), v = {}; let n = '';
+    for (const [a, b] of new URLSearchParams(m[2] || '')) { if (a === '_n') { n = b; continue; } v[a] = k !== 'quote' ? b : a === 'lettering' ? b === '1' : /^-?\d+(\.\d+)?$/.test(b) && a !== 'title' && a !== 'text' ? +b : b; }
+    if (k === 'quote') { if (v.w || v.h) v.sized = true; if (v.detail !== undefined) v.detailSet = true; if (v.style) v.styleSet = true; }
+    return { k, ...(n ? { n } : {}), v }; }
+  try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); } catch { return null; } };
+const tagUrl = (o) => location.origin + location.pathname + tagShort(o);
 const tagNfc = () => 'NDEFReader' in window;
 const tagDev = () => Settings.get('tag_dev') || (/Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|iPad/i.test(navigator.userAgent) ? 'ios' : 'pc');
 // The icon button beside each section's table button.
@@ -14471,7 +14484,7 @@ async function tagDraw(kind) {
   const el = $('#tag'); if (!el) return; const K = TAG_KINDS[kind]; if (!K) { location.hash = 'home'; return; }
   if (TAGP.kind !== kind) { TAGP.kind = kind; TAGP.v = null; TAGP.name = ''; }
   const dev = tagDev(), nfcOk = dev === 'android' && tagNfc(), v = TAGP.v, has = v && Object.keys(v).length;
-  const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 8;
+  const payload = { k: kind, ...(TAGP.name ? { n: TAGP.name } : {}), v: v || {} }, url = tagUrl(payload), bytes = new TextEncoder().encode(url).length + 6;   /* the URL record and its headers */
   const rows = has ? Object.entries(v).filter(([k]) => !/^(sized|detailSet|styleSet)$/.test(k)).map(([k, val]) => { const lab = K.form ? ($(K.form)?.elements?.[k] ? '' : '') : ''; return `<li><span>${esc(TAGP.lbl[k] || TAG_LBL[k] || k.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()))}</span><b>${esc(tagShowVal(k, val))}</b></li>`; }).join('') : '';
   el.innerHTML = `<div class="tag-page">
     <div class="card tag-what">
@@ -14500,7 +14513,7 @@ async function tagDraw(kind) {
         <div class="lbl" style="margin-top:0">2. Write to an NFC tag</div>
         <button class="btn primary" data-tag="write" ${nfcOk ? '' : 'disabled'}>Write to tag</button>
         <button class="btn" data-tag="read" ${nfcOk ? '' : 'disabled'}>Read a tag</button>
-        <p class="muted tag-note" id="tag-nfcmsg">${nfcOk ? `Press Write, then hold the tag to the back of the phone. Uses about ${bytes} bytes${bytes > 480 ? ': too much for an NTAG215 (about 500), use an NTAG216 or fill in less' : ' (an NTAG215 holds about 500)'}.` : 'Only on Android, in Chrome.'}</p>
+        <p class="muted tag-note" id="tag-nfcmsg">${nfcOk ? `Press Write, then hold the tag to the back of the phone. This one needs about ${bytes} bytes: ${bytes <= 137 ? 'fits any sticker, even a small NTAG213.' : bytes <= 496 ? 'too big for a small NTAG213 (about 137), fine on an NTAG215 or NTAG216.' : bytes <= 868 ? 'needs an NTAG216 (about 870).' : 'too much for a tag: fill in less, or use the QR code.'} The chip type is usually on the pack.` : 'Only on Android, in Chrome.'}</p>
       </div>
       <div class="card tag-qr">
         <div class="lbl" style="margin-top:0">${nfcOk ? 'Or print' : '2. Print'} a QR code</div>
@@ -14523,7 +14536,7 @@ async function tagDraw(kind) {
     if (a === 'write') { if (bytes > 860) return toast('Too much for a tag: fill in less.', 3500);
       const ac = new AbortController(); msg('Hold the tag to the back of the phone\u2026');
       try { await new NDEFReader().write({ records: [{ recordType: 'url', data: url }] }, { signal: ac.signal }); msg('Written. Scan it to try it.'); toast('Tag written.'); }
-      catch (err) { msg(err.name === 'NotAllowedError' ? 'NFC permission was refused, or NFC is off in Settings.' : err.name === 'NotSupportedError' ? 'This phone can\u2019t write NFC tags, or NFC is off.' : 'Could not write: ' + (err.message || err)); }
+      catch (err) { msg(err.name === 'NotAllowedError' ? 'NFC permission was refused, or NFC is off in Settings.' : err.name === 'NotSupportedError' ? 'This phone can\u2019t write NFC tags, or NFC is off.' : /IO|lost|timeout/i.test(err.message || '') ? `The write didn’t finish. Hold the tag flat and still against the back of the phone until it says Written (about 2 seconds).${bytes > 137 ? ` If it keeps failing, the sticker may be a small NTAG213 (about 137 bytes): this needs ${bytes}, so shorten the name or fill in less.` : ' If it keeps failing, the tag may be locked, or not a type the phone can write.'}` : 'Could not write: ' + (err.message || err)); }
       setTimeout(() => ac.abort(), 30000); return; }
     if (a === 'read') { const ac = new AbortController(), r = new NDEFReader(); msg('Hold a tag to the back of the phone\u2026');
       try { await r.scan({ signal: ac.signal }); } catch (err) { return msg('Could not start reading: ' + (err.message || err)); }
