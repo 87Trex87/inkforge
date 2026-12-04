@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 646;
+const APP_BUILD = 647;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -595,7 +595,11 @@ const MIGRATIONS = [
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      at TEXT NOT NULL DEFAULT (datetime('now')),
      product_id INTEGER REFERENCES pos_products(id) ON DELETE SET NULL,
-     name TEXT NOT NULL, qty REAL NOT NULL);`
+     name TEXT NOT NULL, qty REAL NOT NULL);`,
+  /* A tattoo or piercing rung up at the till with products: the sale line names its booking, and prev keeps how the
+     booking was before the sale marked it done and paid (JSON), so voiding the sale puts it back. */
+  `ALTER TABLE pos_sale_lines ADD COLUMN booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL;
+   ALTER TABLE pos_sale_lines ADD COLUMN prev TEXT;`
 ];
 const RULE_CATS = ['Client rules', 'Staff rules'];
 const RULES = { cat: 'all' };
@@ -2011,6 +2015,7 @@ const VIEWS = {
         <section class="fsec b-done" id="b-done"><h3>After the session<small>Final payment, follow-up and receipt</small></h3>
           <div class="row b-fate"><label class="toggle b-done-t"><input type="checkbox" name="completed" ${b.completed ? 'checked' : ''}><span>Tattoo completed</span></label>
             <label class="toggle b-can-t" data-tip="Keeps the booking on record, but out of your stats and free time"><input type="checkbox" name="cancelled" ${b.cancelled ? 'checked' : ''}><span>Cancelled</span></label></div>
+            ${typeof posOn === 'function' && posOn() && (BOOKING_KINDS[kind]?.ink || BOOKING_KINDS[kind]?.pc) ? `<button type="button" class="btn b-ring" id="b-ring" data-tip="Take payment at the till, with any products they're buying: one sale and one receipt, and this booking is marked done and paid">Ring up at the till</button>` : ''}
           <div id="b-can-in" class="b-can-in"><div class="seg" id="b-canby">${BK_CANCEL.map(([v, l]) => `<button type="button" data-cby="${v}" class="${(b.cancel_by || 'client') === v ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>
             <input type="hidden" name="cancel_by" value="${esc(b.cancel_by || 'client')}">
             <label class="field" style="margin-top:8px"><span>Reason <span class="muted">(optional)</span></span><input class="in" name="cancel_reason" value="${esc(b.cancel_reason || '')}" placeholder="Sick, forgot, family emergency\u2026"></label>
@@ -2305,6 +2310,8 @@ const VIEWS = {
         Gcal.soon(); toast(`Follow-up booked for ${fmtDay(when)}.`); fuInfo();
       };
       $('#b-receipt').onclick = async () => { const bid = await save(); if (bid) openReceipt(bid); };
+      $('#b-ring')?.addEventListener('click', async () => { if (f.elements.completed?.checked && !b.completed) { f.elements.completed.checked = false; f.elements.completed.dispatchEvent(new Event('change', { bubbles: true })); }   /* the till marks it done when it's paid */
+        const bid = await save(); if (!bid) return; Dirty.set(false); TILL.pend = bid; location.hash = 'pos-till'; });
       $('#b-pccare')?.addEventListener('click', async () => { const bid = await save(); if (!bid) return; const site = f.elements.pc_site.value.trim();
         PCC.site = PC_HEAL[site] ? site : Object.keys(PC_HEAL).find(k => k.toLowerCase() === site.toLowerCase()) || PCC.site; PCC.first = clientId ? (await DB.one('SELECT first_name FROM clients WHERE id = ?', [clientId]))?.first_name || '' : (ci.value.trim().split(' ')[0] || '');
         location.hash = 'pc-care'; });
@@ -2712,7 +2719,7 @@ const VIEWS = {
   'pos-till': {
     title: () => 'Till',
     render: () => '<div id="till"></div>',
-    mount() { tillDraw(); }
+    async mount() { if (TILL.pend) { const b = TILL.pend; TILL.pend = null; if (await tillAddBooking(b)) TILL.tab = 'b'; } tillDraw(); }   /* Ring up at the till, from a booking */
   },
   'pos-sales': {
     title: () => 'Sales',
@@ -4661,7 +4668,7 @@ const MERGE_TABLES = {
   stock_takes: { section: 'inventory' },
   stock_take_lines: { section: 'inventory', fk: { take_id: 'stock_takes', item_id: 'inventory_items' } },
   pc_items: { section: 'pcstock' }, pc_takes: { section: 'pcstock' },
-  pos_sales: { section: 'pos' }, pos_sale_lines: { section: 'pos', fk: { sale_id: 'pos_sales', product_id: 'pos_products' } },
+  pos_sales: { section: 'pos' }, pos_sale_lines: { section: 'pos', fk: { sale_id: 'pos_sales', product_id: 'pos_products', booking_id: 'bookings' } },
   pos_moves: { section: 'pos', fk: { sale_id: 'pos_sales', inv_id: 'inventory_items', pc_id: 'pc_items', prod_id: 'pos_products' } }, pos_voids: { section: 'pos', fk: { sale_id: 'pos_sales' } },
   pos_products: { section: 'pos', refs: ['photo_ref'] }, pos_parts: { section: 'pos', fk: { product_id: 'pos_products', inv_id: 'inventory_items', pc_id: 'pc_items' } },
   pos_takes: { section: 'pos' }, pos_take_lines: { section: 'pos', fk: { take_id: 'pos_takes', item_id: 'pos_products' } }, pos_makeups: { section: 'pos', fk: { product_id: 'pos_products' } },
@@ -13717,6 +13724,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 647, when: '2026-12-04T18:00', added: [
+    'Ring up a tattoo or piercing with products: + Booking on the till, or Ring up at the till on the booking. One sale and one receipt, and each booking is marked done and paid in its own stats. Voiding the sale puts the bookings back.',
+    'Till sales have a receipt (print, share or save), the till has a Price button to change a line, and POS stats and day end keep products apart from tattoos and piercings.'],
+    test: 'Open today’s tattoo booking › Ring up at the till, add a product and a piercing with + Booking, pay by card: the receipt should list all three, and both bookings should show as done and paid.' },
   { build: 646, when: '2026-12-04T16:00', added: [
     'Open a file: the folder at the top (or drop a file on the app) shows what any InkForge file holds, who it’s from and when, marks each item New or already here, then imports it or opens its section.',
     'Imports between workspaces: portfolio pieces sharing a photo are matched correctly, simulator pieces and identical products aren’t brought in twice, and saved dates show your own day.'],
@@ -15185,7 +15196,7 @@ async function tillDraw() {
         : `<div class="card muted" style="text-align:center;padding:20px">${prods.length ? 'Nothing matches.' : 'No products for sale yet. Make some in <a href="#pos-products">Products and recipes</a>, or ring up an amount with the keypad and Open item.'}</div>`}
     </section>
     <section class="till-side">
-      <div class="card till-basket">${TILL.lines.length ? TILL.lines.map((l, i) => `<button class="till-l ${i === TILL.sel ? 'on' : ''}" data-tl="${i}"><span><b>${esc(l.name)}</b><span class="muted">${+l.qty} \u00d7 ${posMoney(l.price)}</span></span><b>${posMoney(l.price * l.qty)}</b></button>`).join('')
+      <div class="card till-basket">${TILL.lines.length ? TILL.lines.map((l, i) => `<button class="till-l ${i === TILL.sel ? 'on' : ''} ${l.bid ? 'bk' : ''}" data-tl="${i}"><span><b>${esc(l.name)}</b><span class="muted">${l.bid ? 'Booking: marked done and paid with this sale' : `${+l.qty} \u00d7 ${posMoney(l.price)}`}</span></span><b>${posMoney(l.price * l.qty)}</b></button>`).join('')
         : '<p class="muted" style="margin:6px 4px">Tap a product to add it. Type a number first to add that many.</p>'}
         <div class="till-sums"><div><span>Subtotal</span><span>${posMoney(S.sub)}</span></div>
           ${S.disc ? `<div><span>Discount${TILL.disc.type === 'pct' ? ' ' + TILL.disc.val + '%' : ''} <a href="#" data-ta="nodisc">remove</a></span><span>\u2212${posMoney(S.disc)}</span></div>` : ''}
@@ -15194,12 +15205,13 @@ async function tillDraw() {
       <div class="card till-pad">
         <div class="till-key"><span class="muted">${TILL.sel >= 0 && TILL.lines[TILL.sel] ? 'Line: ' + esc(TILL.lines[TILL.sel].name) : 'Keypad'}</span><b>${esc(TILL.key) || '0'}</b></div>
         <div class="till-keys">${K.map(([k, lab]) => `<button data-tk="${k}">${lab || k}</button>`).join('')}</div>
-        <div class="till-acts"><button class="btn" data-ta="qty" ${TILL.sel >= 0 ? '' : 'disabled'}>Qty</button><button class="btn" data-ta="open">Open item</button>
+        <div class="till-acts"><button class="btn" data-ta="qty" ${TILL.sel >= 0 && !TILL.lines[TILL.sel]?.bid ? '' : 'disabled'}>Qty</button><button class="btn" data-ta="price" ${TILL.sel >= 0 ? '' : 'disabled'} data-tip="Type the amount, then Price: changes the selected line's price">Price</button><button class="btn" data-ta="open">Open item</button>
+          <button class="btn till-bkb" data-ta="book" data-tip="Ring up a tattoo or piercing booking with the rest of the sale">+ Booking</button>
           <button class="btn" data-ta="pct">% off</button><button class="btn" data-ta="amt">Amount off</button>
           <button class="btn" data-ta="clr">Clear</button><button class="btn danger" data-ta="void" ${TILL.sel >= 0 ? '' : 'disabled'}>Void line</button></div>
         <div class="till-pay"><button class="btn" data-ta="cancel" ${TILL.lines.length ? '' : 'disabled'}>Void sale</button><button class="btn primary" data-ta="pay" ${TILL.lines.length ? '' : 'disabled'}>Pay ${TILL.lines.length ? posMoney(S.total) : ''}</button></div>
       </div>
-      ${TILL.last ? `<p class="muted till-last">Last sale: ${posMoney(TILL.last.total)} ${esc(TILL.last.method)}${TILL.last.change ? ', change ' + posMoney(TILL.last.change) : ''}. <a href="#pos-sales">Sales</a></p>` : ''}
+      ${TILL.last ? `<p class="muted till-last">Last sale: ${posMoney(TILL.last.total)} ${esc(TILL.last.method)}${TILL.last.change ? ', change ' + posMoney(TILL.last.change) : ''}. <a href="#" data-trc="${TILL.last.id}">Receipt</a> \u00b7 <a href="#pos-sales">Sales</a></p>` : ''}
     </section></div>`;
   ivThumbs(el);
   const qi = $('#till-q'); qi.oninput = () => { TILL.q = qi.value; clearTimeout(tillDraw.t); tillDraw.t = setTimeout(() => tillDraw().then(() => { const x = $('#till-q'); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }), 200); };
@@ -15216,6 +15228,8 @@ async function tillDraw() {
     if (a === 'clr') { TILL.key = ''; return tillDraw(); }
     if (a === 'nodisc') { TILL.disc = null; return tillDraw(); }
     if (a === 'qty') { const l = TILL.lines[TILL.sel]; if (!l) return; if (!(v > 0)) return toast('Type how many on the keypad, then Qty.'); if (v < l.qty && !await tillVoid(l, r2(l.qty - v))) return; l.qty = v; TILL.key = ''; return tillDraw(); }
+    if (a === 'price') { const l = TILL.lines[TILL.sel]; if (!l) return; if (!(v >= 0) || TILL.key === '') return toast('Type the amount on the keypad, then Price.'); l.price = r2(v); TILL.key = ''; return tillDraw(); }
+    if (a === 'book') { const bid = await tillPickBooking(); if (bid && await tillAddBooking(bid)) { TILL.key = ''; } return tillDraw(); }
     if (a === 'open') { if (!(v > 0)) return toast('Type the price on the keypad, then Open item.'); const nm = await ask('What is it?', 'Open item'); if (nm == null) return;
       TILL.lines.push({ pid: null, name: nm.trim() || 'Open item', price: r2(v), cost: 0, qty: 1, cat: null }); TILL.sel = TILL.lines.length - 1; TILL.key = ''; return tillDraw(); }
     if (a === 'pct') { if (!(v > 0 && v <= 100)) return toast('Type the percentage (1 to 100), then % off.'); TILL.disc = { type: 'pct', val: v }; TILL.key = ''; return tillDraw(); }
@@ -15229,6 +15243,28 @@ async function tillDraw() {
   if (!tillDraw.keys) { tillDraw.keys = true; addEventListener('keydown', (e) => { if (location.hash !== '#pos-till' || e.ctrlKey || e.metaKey || e.altKey || modalTop() || e.target.closest?.('input, textarea, select')) return;
     const k = e.key === 'Backspace' ? 'bk' : /^[0-9.]$/.test(e.key) ? e.key : null; if (k) { e.preventDefault(); $(`#till [data-tk="${k}"]`)?.click(); } else if (e.key === 'Escape' && TILL.key) { TILL.key = ''; tillDraw(); }
     else if (e.key === 'Enter' && TILL.key.length >= 4 && !TILL.key.includes('.')) { e.preventDefault(); posRing(0, TILL.key); } }); } }   /* a barcode scanner types the code and presses Enter */
+/* ---------- Bookings on the till ----------
+   A tattoo or piercing rung up with products: one sale, one receipt. Its line is what's still owed (the quote, less a
+   deposit already paid), and paying marks the booking done and paid by the same method, so its own stats, pay and
+   client history count it as if it were completed from the booking. Product stats leave these lines out. */
+const tillDue = (b) => r2(Math.max(0, (+(b.quote ?? b.paid) || 0) - (b.deposit_paid ? +b.deposit || 0 : 0)));
+async function tillAddBooking(bid) { if (TILL.lines.some(l => l.bid === +bid)) { toast('That booking is already on the sale.'); return false; }
+  const b = await DB.one('SELECT b.*, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.id = ?', [bid]); if (!b) return false;
+  if (b.completed && b.paid != null && !await ask(`${bName(b)}\u2019s ${kindLabel(b).toLowerCase()} is already marked paid (${money(+b.paid)}).\n\nRing it up anyway?`)) return false;
+  TILL.lines.push({ pid: null, bid: b.id, kind: b.kind || 'tattoo', name: `${kindLabel(b)} \u00b7 ${bName(b)}${b.description ? ' \u00b7 ' + b.description : b.pc_site ? ' \u00b7 ' + b.pc_site : ''}`, price: tillDue(b), cost: 0, qty: 1, cat: kindLabel(b) });
+  TILL.sel = TILL.lines.length - 1; return true; }
+/* Which booking: today's tattoos and piercings not yet paid first, then the last two weeks'. */
+async function tillPickBooking() {
+  const from = ymd(addDays(new Date(), -14)), to = ymd(addDays(new Date(), 1)), today = ymd(new Date()), ink = Object.entries(BOOKING_KINDS).filter(([, k]) => k.ink || k.pc).map(([k]) => `'${k}'`).join(',');
+  const rows = (await DB.all(`SELECT b.*, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE coalesce(b.kind, 'tattoo') IN (${ink}) AND coalesce(b.cancelled, 0) = 0 AND coalesce(b.ghost, 0) = 0
+    AND substr(b.start_at, 1, 10) BETWEEN ? AND ? ORDER BY (substr(b.start_at, 1, 10) = ?) DESC, b.completed, b.start_at DESC`, [from, to, today])).filter(b => !TILL.lines.some(l => l.bid === b.id));
+  if (!rows.length) { toast('No tattoo or piercing bookings from the last two weeks to ring up.', 3500); return null; }
+  return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg';
+    const row = (b) => `<button class="setx-row till-bk" data-tb="${b.id}"><span class="ink-t"><b>${esc(bName(b))}</b><small class="muted">${esc([b.start_at.slice(0, 10) === today ? 'Today ' + fmtTime(b.start_at) : fmtDay(b.start_at.slice(0, 10)), kindLabel(b), b.description || b.pc_site].filter(Boolean).join(' \u00b7 '))}</small></span><span class="till-bka"><b>${posMoney(tillDue(b))}</b><small class="muted">${b.completed && b.paid != null ? 'already paid' : b.deposit_paid && +b.deposit ? 'after deposit' : 'to pay'}</small></span></button>`;
+    o.innerHTML = `<div class="card"><h2>Add a booking</h2><p class="muted" style="margin-top:0">A tattoo or piercing to ring up with the rest of the sale. Paying marks it done and paid, so it counts in its own stats.</p>
+      <div class="setx-list">${rows.map(row).join('')}</div><button class="btn" data-x style="width:100%;margin-top:12px">Cancel</button></div>`;
+    o.onclick = (e) => { const b = e.target.closest('[data-tb]'); if (b) { o.remove(); return res(+b.dataset.tb); } if (e.target.closest('[data-x]') || e.target === o) { o.remove(); res(null); } };
+    document.body.appendChild(o); }); }
 // A line coming off before payment: why, logged in pos_voids.
 async function tillVoid(l, qty) { const why = await posReason(`Void ${+qty} \u00d7 ${l.name}?`, 'Why is it coming off?'); if (!why) return false;
   await DB.run('INSERT INTO pos_voids (name, qty, amount, reason) VALUES (?, ?, ?, ?)', [l.name, qty, r2(l.price * qty), why]); return true; }
@@ -15250,6 +15286,8 @@ function tillPay() { const S = tillSums(); if (!TILL.lines.length) return; const
     const cash = /cash/i.test(m); if (cash && tend != null && tend < S.total) return toast('That\u2019s less than the total.');
     x.disabled = true; const change = cash && tend != null ? r2(tend - S.total) : null; await posSave(S, m, cash ? tend : null, change); o.remove();
     toast(change ? `Sale done. Change: ${posMoney(change)}` : 'Sale done.', 4000); tillDraw(); }; }
+/* the last sale's receipt, from the line under the till */
+document.addEventListener('click', (e) => { const r = e.target.closest?.('[data-trc]'); if (r) { e.preventDefault(); posReceipt(+r.dataset.trc); } });
 /* Making some up takes their recipe items off stock and adds them to the made-up count; breaking some up puts the
    items back. Each is logged in pos_makeups. n below 0 breaks up. */
 async function posMake(pid, n) { const p = (await posProducts()).find(x => x.id === pid); if (!p || !n) return false;
@@ -15273,17 +15311,60 @@ async function posSave(S, method, tendered, change) {
   const sid = (await DB.one('SELECT last_insert_rowid() AS id')).id;
   const pids = TILL.lines.filter(l => l.pid).map(l => +l.pid).join(',') || 0, parts = await DB.all(`SELECT * FROM pos_parts WHERE product_id IN (${pids})`);
   const made = new Map((await DB.all(`SELECT id, qty FROM pos_products WHERE made = 1 AND id IN (${pids})`)).map(r => [r.id, Math.max(0, +r.qty || 0)]));   /* made-up ones go first */
-  for (const l of TILL.lines) { await DB.run('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, l.pid, l.name, l.qty, l.price, l.cost || 0, l.cat]);
+  const shareOf = S.sub > 0 ? S.total / S.sub : 1;   /* what a line's price came to after the sale's discount (and VAT added on top) */
+  for (const l of TILL.lines.filter(l => l.bid)) { const b = await DB.one('SELECT * FROM bookings WHERE id = ?', [l.bid]); if (!b) continue;
+    const prev = JSON.stringify({ completed: b.completed, completed_at: b.completed_at, paid: b.paid, pay_method: b.pay_method, time_min: b.time_min });
+    await DB.run('INSERT INTO pos_sale_lines (sale_id, name, qty, price, cost, category, booking_id, prev) VALUES (?, ?, 1, ?, 0, ?, ?, ?)', [sid, l.name, l.price, l.cat, l.bid, prev]);
+    const paid = r2(l.price * l.qty * shareOf + (b.deposit_paid ? +b.deposit || 0 : 0));
+    await DB.run("UPDATE bookings SET completed = 1, completed_at = coalesce(completed_at, datetime('now')), paid = ?, pay_method = ?, time_min = coalesce(time_min, duration_min), updated_at = datetime('now') WHERE id = ?", [paid, method, l.bid]);
+    try { await lyWith(lyOf(b.kind || 'tattoo'), () => Loy.done(l.bid, true)); } catch {} }   /* referral rewards, as completing it from the booking does */
+  if (TILL.lines.some(l => l.bid)) Gcal.soon?.();
+  for (const l of TILL.lines.filter(l => !l.bid)) { await DB.run('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, l.pid, l.name, l.qty, l.price, l.cost || 0, l.cat]);
     const have = made.get(l.pid) || 0, k = Math.min(have, l.qty), loose = Math.round((l.qty - k) * 1000) / 1000;
     if (k > 0) { made.set(l.pid, have - k); await DB.run("UPDATE pos_products SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [k, l.pid]); await DB.run('INSERT INTO pos_moves (sale_id, prod_id, qty) VALUES (?, ?, ?)', [sid, l.pid, k]); }
     for (const p of parts.filter(x => x.product_id === l.pid)) { const q = r2(p.qty * loose * 1000) / 1000; if (!q || (!p.inv_id && !p.pc_id)) continue;
       if (p.inv_id) await DB.run("UPDATE inventory_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.inv_id]); else await DB.run("UPDATE pc_items SET qty = qty - ?, updated_at = datetime('now') WHERE id = ?", [q, p.pc_id]);
       await DB.run('INSERT INTO pos_moves (sale_id, inv_id, pc_id, qty) VALUES (?, ?, ?, ?)', [sid, p.inv_id, p.pc_id, q]); } }
   TILL.last = { id: sid, total: S.total, method, change }; Object.assign(TILL, { lines: [], sel: -1, key: '', disc: null }); return sid; }
+/* A till sale's receipt: every line (tattoo, piercing and products), the discount, VAT, total and how it was paid.
+   One page for the client and the till record; it grows to fit a long sale. */
+async function posReceiptSheet(sid, hh) {
+  const s = await DB.one('SELECT * FROM pos_sales WHERE id = ?', [sid]); if (!s) return null;
+  const lines = await DB.all('SELECT * FROM pos_sale_lines WHERE sale_id = ? ORDER BY (booking_id IS NULL), id', [sid]);
+  const bk = lines.find(l => l.booking_id) ? await DB.one('SELECT b.*, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.id = ?', [lines.find(l => l.booking_id).booking_id]) : null;
+  const { W, M, teal, ink, soft } = DOC, H = hh || DOC.H, { cv, x, font, text, wrap, header } = await docCanvas(H); await header();
+  const at = new Date(s.created_at.replace(' ', 'T') + 'Z'), ref = 'S' + ymd(at).slice(2).replace(/-/g, '') + '-' + s.id, who = bk ? bName(bk) : '';
+  text(`Thank you${bk && bFirst(bk) ? ', ' + bFirst(bk) : ''}!`, M, 370, font(96, 400, true)); text(s.status === 'void' ? 'Receipt (voided)' : 'Receipt', M, 425, font(28, 600), s.status === 'void' ? '#c0392b' : soft);
+  [['Receipt no.', ref], ['Date', fmtDay(ymd(at)) + ' ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })], who && ['Client', who]].filter(Boolean).forEach(([k, v], i) => { text(k, W - M - 440, 330 + i * 38, font(22, 600), soft); text(v, W - M, 330 + i * 38, font(24, 500), ink, 'right'); });
+  let y = 500; text('ITEM', M + 24, y + 30, font(18, 700), soft); text('AMOUNT', W - M - 24, y + 30, font(18, 700), soft, 'right'); y += 48;
+  lines.forEach((l, i) => { const nm = (+l.qty !== 1 ? `${fmtQty(+l.qty)} \u00d7 ` : '') + l.name, L = wrap(nm, font(28), W - 2 * M - 320), h = 22 + L.length * 38;
+    if (i % 2 === 0) { x.fillStyle = '#f7f4ee'; x.fillRect(M, y, W - 2 * M, h); }
+    L.forEach((ln, j) => text(ln, M + 24, y + 40 + j * 38, font(28))); text(posMoney(l.price * l.qty), W - M - 24, y + 40, font(28, 500), ink, 'right'); y += h; });
+  y += 50; const sumRow = (k, v, b) => { text(k, W - M - 420, y, font(b ? 28 : 24, b ? 700 : 500), b ? ink : soft); text(v, W - M - 24, y, font(b ? 28 : 24, b ? 700 : 500), ink, 'right'); y += 40; };
+  sumRow('Subtotal', posMoney(s.subtotal)); if (s.discount) sumRow('Discount', '\u2212' + posMoney(s.discount)); if (s.vat) sumRow(`VAT ${+s.vat_rate || ''}%${s.vat_incl ? ' (included)' : ''}`, posMoney(s.vat));
+  y += 20; x.fillStyle = '#eef8f6'; x.strokeStyle = teal; x.lineWidth = 3; x.beginPath(); x.roundRect(M, y, W - 2 * M, 150, 24); x.fill(); x.stroke();
+  text('TOTAL PAID', M + 40, y + 85, font(26, 700), soft); text(posMoney(s.total), W - M - 40, y + 102, font(88, 400, true), teal, 'right'); y += 190;
+  sumRow('Paid by', s.method || '\u2014'); if (s.tendered != null) sumRow('Cash handed over', posMoney(s.tendered)); if (s.change) sumRow('Change', posMoney(s.change));
+  if (y + 150 > H) return posReceiptSheet(sid, Math.ceil(y + 170));
+  const fy = Math.min(H - 60, Math.max(y + 80, H - 130)); x.fillStyle = teal; x.fillRect(M, fy - 50, W - 2 * M, 3);
+  text('See you next time!', M, fy, font(44, 400, true)); text(ref, W - M, fy - 4, font(20), soft, 'right'); return { cv, ref }; }
+/* Print, save or share a sale's receipt. */
+async function posReceipt(sid) { toast('Preparing\u2026', 1500); const r = await posReceiptSheet(sid); if (!r) return;
+  const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card" style="max-width:420px"><h2>Receipt ${esc(r.ref)}</h2><div class="dz-ex"><button data-rx="print"><b>Print / PDF</b><small>For the till record or to hand over</small></button><button data-rx="share"><b>Share</b><small>Send it to the client, e.g. on WhatsApp</small></button><button data-rx="save"><b>Save picture</b><small>PNG</small></button></div><button class="btn" data-rx="" style="width:100%;margin-top:10px">Close</button></div>`;
+  o.onclick = async (e) => { const b = e.target.closest('[data-rx]'); if (!b && e.target !== o) return; o.remove(); const a = b?.dataset.rx; if (!a) return;
+    if (a === 'print') return printCanvas(r.cv); const file = await canvasFile(r.cv, `receipt-${r.ref}.png`);
+    if (a === 'share') return shareFiles([file], 'Receipt ' + r.ref); return saveFiles([file]); };
+  document.body.appendChild(o); }
 // Voiding a paid sale: why, its stock put back, kept in the list marked void (never deleted).
 async function posVoidSale(id) { const s = await DB.one('SELECT * FROM pos_sales WHERE id = ?', [id]); if (!s || s.status === 'void') return false;
-  const why = await posReason(`Void sale ${posMoney(s.total)}?`, 'Its stock is put back, and it stays in the list marked as void. Why?'); if (!why) return false;
+  const hasBk = (await DB.one('SELECT count(*) AS n FROM pos_sale_lines WHERE sale_id = ? AND booking_id IS NOT NULL', [id])).n;
+  const why = await posReason(`Void sale ${posMoney(s.total)}?`, `Its stock is put back${hasBk ? `, the booking${hasBk > 1 ? 's go' : ' goes'} back to how ${hasBk > 1 ? 'they were' : 'it was'} before it was paid,` : ''} and it stays in the list marked as void. Why?`); if (!why) return false;
   for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [id])) { if (m.prod_id) await DB.run("UPDATE pos_products SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.prod_id]); else if (m.inv_id) await DB.run("UPDATE inventory_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.inv_id]); else if (m.pc_id) await DB.run("UPDATE pc_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.pc_id]); }
+  for (const l of await DB.all('SELECT * FROM pos_sale_lines WHERE sale_id = ? AND booking_id IS NOT NULL', [id])) { let p = {}; try { p = JSON.parse(l.prev || '{}'); } catch {}
+    const b = await DB.one('SELECT kind FROM bookings WHERE id = ?', [l.booking_id]); if (!b) continue;
+    await DB.run("UPDATE bookings SET completed = ?, completed_at = ?, paid = ?, pay_method = ?, time_min = ?, updated_at = datetime('now') WHERE id = ?", [p.completed ? 1 : 0, p.completed_at ?? null, p.paid ?? null, p.pay_method ?? null, p.time_min ?? null, l.booking_id]);
+    if (!p.completed) try { await lyWith(lyOf(b.kind || 'tattoo'), () => Loy.done(l.booking_id, false)); } catch {} }   /* the booking as it was before this sale */
   await DB.run("UPDATE pos_sales SET status = 'void', void_reason = ?, voided_at = datetime('now') WHERE id = ?", [why, id]);
   await DB.run('INSERT INTO pos_voids (name, qty, amount, reason, sale_id) VALUES (?, 1, ?, ?, ?)', ['Whole sale', s.total, why, id]); return true; }
 const POSS = { day: null };
@@ -15297,7 +15378,7 @@ async function posSales() {
     ${sales.length ? `<div class="pos-list">${sales.map(s => `<div class="card pos-sale ${s.status === 'void' ? 'off' : ''}"><div class="pos-rm"><b>${tm(s.created_at)} \u00b7 ${esc(s.method || '')}${s.status === 'void' ? ' \u00b7 <span class="pos-neg">Void</span>' : ''}</b>
         <span class="muted">${lines.filter(l => l.sale_id === s.id).map(l => `${+l.qty !== 1 ? +l.qty + ' \u00d7 ' : ''}${esc(l.name)}`).join(', ')}</span>
         ${s.discount ? `<span class="muted">Discount ${posMoney(s.discount)}</span>` : ''}${s.status === 'void' ? `<span class="muted">Why: ${esc(s.void_reason || '')}</span>` : ''}</div>
-        <div class="pos-rn"><b>${posMoney(s.total)}</b>${s.status === 'paid' ? `<button class="btn small" data-vs="${s.id}">Void</button>` : ''}</div></div>`).join('')}</div>` : '<div class="card muted" style="text-align:center;padding:20px">No sales on this day.</div>'}
+        <div class="pos-rn"><b>${posMoney(s.total)}</b><button class="btn small" data-trc="${s.id}">Receipt</button>${s.status === 'paid' ? `<button class="btn small" data-vs="${s.id}">Void</button>` : ''}</div></div>`).join('')}</div>` : '<div class="card muted" style="text-align:center;padding:20px">No sales on this day.</div>'}
     ${voids.length ? `<div class="mgrp" style="margin-top:14px">Voids</div><div class="card pos-vlist">${voids.map(v => `<div><span>${tm(v.at)} \u00b7 ${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${esc(v.name)}<span class="muted"> \u00b7 ${esc(v.reason || '')}</span></span><b>${posMoney(v.amount)}</b></div>`).join('')}</div>` : ''}`;
   $('#pos-day').onchange = (e) => { POSS.day = e.target.value || null; posSales(); };
   el.onclick = async (e) => { const b = e.target.closest('[data-vs]'); if (b && await posVoidSale(+b.dataset.vs)) { toast('Sale voided: its stock is back.'); posSales(); } }; }
@@ -15337,10 +15418,13 @@ async function posData(fromU, toU) {
   const pay = by(paid, s => s.method || 'Not recorded', s => +s.total);
   // products: sold quantity, takings (their share of each sale after its discount) and profit
   const share = new Map(paid.map(s => [s.id, s.subtotal > 0 ? (s.total - s.vat) / s.subtotal : 0])), paidShare = new Map(paid.map(s => [s.id, s.subtotal > 0 ? s.total / s.subtotal : 0]));   /* each line's part of what was paid (after the sale's discount), and of that less VAT */
-  const prod = new Map(); for (const l of lines) { const k = l.name, e = prod.get(k) || { k, cat: l.category, q: 0, a: 0, p: 0 }, net = l.price * l.qty * (share.get(l.sale_id) || 0);
+  /* tattoos and piercings rung up here: in the drawer, but counted in their own stats, not as products */
+  const bkL = lines.filter(l => l.booking_id != null || l.prev != null), svc = r2(bkL.reduce((t, l) => t + l.price * l.qty * (paidShare.get(l.sale_id) || 0), 0)), svcNet = r2(bkL.reduce((t, l) => t + l.price * l.qty * (share.get(l.sale_id) || 0), 0));
+  const prod = new Map(); for (const l of lines.filter(l => !bkL.includes(l))) { const k = l.name, e = prod.get(k) || { k, cat: l.category, q: 0, a: 0, p: 0 }, net = l.price * l.qty * (share.get(l.sale_id) || 0);
     e.q = r2(e.q + l.qty); e.a = r2(e.a + l.price * l.qty * (paidShare.get(l.sale_id) || 0)); e.p = r2(e.p + net - l.cost * l.qty); prod.set(k, e); }
   const cats = new Map(); for (const e of prod.values()) { const k = e.cat || 'No category', c = cats.get(k) || { k, q: 0, a: 0 }; c.q = r2(c.q + e.q); c.a = r2(c.a + e.a); cats.set(k, c); }
-  return { sales, paid, lines, voids, total, vat, cost, disc: sum(paid, 'discount'), profit: r2(total - vat - cost), avg: paid.length ? r2(total / paid.length) : 0,
+  const ptot = r2(total - svc), pvat = r2(vat - (svc - svcNet)), withP = paid.filter(s => lines.some(l => l.sale_id === s.id && !bkL.includes(l))).length;
+  return { sales, paid, lines, voids, total, vat, cost, svc, svcN: bkL.length, ptot, pvat, disc: sum(paid, 'discount'), profit: r2(ptot - pvat - cost), avg: withP ? r2(ptot / withP) : 0,
     voidSales: sales.filter(s => s.status === 'void'), voidAmt: sum(voids, 'amount'), pay, prods: [...prod.values()].sort((a, b) => b.a - a.a), cats: [...cats.values()].sort((a, b) => b.a - a.a) }; }
 const POSST = { period: 'today', from: '', to: '' };
 const posLocalDay = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -15355,11 +15439,13 @@ async function posStats() {
   const bar = (L, max) => L.map(e => `<div class="pos-bar"><span class="pos-bn" title="${esc(e.k)}">${esc(e.k)}</span><span class="pos-bt"><i style="width:${max ? Math.max(2, e.a / max * 100) : 0}%"></i></span><b>${posMoney(e.a)}</b></div>`).join('');
   el.innerHTML = `<div class="seg st-period" id="poss-p">${[['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All'], ['custom', 'Custom']].map(([k, l]) => `<button data-pp="${k}" class="${POSST.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="row st-head"><a class="btn small" href="#pos-dayend" style="order:2;margin-left:auto">Day end</a>${POSST.period === 'custom' ? `<input class="in" type="date" id="poss-f" value="${POSST.from || posLocalDay()}"><span class="muted">to</span><input class="in" type="date" id="poss-t" value="${POSST.to || posLocalDay()}">` : `<span class="muted">${POSST.period === 'all' ? 'Everything' : dt(P.a) + (POSST.period === 'today' ? '' : ' to ' + dt(P.b))}</span>`}</div>
-    <div class="loy-use"><div><b>${posMoney(R.total)}</b><span>taken</span></div><div><b>${R.paid.length}</b><span>sale${R.paid.length === 1 ? '' : 's'}</span></div><div><b>${posMoney(R.avg)}</b><span>average sale</span></div><div><b>${posMoney(R.profit)}</b><span>profit</span></div></div>
+    <div class="loy-use"><div><b>${posMoney(R.ptot)}</b><span>products</span></div><div><b>${R.paid.length}</b><span>sale${R.paid.length === 1 ? '' : 's'}</span></div><div><b>${posMoney(R.avg)}</b><span>average sale</span></div><div><b>${posMoney(R.profit)}</b><span>profit</span></div></div>
     <div class="pos-stw">
-      <div class="card"><h2>Takings ${help('Takings are what clients paid, VAT included. Profit is takings less VAT less what the stock in them cost (from each recipe at the time of the sale).')}</h2>
+      <div class="card"><h2>Takings ${help('Takings are what clients paid, VAT included, by how they paid: everything that went in the till. Profit is product takings less their VAT less what the stock in them cost (from each recipe at the time of the sale).')}</h2>
         ${R.pay.map(e => stat(esc(e.k), `${posMoney(e.a)} \u00b7 ${e.n}`)).join('') || '<p class="muted">No sales yet.</p>'}
-        ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.vat ? stat('VAT in takings', posMoney(R.vat)) : ''}${stat('Stock cost', posMoney(R.cost))}${stat('<b>Profit</b>', `<b>${posMoney(R.profit)}</b>`)}</div>
+        ${R.svc ? stat('<b>In the till</b>', `<b>${posMoney(R.total)}</b>`) + stat('<span class="muted">Tattoos and piercings rung up</span>', `${posMoney(R.svc)} \u00b7 ${R.svcN}`) + stat('<b>Products</b>', `<b>${posMoney(R.ptot)}</b>`) : ''}
+        ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.pvat ? stat('VAT on products', posMoney(R.pvat)) : ''}${stat('Stock cost', posMoney(R.cost))}${stat('<b>Profit</b>', `<b>${posMoney(R.profit)}</b>`)}
+        ${R.svc ? '<p class="muted tag-note">Tattoos and piercings rung up at the till count in Stats and Piercing stats, not here: products, profit and the average sale are products only.</p>' : ''}</div>
       ${R.cats.length > 1 ? `<div class="card"><h2>By category</h2>${bar(R.cats, R.cats[0]?.a)}</div>` : ''}
       <div class="card"><h2>Products</h2>${R.prods.length ? `<div class="pos-ptab"><div class="pos-ph"><span>Product</span><span>Sold</span><span>Takings</span><span>Profit</span></div>${R.prods.map(e => `<div><span>${esc(e.k)}</span><span>${+e.q}</span><span>${posMoney(e.a)}</span><span class="${e.p < 0 ? 'pos-neg' : ''}">${posMoney(e.p)}</span></div>`).join('')}</div>` : '<p class="muted">Nothing sold yet.</p>'}</div>
       <div class="card"><h2>Voids</h2>${stat('Taken off before paying', `${R.voids.filter(v => !v.sale_id).length} \u00b7 ${posMoney(r2(R.voids.filter(v => !v.sale_id).reduce((t, v) => t + v.amount, 0)))}`)}${stat('Paid sales voided', `${R.voidSales.length} \u00b7 ${posMoney(r2(R.voidSales.reduce((t, s) => t + s.total, 0)))}`)}
@@ -15374,8 +15460,9 @@ async function posDayEnd() { const from = Settings.get('pos_de_at') || new Date(
   low.push(...(await DB.all(`SELECT name || ' (made up)' AS name, qty, min_qty, NULL AS unit FROM pos_products WHERE made = 1 AND active = 1 AND min_qty > 0 AND qty <= min_qty`)));   /* kits to make up */
   return { ...R, from, to, low }; }
 const posDeText = (R, note) => { const tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), who = Settings.get('studio_name') || Settings.get('artist_name') || '';
-  return [`# Point of sale day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${posMoney(e.a)} (${e.n})`), `- Total: ${posMoney(R.total)} from ${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}`,
-    ...(R.disc ? [`- Discounts given: ${posMoney(R.disc)}`] : []), ...(R.vat ? [`- VAT in takings: ${posMoney(R.vat)}`] : []), `- Stock cost: ${posMoney(R.cost)}`, `- Profit: ${posMoney(R.profit)}`,
+  return [`# Point of sale day end${who ? ': ' + who : ''}`, '', `${tm(R.from)} to ${tm(R.to)}`, '', '## Takings', '', ...R.pay.map(e => `- ${e.k}: ${posMoney(e.a)} (${e.n})`), `- Total in the till: ${posMoney(R.total)} from ${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}`,
+    ...(R.svc ? [`- Products: ${posMoney(R.ptot)}`, `- Tattoos and piercings: ${posMoney(R.svc)} (${R.svcN}), also in their own day end`] : []),
+    ...(R.disc ? [`- Discounts given: ${posMoney(R.disc)}`] : []), ...(R.pvat ? [`- VAT on products: ${posMoney(R.pvat)}`] : []), `- Stock cost: ${posMoney(R.cost)}`, `- Profit on products: ${posMoney(R.profit)}`,
     '', '## Sold', '', ...(R.prods.length ? R.prods.map(e => `- ${+e.q} \u00d7 ${e.k}: ${posMoney(e.a)}`) : ['- Nothing']),
     ...(R.voids.length ? ['', '## Voids', '', ...R.voids.map(v => `- ${tm(v.at.replace(' ', 'T') + 'Z')}: ${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${v.name}, ${posMoney(v.amount)} (${v.reason || 'no reason'})`)] : []),
     ...(R.low.length ? ['', '## Running low', '', ...R.low.map(i => `- ${i.name}: ${posLowTxt(i)}`)] : []),
@@ -15385,8 +15472,9 @@ const posLowTxt = (i) => `${+i.qty > 0 ? fmtQty(i.qty) + (i.unit ? ' ' + i.unit 
 async function posDeDraw() { const el = $('#posde'); if (!el) return; const R = await posDayEnd(), note = $('#posde-note')?.value || '';
   const stat = (k, v) => `<div class="stat"><span>${k}</span><span>${v}</span></div>`, tm = (v) => new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   el.innerHTML = `<div class="card"><h2>Since ${esc(tm(R.from))} ${help('Everything sold at the till since the last POS day end you filed. File it once it\u2019s sent, to start the next one. Kept apart from the tattoo and piercing day ends.')}</h2>
-      ${R.pay.map(e => stat(esc(e.k), `${posMoney(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total</b>', `<b>${posMoney(R.total)}</b>`)}
-      ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.vat ? stat('VAT in takings', posMoney(R.vat)) : ''}${stat('Profit', posMoney(R.profit))}</div>
+      ${R.pay.map(e => stat(esc(e.k), `${posMoney(e.a)} \u00b7 ${e.n}`)).join('')}${stat('<b>Total in the till</b>', `<b>${posMoney(R.total)}</b>`)}
+      ${R.svc ? stat('Products', posMoney(R.ptot)) + stat('Tattoos and piercings', `${posMoney(R.svc)} \u00b7 ${R.svcN}`) + '<p class="muted tag-note">The tattoos and piercings are also in their own day end: count them once.</p>' : ''}
+      ${R.disc ? stat('Discounts given', posMoney(R.disc)) : ''}${R.pvat ? stat('VAT on products', posMoney(R.pvat)) : ''}${stat('Profit on products', posMoney(R.profit))}</div>
     <div class="card"><h2>Sold <span class="muted" style="font-weight:400">${R.paid.length} sale${R.paid.length === 1 ? '' : 's'}</span></h2>${R.prods.length ? R.prods.map(e => stat(`${+e.q} \u00d7 ${esc(e.k)}`, posMoney(e.a))).join('') : '<p class="muted" style="margin:4px 0">Nothing yet.</p>'}</div>
     ${R.voids.length ? `<div class="card"><h2>Voids <span class="muted" style="font-weight:400">${R.voids.length}</span></h2>${R.voids.map(v => stat(`${+v.qty !== 1 ? +v.qty + ' \u00d7 ' : ''}${esc(v.name)} <span class="muted">\u00b7 ${esc(v.reason || '')}</span>`, posMoney(v.amount))).join('')}</div>` : ''}
     ${R.low.length ? `<div class="card"><h2>Running low</h2>${R.low.map(i => stat(esc(i.name), posLowTxt(i))).join('')}</div>` : ''}
