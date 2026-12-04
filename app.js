@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 647;
+const APP_BUILD = 648;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -1948,7 +1948,8 @@ const VIEWS = {
       if (fromQuote?.design) added.push({ blob: fromQuote.design, url: URL.createObjectURL(fromQuote.design) });
       let clientId = b.client_id;
       const client = clientId ? await DB.one('SELECT * FROM clients WHERE id = ?', [clientId]) : null;
-      const guest = { name: (!clientId && (fromQuote?.guestName ?? b.guest_name)) || '', phone: (!clientId && (fromQuote?.guestPhone ?? b.guest_phone)) || '' };
+      const tillSale = b.id ? await DB.one('SELECT s.id, s.status FROM pos_sale_lines l JOIN pos_sales s ON s.id = l.sale_id WHERE l.booking_id = ? ORDER BY s.id DESC LIMIT 1', [b.id]) : null;   /* rung up at the till */
+      const guest ={ name: (!clientId && (fromQuote?.guestName ?? b.guest_name)) || '', phone: (!clientId && (fromQuote?.guestPhone ?? b.guest_phone)) || '' };
       const cur = Settings.get('currency');
       const durOpts = []; for (let m = 30; m <= 600; m += 30) durOpts.push(m);
       const f = $('#b-form');
@@ -2015,7 +2016,8 @@ const VIEWS = {
         <section class="fsec b-done" id="b-done"><h3>After the session<small>Final payment, follow-up and receipt</small></h3>
           <div class="row b-fate"><label class="toggle b-done-t"><input type="checkbox" name="completed" ${b.completed ? 'checked' : ''}><span>Tattoo completed</span></label>
             <label class="toggle b-can-t" data-tip="Keeps the booking on record, but out of your stats and free time"><input type="checkbox" name="cancelled" ${b.cancelled ? 'checked' : ''}><span>Cancelled</span></label></div>
-            ${typeof posOn === 'function' && posOn() && (BOOKING_KINDS[kind]?.ink || BOOKING_KINDS[kind]?.pc) ? `<button type="button" class="btn b-ring" id="b-ring" data-tip="Take payment at the till, with any products they're buying: one sale and one receipt, and this booking is marked done and paid">Ring up at the till</button>` : ''}
+            ${tillSale ? `<p class="muted b-tillp">Paid at the till${tillSale.status === 'void' ? ' (that sale was voided)' : ''}: <a href="#" data-trc="${tillSale.id}">receipt</a>. Voiding that sale in POS \u203a Sales puts this booking back as it was.</p>` : ''}
+            ${typeof posOn === 'function' && posOn() && (BOOKING_KINDS[kind]?.ink || BOOKING_KINDS[kind]?.pc) && tillSale?.status !== 'paid' ? `<button type="button" class="btn b-ring" id="b-ring" data-tip="Take payment at the till, with any products they're buying: one sale and one receipt, and this booking is marked done and paid">Ring up at the till</button>` : ''}
           <div id="b-can-in" class="b-can-in"><div class="seg" id="b-canby">${BK_CANCEL.map(([v, l]) => `<button type="button" data-cby="${v}" class="${(b.cancel_by || 'client') === v ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>
             <input type="hidden" name="cancel_by" value="${esc(b.cancel_by || 'client')}">
             <label class="field" style="margin-top:8px"><span>Reason <span class="muted">(optional)</span></span><input class="in" name="cancel_reason" value="${esc(b.cancel_reason || '')}" placeholder="Sick, forgot, family emergency\u2026"></label>
@@ -13724,6 +13726,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 648, when: '2026-12-04T20:00', added: [
+    'Paying cash at the till: tap the amount handed over on a big number pad, and the change shows as you go.',
+    'Tattoos and piercings on the till: a piercing’s jewellery now comes off stock, the booking shows it was paid at the till (with its receipt), and voiding a sale leaves a booking you changed since alone.'],
+    test: 'Ring up a sale, Pay › Cash, tap 2 0 0 0 on the pad: the change should show. Open a booking paid at the till: it should say Paid at the till with a receipt link.' },
   { build: 647, when: '2026-12-04T18:00', added: [
     'Ring up a tattoo or piercing with products: + Booking on the till, or Ring up at the till on the booking. One sale and one receipt, and each booking is marked done and paid in its own stats. Voiding the sale puts the bookings back.',
     'Till sales have a receipt (print, share or save), the till has a Price button to change a line, and POS stats and day end keep products apart from tattoos and piercings.'],
@@ -15270,18 +15276,25 @@ async function tillVoid(l, qty) { const why = await posReason(`Void ${+qty} \u00
   await DB.run('INSERT INTO pos_voids (name, qty, amount, reason) VALUES (?, ?, ?, ?)', [l.name, qty, r2(l.price * qty), why]); return true; }
 // Paying: the method, the cash handed over (from the keypad or a quick amount) and the change.
 function tillPay() { const S = tillSums(); if (!TILL.lines.length) return; const ms = posMethods(), o = document.createElement('div'); o.id = 'merge-dlg'; o.className = 'pos-why';
-  let m = ms[0], tend = +TILL.key > 0 ? r2(+TILL.key) : null; const quick = [...new Set([S.total, ...[10, 20, 50, 100, 200, 500].map(u => Math.ceil(S.total / u) * u)])].filter(x => x >= S.total).slice(0, 5);
+  let m = ms[0], tend = +TILL.key > 0 ? r2(+TILL.key) : null, typed = tend != null ? String(tend) : ''; const quick = [...new Set([S.total, ...[10, 20, 50, 100, 200, 500].map(u => Math.ceil(S.total / u) * u)])].filter(x => x >= S.total).slice(0, 5);
   const draw = () => { const cash = /cash/i.test(m), ch = cash && tend != null ? r2(tend - S.total) : null;
     o.innerHTML = `<div class="card"><h2 style="margin-top:0">Pay ${posMoney(S.total)}</h2>
       <div class="seg pos-meth">${ms.map(x => `<button data-pm="${esc(x)}" class="${x === m ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
       ${cash ? `<div class="lbl">Cash handed over</div><div class="pos-quick">${quick.map(x => `<button class="chip ${tend === x ? 'on' : ''}" data-pq="${x}">${posMoney(x)}</button>`).join('')}</div>
-        <input class="in" id="pay-t" type="number" inputmode="decimal" min="0" step="any" value="${tend ?? ''}" placeholder="${S.total}" style="margin-top:8px">
+        <input class="in pay-t" id="pay-t" inputmode="${matchMedia('(pointer: coarse)').matches ? 'none' : 'decimal'}" autocomplete="off" value="${esc(typed)}" placeholder="Type or tap the amount" style="margin-top:8px">
+        <div class="till-keys pay-keys">${['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', 'bk'].map(k => `<button data-pk="${k}">${k === 'bk' ? '\u232b' : k}</button>`).join('')}</div>
         <div class="till-total" style="margin-top:10px"><span>Change</span><b class="${ch != null && ch < 0 ? 'pos-neg' : ''}">${ch == null ? '\u2014' : ch < 0 ? 'Short ' + posMoney(-ch) : posMoney(ch)}</b></div>` : ''}
       <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" data-px="0">Back</button><button class="btn primary" data-px="1">Complete sale</button></div></div>`;
-    const ti = o.querySelector('#pay-t'); if (ti) ti.oninput = () => { tend = ti.value === '' ? null : r2(+ti.value); const c = o.querySelector('.till-total b'), cc = tend == null ? null : r2(tend - S.total); c.className = cc != null && cc < 0 ? 'pos-neg' : ''; c.textContent = cc == null ? '\u2014' : cc < 0 ? 'Short ' + posMoney(-cc) : posMoney(cc); }; };
+    const ti = o.querySelector('#pay-t'); if (ti) ti.oninput = () => { typed = ti.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1'); if (typed !== ti.value) ti.value = typed; setT(); }; };
+  /* the change, without redrawing (so the box keeps its place while typing) */
+  const setT = () => { tend = typed === '' || isNaN(+typed) ? null : r2(+typed); o.querySelectorAll('.pos-quick .chip').forEach(c => c.classList.toggle('on', +c.dataset.pq === tend)); const c = o.querySelector('.till-total b'); if (!c) return; const cc = tend == null ? null : r2(tend - S.total); c.className = cc != null && cc < 0 ? 'pos-neg' : ''; c.textContent = cc == null ? '\u2014' : cc < 0 ? 'Short ' + posMoney(-cc) : posMoney(cc); };
+  const padKey = (k) => { if (k === 'bk') typed = typed.slice(0, -1); else if (k === '.') { if (!typed.includes('.')) typed = (typed || '0') + '.'; } else if (typed.replace('.', '').length < 9 && !/\.\d\d$/.test(typed)) typed = (typed === '0' ? '' : typed) + k; const ti = o.querySelector('#pay-t'); if (ti) ti.value = typed; setT(); };
+  const onKey = (e) => { if (!o.isConnected) return removeEventListener('keydown', onKey, true); if (e.target.id === 'pay-t' || !/cash/i.test(m)) return; const k = e.key === 'Backspace' ? 'bk' : /^[0-9.]$/.test(e.key) ? e.key : null; if (k) { e.preventDefault(); padKey(k); } };
+  addEventListener('keydown', onKey, true);
   draw(); document.body.appendChild(o);
   o.onclick = async (e) => { const pm = e.target.closest('[data-pm]'); if (pm) { m = pm.dataset.pm; return draw(); }
-    const pq = e.target.closest('[data-pq]'); if (pq) { tend = +pq.dataset.pq; return draw(); }
+    const pq = e.target.closest('[data-pq]'); if (pq) { typed = String(+pq.dataset.pq); const ti = o.querySelector('#pay-t'); if (ti) ti.value = typed; return setT(); }
+    const pk = e.target.closest('[data-pk]'); if (pk) return padKey(pk.dataset.pk);
     const x = e.target.closest('[data-px]'); if (!x && e.target !== o) return; if (!x || x.dataset.px === '0') return o.remove();
     const cash = /cash/i.test(m); if (cash && tend != null && tend < S.total) return toast('That\u2019s less than the total.');
     x.disabled = true; const change = cash && tend != null ? r2(tend - S.total) : null; await posSave(S, m, cash ? tend : null, change); o.remove();
@@ -15312,11 +15325,15 @@ async function posSave(S, method, tendered, change) {
   const pids = TILL.lines.filter(l => l.pid).map(l => +l.pid).join(',') || 0, parts = await DB.all(`SELECT * FROM pos_parts WHERE product_id IN (${pids})`);
   const made = new Map((await DB.all(`SELECT id, qty FROM pos_products WHERE made = 1 AND id IN (${pids})`)).map(r => [r.id, Math.max(0, +r.qty || 0)]));   /* made-up ones go first */
   const shareOf = S.sub > 0 ? S.total / S.sub : 1;   /* what a line's price came to after the sale's discount (and VAT added on top) */
-  for (const l of TILL.lines.filter(l => l.bid)) { const b = await DB.one('SELECT * FROM bookings WHERE id = ?', [l.bid]); if (!b) continue;
-    const prev = JSON.stringify({ completed: b.completed, completed_at: b.completed_at, paid: b.paid, pay_method: b.pay_method, time_min: b.time_min });
-    await DB.run('INSERT INTO pos_sale_lines (sale_id, name, qty, price, cost, category, booking_id, prev) VALUES (?, ?, 1, ?, 0, ?, ?, ?)', [sid, l.name, l.price, l.cat, l.bid, prev]);
+  for (const l of TILL.lines.filter(l => l.bid)) { const b = await DB.one('SELECT * FROM bookings WHERE id = ?', [l.bid]);
+    if (!b) { await DB.run('INSERT INTO pos_sale_lines (sale_id, name, qty, price, cost, category) VALUES (?, ?, 1, ?, 0, ?)', [sid, l.name, l.price, l.cat]); continue; }   /* deleted while in the basket: the money still came in */
     const paid = r2(l.price * l.qty * shareOf + (b.deposit_paid ? +b.deposit || 0 : 0));
+    /* the jewellery picked for a piercing comes off the piercing stock, as completing it from the booking does */
+    const jew = (b.kind === 'piercing' || b.kind === 'jewel') && b.pc_item && !b.pc_used ? await DB.one('SELECT id, name, batch FROM pc_items WHERE id = ?', [b.pc_item]) : null;
+    const prev = JSON.stringify({ completed: b.completed, completed_at: b.completed_at, paid: b.paid, pay_method: b.pay_method, time_min: b.time_min, pc_used: b.pc_used, set: { paid, method }, jew: jew ? jew.id : null });
+    await DB.run('INSERT INTO pos_sale_lines (sale_id, name, qty, price, cost, category, booking_id, prev) VALUES (?, ?, 1, ?, 0, ?, ?, ?)', [sid, l.name, l.price, l.cat, l.bid, prev]);
     await DB.run("UPDATE bookings SET completed = 1, completed_at = coalesce(completed_at, datetime('now')), paid = ?, pay_method = ?, time_min = coalesce(time_min, duration_min), updated_at = datetime('now') WHERE id = ?", [paid, method, l.bid]);
+    if (jew) await DB.tx([{ sql: "UPDATE pc_items SET qty = max(0, qty - 1), updated_at = datetime('now') WHERE id = ?", params: [jew.id] }, { sql: 'UPDATE bookings SET pc_used = 1, pc_jewel = ?, pc_batch = ? WHERE id = ?', params: [jew.name, jew.batch || null, l.bid] }]);
     try { await lyWith(lyOf(b.kind || 'tattoo'), () => Loy.done(l.bid, true)); } catch {} }   /* referral rewards, as completing it from the booking does */
   if (TILL.lines.some(l => l.bid)) Gcal.soon?.();
   for (const l of TILL.lines.filter(l => !l.bid)) { await DB.run('INSERT INTO pos_sale_lines (sale_id, product_id, name, qty, price, cost, category) VALUES (?, ?, ?, ?, ?, ?, ?)', [sid, l.pid, l.name, l.qty, l.price, l.cost || 0, l.cat]);
@@ -15361,10 +15378,15 @@ async function posVoidSale(id) { const s = await DB.one('SELECT * FROM pos_sales
   const hasBk = (await DB.one('SELECT count(*) AS n FROM pos_sale_lines WHERE sale_id = ? AND booking_id IS NOT NULL', [id])).n;
   const why = await posReason(`Void sale ${posMoney(s.total)}?`, `Its stock is put back${hasBk ? `, the booking${hasBk > 1 ? 's go' : ' goes'} back to how ${hasBk > 1 ? 'they were' : 'it was'} before it was paid,` : ''} and it stays in the list marked as void. Why?`); if (!why) return false;
   for (const m of await DB.all('SELECT * FROM pos_moves WHERE sale_id = ?', [id])) { if (m.prod_id) await DB.run("UPDATE pos_products SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.prod_id]); else if (m.inv_id) await DB.run("UPDATE inventory_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.inv_id]); else if (m.pc_id) await DB.run("UPDATE pc_items SET qty = qty + ?, updated_at = datetime('now') WHERE id = ?", [m.qty, m.pc_id]); }
+  const kept = [];
   for (const l of await DB.all('SELECT * FROM pos_sale_lines WHERE sale_id = ? AND booking_id IS NOT NULL', [id])) { let p = {}; try { p = JSON.parse(l.prev || '{}'); } catch {}
-    const b = await DB.one('SELECT kind FROM bookings WHERE id = ?', [l.booking_id]); if (!b) continue;
+    const b = await DB.one('SELECT b.*, c.first_name, c.last_name FROM bookings b LEFT JOIN clients c ON c.id = b.client_id WHERE b.id = ?', [l.booking_id]); if (!b) continue;
+    /* changed on the booking since this sale (paid or how): left as it is now, and said so */
+    if (p.set && (!b.completed || r2(+b.paid) !== r2(+p.set.paid) || (b.pay_method || '') !== (p.set.method || ''))) { kept.push(bName(b)); continue; }
     await DB.run("UPDATE bookings SET completed = ?, completed_at = ?, paid = ?, pay_method = ?, time_min = ?, updated_at = datetime('now') WHERE id = ?", [p.completed ? 1 : 0, p.completed_at ?? null, p.paid ?? null, p.pay_method ?? null, p.time_min ?? null, l.booking_id]);
+    if (p.jew && b.pc_used && b.pc_item === p.jew) await DB.tx([{ sql: "UPDATE pc_items SET qty = qty + 1, updated_at = datetime('now') WHERE id = ?", params: [p.jew] }, { sql: 'UPDATE bookings SET pc_used = 0, pc_batch = NULL WHERE id = ?', params: [l.booking_id] }]);   /* the jewellery back on stock */
     if (!p.completed) try { await lyWith(lyOf(b.kind || 'tattoo'), () => Loy.done(l.booking_id, false)); } catch {} }   /* the booking as it was before this sale */
+  if (kept.length) setTimeout(() => toast(`${kept.join(' and ')}: the booking was changed after this sale, so it was left as it is now.`, 6000), 2600);
   await DB.run("UPDATE pos_sales SET status = 'void', void_reason = ?, voided_at = datetime('now') WHERE id = ?", [why, id]);
   await DB.run('INSERT INTO pos_voids (name, qty, amount, reason, sale_id) VALUES (?, 1, ?, ?, ?)', ['Whole sale', s.total, why, id]); return true; }
 const POSS = { day: null };

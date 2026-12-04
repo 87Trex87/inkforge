@@ -3250,7 +3250,9 @@ button.setx-row:hover { border-color: var(--teal2); }
 .till-l.bk { border-left: 3px solid var(--teal); } .till-l.bk .muted { font-size: 12px; }
 .till-bk { align-items: center; } .till-bka { display: grid; text-align: right; flex: none; } .till-bka small { font-size: 12px; }
 .b-ring { margin: 4px 0 10px; }
-:root { --app-build: 647; }
+.pay-keys { margin-top: 8px; } .pay-keys button { min-height: 46px; font-size: 20px; } .pay-t { font-size: 22px; font-weight: 600; text-align: right; }
+.b-tillp { font-size: 13px; margin: 2px 0 8px; } .b-tillp a { color: var(--teal); font-weight: 600; }
+:root { --app-build: 648; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
