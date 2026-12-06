@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 659;
+const APP_BUILD = 660;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10755,7 +10755,8 @@ function reelWaves() { const st = $('#tl-stack'); if (!st) return; const cvs = s
       const bh = Math.max(1, m * (h - 4)); x.fillRect(px, mid - bh / 2, 1, bh); } }); }
 function reelTlAud(W) {
   const A = R.aud || []; if (!A.length) return '';
-  return `<div class="tl-au" style="width:${W}px">${[0, 1].map(r => `<div class="tl-aur">${A.filter(a => a.row === r).map(a => { const x0 = reelTX(a.t0), w = Math.max(18, reelTX(a.t0 + a.len) - x0), fi = (a.fadeIn || 0) / a.len * 100, fo = (a.fadeOut ?? 1) / a.len * 100;
+  const TT = reelSegments().total;
+  return `<div class="tl-au" style="width:${W}px">${[0, 1].map(r => `<div class="tl-aur">${A.filter(a => a.row === r).map(a => { const L = reelAudLen(a, TT), x0 = reelTX(a.t0), w = Math.max(18, reelTX(a.t0 + L) - x0), fi = Math.min(a.fadeIn || 0, L / 2) / L * 100, fo = Math.min(a.fadeOut ?? 1, L / 2) / L * 100;
     return `<div class="tl-ab ${a.id === R.audSel ? 'on' : ''} ${r ? 'r2' : ''}" data-au="${a.id}" style="left:${x0}px;width:${w}px;--fi:${fi}%;--fo:${fo}%"><canvas class="tl-wave" data-wv="${a.id}" aria-hidden="true"></canvas><span>♪ ${esc(a.name)}</span><em data-edge="l"></em><em data-edge="r"></em></div>`; }).join('')}</div>`).join('')}</div>`;
 }
 /* Dragging layer and sound blocks: the middle moves them, either end trims (for sound, the left end trims into the
@@ -11297,9 +11298,11 @@ async function reelPanel() {
       ${A.length ? `<div class="aud-list">${A.map(x => `<button class="aud-it ${x === a ? 'on' : ''}" data-aud="${x.id}"><i>${x.row ? '2' : '1'}</i><b>${esc(x.name)}</b><span>${(x.rate || 1) !== 1 ? x.rate.toFixed(2) + '× · ' : ''}${x.t0.toFixed(1)}s · ${x.len.toFixed(1)}s</span></button>`).join('')}</div>` : ''}
       ${a ? `<div class="reel-sub"><div class="rib-row">${rib('data-aact="fit"', 'toend', 'Run to the end of the reel')}${rib('data-aact="xf"', 'xf', 'Cross-fade with the track before it')}${rib('data-aact="row"', 'row', `Move to row ${a.row ? 1 : 2}`)}<i class="rib-gap"></i>${rib('data-aact="del"', 'del', 'Remove this track')}</div>
         ${reelSlider('data-m', 'off', `Start in the song ${help('Skip to the good part.')}`, 0, Math.max(0, a.buffer.duration - 1).toFixed(1), 0.1, a.off || 0, (a.off || 0).toFixed(1) + 's')}
-        ${reelSlider('data-m', 'len', 'Length', 0.5, Math.max(1, (a.buffer.duration - (a.off || 0)) / (a.rate || 1)).toFixed(1), 0.1, a.len, a.len.toFixed(1) + 's')}
+        ${reelSlider('data-m', 'len', 'Length', 0.5, Math.max(1, Math.min((a.buffer.duration - (a.off || 0)) / (a.rate || 1), total - a.t0)).toFixed(1), 0.1, Math.min(a.len, total - a.t0), Math.min(a.len, total - a.t0).toFixed(1) + 's')}
         ${reelSlider('data-m', 'rate', `Speed ${help('Faster or slower, e.g. to tighten a voiceover. The pitch goes up or down with it.')}`, 0.5, 2, 0.05, a.rate || 1, (a.rate || 1).toFixed(2) + '×')}
         ${reelSlider('data-m', 'vol', 'Volume', 0, 1.5, 0.05, a.vol ?? 0.8, Math.round((a.vol ?? 0.8) * 100) + '%')}
+        ${a.row !== 1 ? `<label class="toggle" style="display:flex;margin:4px 0" data-tip="The music dips while a voiceover (row 2) or a video clip's own sound plays, then comes back up"><input type="checkbox" data-m="duck" ${a.duck !== false ? 'checked' : ''}><span>Lower under voice and video sound</span></label>
+          ${a.duck !== false ? reelSlider('data-m', 'duckLvl', `Lowered to ${help('How loud the music stays while it dips: lower is quieter.')}`, 0, 0.9, 0.05, a.duckLvl ?? 0.3, Math.round((a.duckLvl ?? 0.3) * 100) + '%') : ''}` : ''}
         ${reelSlider('data-m', 'fadeIn', 'Fade in', 0, 5, 0.1, a.fadeIn || 0, (a.fadeIn || 0).toFixed(1) + 's')}
         ${reelSlider('data-m', 'fadeOut', 'Fade out', 0, 5, 0.1, a.fadeOut ?? 1, (a.fadeOut ?? 1).toFixed(1) + 's')}
 </div>`
@@ -11821,9 +11824,10 @@ function reelFontMenu(btn, cur, same, pick) {
 }
 function reelMusicInput(e) {
   const k = e.target.dataset.m, a = (R.aud || []).find(x => x.id === R.audSel); if (!k || !a) return;
+  if (e.target.type === 'checkbox') { a[k] = e.target.checked; if (R.playing) reelMusicStart(R.t); return reelPanel(); }   /* ducking on or off */
   a[k] = +e.target.value;
   if (k === 'off' || k === 'rate') a.len = Math.max(0.3, Math.min(a.len, (a.buffer.duration - (a.off || 0)) / (a.rate || 1)));
-  e.target.closest('.slider').querySelector('b').textContent = k === 'vol' ? Math.round(a.vol * 100) + '%' : k === 'rate' ? a.rate.toFixed(2) + '×' : a[k].toFixed(1) + 's';
+  e.target.closest('.slider').querySelector('b').textContent = k === 'vol' || k === 'duckLvl' ? Math.round(a[k] * 100) + '%' : k === 'rate' ? a.rate.toFixed(2) + '×' : a[k].toFixed(1) + 's';
   reelTimeline(); if (R.playing) reelMusicStart(R.t);
 }
 // Panel listeners are named functions: #reel-panel survives re-renders, and re-adding the same
@@ -13909,6 +13913,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 660, when: '2026-12-08T10:00', added: [
+    'Reel maker: a song’s fade-out works again. A track that ran past the reel’s end (the reel was made shorter after it went on) now fades out at the end instead of cutting off, and Length stops at the reel’s end.',
+    'Reel maker: music on row 1 dips under a voiceover on row 2 and under a video clip’s own sound, then comes back up. Switch it off or set how low it goes in Sound.'],
+    test: 'Add a song, then shorten the reel and play to the end: the music should fade out. Add a voiceover on row 2: the song should drop while it plays.' },
   { build: 659, when: '2026-12-07T18:00', added: [
     'Design studio: Animate works on designs with pages. Each page becomes its own reel clip with its pictures, shapes and text moving in, and random transitions between the pages.',
     'Design studio: the Animate button stays put, and each tap makes a new reel with fresh random entrances and transitions.'],

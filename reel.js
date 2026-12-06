@@ -1042,20 +1042,40 @@ function reelHookClipAudio(c) {
 }
 /* Sound: every track on its own row and time (R.aud). Each plays from t0 for len seconds, from off seconds into the
    file, with its own fade in and out, so two overlapping tracks cross-fade. */
+/* How long a track really plays: to its own end, or the reel's if that comes first. A track left running past the
+   end (the reel was made shorter after it went on) used to have its fade-out after the reel stopped, so it cut off. */
+const reelAudLen = (a, total) => Math.max(0.05, Math.min(a.len, total - (a.t0 || 0)));
+/* Ducking: music on row 1 dips under a voiceover (row 2) and under a video clip's own sound, then comes back up.
+   The stretches to dip under, in reel time, joined where they almost touch (so it doesn't bob up for a moment). */
+const reelDuckOn = (a) => a.row !== 1 && a.duck !== false;   /* row 1 music: on unless switched off */
+function reelDuckWins(segs, total) { const W = [];
+  for (const a of R.aud || []) if (a.row === 1 && a.buffer && a.t0 < total) W.push([a.t0, a.t0 + reelAudLen(a, total)]);
+  for (const g of segs) if (g.kind === 'clip' && g.clip.type === 'video' && !g.clip.mute && (g.clip.vol ?? 1) > 0) W.push([g.start - (g.pre || 0), g.start + g.dur]);
+  W.sort((p, q) => p[0] - q[0]); const M = []; for (const w of W) { const l = M[M.length - 1]; if (l && w[0] <= l[1] + 0.4) l[1] = Math.max(l[1], w[1]); else M.push([...w]); } return M; }
+/* The dips on a gain: down over 0.25 s into each stretch, back up over 0.35 s after it. base: the context's time at
+   reel time 0; from: the reel time it starts playing from (part-way through a dip starts at that level). */
+function reelDuckSched(p, base, from, wins, lvl) { const DN = 0.25, UP = 0.35, T = (t) => base + t;
+  const at = (t) => { for (const [a, b] of wins) { if (t >= a - DN && t < a) return 1 - (1 - lvl) * (t - (a - DN)) / DN; if (t >= a && t <= b) return lvl; if (t > b && t < b + UP) return lvl + (1 - lvl) * (t - b) / UP; } return 1; };
+  p.setValueAtTime(at(from), T(from));
+  for (const [a, b] of wins) { if (b + UP <= from) continue;
+    if (a - DN > from) { p.setValueAtTime(1, T(a - DN)); p.linearRampToValueAtTime(lvl, T(a)); } else if (a > from) p.linearRampToValueAtTime(lvl, T(a));
+    if (b > from) p.setValueAtTime(lvl, T(b)); p.linearRampToValueAtTime(1, T(b + UP)); } }
 function reelMusicStart(t) {
   reelMusicStop();
   if (!R.actx) return;
-  const now = R.actx.currentTime;
+  const now = R.actx.currentTime, { segs, total } = reelSegments(), wins = reelDuckWins(segs, total);
   for (const a of R.aud || []) {
-    if (!a.buffer || t >= a.t0 + a.len) continue;
-    const into = Math.max(0, t - a.t0), S = now + (a.t0 - t), fi = Math.min(a.fadeIn || 0, a.len / 2), fo = Math.min(a.fadeOut ?? 1, a.len / 2), v = a.vol ?? 0.8;
-    const env = (x) => v * Math.min(1, fi ? x / fi : 1, fo ? (a.len - x) / fo : 1);
-    const n = R.actx.createBufferSource(), g = R.actx.createGain(), rate = a.rate || 1; n.buffer = a.buffer; n.playbackRate.value = rate; n.connect(g).connect(R.master);
+    const len = reelAudLen(a, total);
+    if (!a.buffer || t >= a.t0 + len) continue;
+    const into = Math.max(0, t - a.t0), S = now + (a.t0 - t), fi = Math.min(a.fadeIn || 0, len / 2), fo = Math.min(a.fadeOut ?? 1, len / 2), v = a.vol ?? 0.8;
+    const env = (x) => v * Math.min(1, fi ? x / fi : 1, fo ? (len - x) / fo : 1);
+    const n = R.actx.createBufferSource(), g = R.actx.createGain(), rate = a.rate || 1; n.buffer = a.buffer; n.playbackRate.value = rate;
+    if (reelDuckOn(a) && wins.length) { const dg = R.actx.createGain(); n.connect(g).connect(dg).connect(R.master); reelDuckSched(dg.gain, now - t, t, wins, a.duckLvl ?? 0.3); } else n.connect(g).connect(R.master);
     g.gain.setValueAtTime(Math.max(0, env(into)), Math.max(now, S));
     if (fi && S + fi > now) g.gain.linearRampToValueAtTime(v, S + fi);
-    if (fo) { if (S + a.len - fo > now) g.gain.setValueAtTime(v, S + a.len - fo); g.gain.linearRampToValueAtTime(0, S + a.len); }
+    if (fo) { if (S + len - fo > now) g.gain.setValueAtTime(fi && S + fi > S + len - fo ? env(len - fo) : v, Math.max(now, S + len - fo)); g.gain.linearRampToValueAtTime(0, S + len); }
     const off = Math.min(a.buffer.duration - 0.01, (a.off || 0) + into * rate);   /* sped up: the song moves faster than the reel */
-    n.start(Math.max(now, S), off, Math.max(0.01, (a.len - into) * rate)); R.audNodes.push(n);
+    n.start(Math.max(now, S), off, Math.max(0.01, (len - into) * rate)); R.audNodes.push(n);
   }
 }
 function reelMusicStop() { for (const n of R.audNodes || []) { try { n.stop(); } catch {} } R.audNodes = []; }
@@ -1251,11 +1271,13 @@ async function reelExportAudio(segs, total) {
   const oc = new OfflineAudioContext(2, Math.ceil(total * rate), rate);
   for (const a of R.aud || []) {
     if (!a.buffer) continue;
-    const fi = Math.min(a.fadeIn || 0, a.len / 2), fo = Math.min(a.fadeOut ?? 1, a.len / 2), v = a.vol ?? 0.8, sp = a.rate || 1;
-    const nd = oc.createBufferSource(), g = oc.createGain(); nd.buffer = a.buffer; nd.playbackRate.value = sp; nd.connect(g).connect(oc.destination);
+    const len = reelAudLen(a, total); if (a.t0 >= total) continue;   /* ends with the reel, fading out inside it */
+    const fi = Math.min(a.fadeIn || 0, len / 2), fo = Math.min(a.fadeOut ?? 1, len / 2), v = a.vol ?? 0.8, sp = a.rate || 1;
+    const nd = oc.createBufferSource(), g = oc.createGain(); nd.buffer = a.buffer; nd.playbackRate.value = sp;
+    const wins = reelDuckOn(a) ? reelDuckWins(segs, total) : []; if (wins.length) { const dg = oc.createGain(); nd.connect(g).connect(dg).connect(oc.destination); reelDuckSched(dg.gain, 0, 0, wins, a.duckLvl ?? 0.3); } else nd.connect(g).connect(oc.destination);   /* dips under voice and clip sound */
     g.gain.setValueAtTime(fi ? 0 : v, a.t0); if (fi) g.gain.linearRampToValueAtTime(v, a.t0 + fi);
-    if (fo) { g.gain.setValueAtTime(v, a.t0 + a.len - fo); g.gain.linearRampToValueAtTime(0, a.t0 + a.len); }
-    nd.start(a.t0, Math.min(a.buffer.duration - 0.01, a.off || 0), Math.max(0.01, a.len * sp));
+    if (fo) { g.gain.setValueAtTime(v, a.t0 + len - fo); g.gain.linearRampToValueAtTime(0, a.t0 + len); }
+    nd.start(a.t0, Math.min(a.buffer.duration - 0.01, a.off || 0), Math.max(0.01, len * sp));
   }
   for (const g0 of clipsWithSound) {
     const c = g0.clip;
