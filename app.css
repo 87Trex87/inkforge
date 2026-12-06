@@ -3296,7 +3296,11 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tb-right + .tb-fs { margin-left: 8px; }   /* full screen: last, at the top right, beside the badges */
 @media (max-width: 420px) { #topbar .tb-ic, #topbar .tb-fs { width: 30px; height: 30px; } #topbar .tb-draw { gap: 2px; } #topbar .tb-fs + .tb-fs { margin-left: 2px; } #topbar .tb-draw + .tb-fs { margin-left: 2px; } #topbar .tb-right { margin-left: 4px; } #topbar .tb-right + .tb-fs { margin-left: 4px; } }   /* room for full screen on the top row of a phone */
 @media (max-width: 600px) { .reel-top .in { min-width: 0 !important; flex: 1 1 50px !important; } .reel-top .st-sep { display: none; } }   /* the name gives way so full screen fits at the end */
-:root { --app-build: 653; }
+/* the timeline's playhead: a handle to drag */
+.tl-stack > .tl-head .tl-knob { position: absolute; top: -9px; left: 50%; width: 16px; height: 16px; margin-left: -8px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--red); box-shadow: 0 1px 4px rgba(0,0,0,.5); pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.tl-stack > .tl-head .tl-knob::after { content: ''; position: absolute; inset: -10px; }   /* a bigger target for a finger */
+.tl-stack > .tl-head { pointer-events: none; } #tl-stack { cursor: text; } #tl-stack button, #tl-stack .tl-ob, #tl-stack .tl-ab { cursor: pointer; }
+:root { --app-build: 654; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

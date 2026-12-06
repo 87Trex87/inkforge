@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 653;
+const APP_BUILD = 654;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10025,7 +10025,21 @@ async function openRulesPrint() {
 
 /* ---------- Reel UI (engine in reel.js) ---------- */
 // The draft stays in memory while the app is open, so leaving the Reel screen loses nothing.
-function reelChanged() { const { total } = reelSegments(); for (const o of R.ovl || []) { if (o.t1 > total) o.t1 = total; if (o.t0 > o.t1 - 0.2) o.t0 = Math.max(0, o.t1 - 0.2); }
+/* Texts and stickers belong to the clip (or card) they start in: when that clip gets longer or shorter, or moves, they
+   move with it, keeping their place in it; one that runs on past the clip's end keeps running on by the same amount.
+   Compared with the segments as they were at the last change (R.segSnap), so every way of changing a length or the
+   order (the timeline's ends, the panel, speed, templates, dragging clips) is caught in one place. */
+function reelOvFollow(segs) {
+  const now = new Map(segs.map(g => [String(g.key), { s: g.start, d: g.dur }])), was = R.segSnap;
+  if (was && R.ovl?.length) for (const o of R.ovl) {
+    let k = null, v = null; for (const [k2, v2] of was) if (o.t0 >= v2.s - 1e-6 && o.t0 < v2.s + v2.d - 1e-6) { k = k2; v = v2; break; }
+    const n = k != null && now.get(k); if (!n || (Math.abs(n.s - v.s) < 1e-6 && Math.abs(n.d - v.d) < 1e-6)) continue;
+    const oldEnd = v.s + v.d, newEnd = n.s + n.d, len = o.t1 - o.t0, t0 = n.s + Math.min(o.t0 - v.s, Math.max(0, n.d - 0.2));
+    let t1 = o.t1 >= oldEnd - 0.05 ? o.t1 + (newEnd - oldEnd) : t0 + len;   /* to the clip's end (or past it): still is */
+    if (o.t1 <= oldEnd + 1e-6 && t1 > newEnd) t1 = newEnd;   /* it was inside the clip: it stays inside */
+    o.t0 = Math.round(t0 * 1000) / 1000; o.t1 = Math.round(Math.max(t0 + 0.2, t1) * 1000) / 1000; }
+  R.segSnap = now; }
+function reelChanged() { const { segs, total } = reelSegments(); reelOvFollow(segs); for (const o of R.ovl || []) { if (o.t1 > total) o.t1 = total; if (o.t0 > o.t1 - 0.2) o.t0 = Math.max(0, o.t1 - 0.2); }
   reelTimeline(); reelRender(); if (!R.quickDrag) reelQuick(); }
 
 /* ---------- Saved reels ----------
@@ -10075,7 +10089,7 @@ function reelUndo(d) {
   for (const c of R.clips) if (c.type === 'video') c.el.pause();
   R.clips = doc.clips.filter(sv => RH.live.has(sv.id)).map(sv => ({ ...sv, ...RH.live.get(sv.id) }));
   R.trans = doc.trans || {};
-  R.ovl = doc.ovl || [];
+  R.ovl = doc.ovl || []; R.segSnap = null;   /* restored or opened: already in step, compare afresh */
   R.aud = (doc.aud || []).filter(a => RH.songs.has(a.id)).map(a => ({ ...a, ...RH.songs.get(a.id) }));
   Settings.set('reel_style', JSON.stringify(doc.style));
   RH.last = RH.list[n];
@@ -10136,7 +10150,7 @@ async function reelOpen(id) {
       const { id: sid, ...rest } = sv; Object.assign(c, rest); if (sid != null) c.id = sid; R.seq = Math.max(R.seq, c.id);
     } catch { missing++; }
   }
-  R.ovl = doc.ovl || [];
+  R.ovl = doc.ovl || []; R.segSnap = null;   /* restored or opened: already in step, compare afresh */
   const tracks = doc.aud || (doc.music?.ref ? [{ id: 1, row: 0, name: doc.music.name, ref: doc.music.ref, t0: 0, off: doc.music.offset || 0, len: 0, vol: doc.music.vol ?? 0.8, fadeIn: doc.music.fadeIn || 0, fadeOut: doc.music.fadeOut ?? 1, old: true }] : []);
   for (const a of tracks) { const u = await Media.url(a.ref);
     try { if (!u) throw 0; R.aud.push({ ...a, buffer: await reelAudio().decodeAudioData(await (await fetch(u)).arrayBuffer()) }); R.audSeq = Math.max(R.audSeq || 0, a.id); } catch { missing++; } }
@@ -10533,7 +10547,7 @@ function reelTimeline() {
       <div class="tl-addw"><button class="tl-addb" data-addmenu aria-label="Add" data-tip="Add photos, videos, a page, or the intro and outro">+</button>
         <input type="file" accept="image/*,video/*" multiple hidden id="reel-file"></div>
       <div class="tl-stack" id="tl-stack">${reelTlOv(segs, x)}<div class="tl-row" id="tl-row">${blocks}${marks}${segs.length ? ['@start', '@end'].map(kk => { const ed = reelEdge(kk);
-        return `<button class="tl-tr tl-edgetr ${ed ? 'own' : ''} ${on('trans', kk)}" data-pk="trans" data-key="${kk}" style="left:${kk === '@start' ? 0 : x}px" aria-label="${kk === '@start' ? 'Opening' : 'Closing'} transition" data-tip="${kk === '@start' ? 'How the reel starts' : 'How the reel ends'}">${REEL_EDGE_ICON[ed?.type || 'none']}</button>`; }).join('') : ''}</div>${reelTlFx(segs)}${reelTlAud(x)}<i class="tl-head" id="tl-head"></i></div>
+        return `<button class="tl-tr tl-edgetr ${ed ? 'own' : ''} ${on('trans', kk)}" data-pk="trans" data-key="${kk}" style="left:${kk === '@start' ? 0 : x}px" aria-label="${kk === '@start' ? 'Opening' : 'Closing'} transition" data-tip="${kk === '@start' ? 'How the reel starts' : 'How the reel ends'}">${REEL_EDGE_ICON[ed?.type || 'none']}</button>`; }).join('') : ''}</div>${reelTlFx(segs)}${reelTlAud(x)}<i class="tl-head" id="tl-head"><b class="tl-knob" data-tip="Drag to move through the reel"></b></i></div>
     </div>`;
   el.dataset.total = total;
   $('#reel-file').addEventListener('change', async (e) => {
@@ -10543,7 +10557,7 @@ function reelTimeline() {
     const c = R.clips[R.clips.length - 1];
     if (c) reelPick('clip', c.id); else reelChanged();
   });
-  reelTlDrag(el); reelTlLanes(el); reelTlZoomBind(el); reelTlLen(el); if (!el._tfxb) { el._tfxb = 1; reelTlFxBind(el); }
+  reelTlDrag(el); reelTlLanes(el); reelTlZoomBind(el); reelTlLen(el); reelTlScrub(el); if (!el._tfxb) { el._tfxb = 1; reelTlFxBind(el); }
   el.onclick = (e) => {
     if (R.lenMoved) { R.lenMoved = false; return; }
     if (e.target.closest('[data-addmenu]')) return reelAddMenu(e.target.closest('[data-addmenu]'));
@@ -10824,6 +10838,21 @@ function reelTlLen(el) {
   const up = () => { if (!d) return; const m = d.moved; d = null; if (m) { setTimeout(() => R.lenMoved = false, 60); reelPanel(); } };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 }
+/* Where on the reel a point on the timeline is: blocks have a minimum width, so block by block, as reelTlHead does. */
+function reelTlTimeAt(x) { const { segs, total } = reelSegments(); let x0 = 0;
+  for (const g of segs) { const w = reelSegW(g); if (x < x0 + w) return Math.max(0, g.start + Math.max(0, (x - x0) / w) * g.dur); x0 += w; }
+  return Math.max(0, total - 0.01); }
+/* Scrubbing on the timeline itself (as in VN): drag the playhead's handle, or press an empty part of the timeline and
+   drag; near either end it scrolls along. The preview follows, and a clip or card under it is picked. */
+function reelTlScrub(el) { if (el._scrub) return; el._scrub = true; let d = null, raf = 0;
+  const empty = (t) => !t.closest('button, [data-len], [data-ov], [data-au], [data-tfx], .tl-ob, .tl-ab, .tl-fx, .tl-addw, input, label, [data-ovfold]');
+  const at = (cx) => { const st = $('#tl-stack'); if (!st) return; const r = st.getBoundingClientRect(); R.t = reelTlTimeAt(cx - r.left); reelSyncVideos(R.t, false); reelRender(); };
+  const edge = () => { if (!d) return; const r = el.getBoundingClientRect(), m = Math.min(50, r.width * 0.12), v = d.x < r.left + m ? -8 : d.x > r.right - m ? 8 : 0; if (v) { el.scrollLeft += v; at(d.x); } raf = requestAnimationFrame(edge); };
+  el.addEventListener('pointerdown', (e) => { if (e.button > 0) return; const knob = e.target.closest('.tl-knob, #tl-head'); if (!knob && !(e.target.closest('#tl-stack') && empty(e.target))) return;
+    e.preventDefault(); e.stopPropagation(); if (R.playing) reelPause(); d = { x: e.clientX, id: e.pointerId }; R.scrubbing = true; try { el.setPointerCapture(e.pointerId); } catch {} at(e.clientX); raf = requestAnimationFrame(edge); }, true);
+  el.addEventListener('pointermove', (e) => { if (!d || e.pointerId !== d.id) return; d.x = e.clientX; at(e.clientX); });
+  const up = (e) => { if (!d || e.pointerId !== d.id) return; d = null; cancelAnimationFrame(raf); R.scrubbing = false; R.tlMoved = true; setTimeout(() => R.tlMoved = false, 60); reelFollow(); };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); }
 // Moves the playhead line; while playing, keeps it in view.
 function reelTlHead() {
   const h = $('#tl-head'), row = $('#tl-stack'); if (!h || !row) return;
@@ -13842,6 +13871,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 654, when: '2026-12-06T22:00', added: [
+    'Reel maker: texts and stickers stay with the clip they start in. When that clip gets longer or shorter, or moves, they move with it.',
+    'Reel maker: drag the red handle on the timeline’s playhead, or press an empty part of the timeline and drag, to move through the reel (as in VN). The slider above still works.'],
+    test: 'Put a text on a clip, then drag the clip before it longer: the text should move along with its clip. Drag the red handle on the timeline: the preview should follow.' },
   { build: 653, when: '2026-12-06T20:00', added: [
     'Full screen is always at the top right: the last button on the top bar (in the installed app too), and in the reel maker after Export instead of under More.'],
     test: 'On your phone, the full screen button should be the last one at the top right, on the home screen and in the reel maker.' },
