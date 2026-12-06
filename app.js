@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 657;
+const APP_BUILD = 658;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10499,7 +10499,7 @@ function reelTlFxBind(el) { let d = null;
   el.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-tfx]'); if (!b) return; e.stopPropagation(); e.preventDefault();
     const [cid, eid] = b.dataset.tfx.split(':'), c = R.clips.find(q => String(q.id) === cid), fx = c?.tfx?.find(q => q.id === eid); if (!fx) return;
     const g = reelSegments().segs.find(q => q.clip === c), pp = reelSegW(g) / g.dur;
-    d = { b, c, fx, g, pp, x0: e.clientX, at0: fx.at, len0: fx.len, edge: !!e.target.closest('[data-tfxr]'), moved: false, st: $('#tl-stack')?.getBoundingClientRect(), ex0: b.getBoundingClientRect().right }; try { b.setPointerCapture(e.pointerId); } catch {} }, true);
+    d = { b, c, fx, g, pp, x0: e.clientX, at0: fx.at, len0: fx.len, edge: !!e.target.closest('[data-tfxr]'), moved: false, st: $('#tl-stack')?.getBoundingClientRect(), ex0: b.getBoundingClientRect().right, bx0: parseFloat(b.style.left) || 0 }; try { b.setPointerCapture(e.pointerId); } catch {} }, true);
   el.addEventListener('pointermove', (e) => { if (!d) return; const dx = e.clientX - d.x0; if (!d.moved && Math.abs(dx) < 5) return; d.moved = true;
     const D = d.g.dur, ds = dx / d.pp, fx = d.fx;
     /* ends catch on the clip's ends, the playhead and the stickers' ends over this clip, within 10 px (Ctrl or snap off: free) */
@@ -10511,10 +10511,17 @@ function reelTlFxBind(el) { let d = null;
       const ends = on ? [...S.map(q => q.start + q.dur), R.t, ...(R.ovl || []).flatMap(q => [q.t0, q.t1])] : [];
       let best = null, bd = 10 / Math.max(1e-3, (reelTX(T + 0.5) - reelTX(T)) * 2); for (const q of ends) { const dd = Math.abs(q - T); if (dd < bd) { bd = dd; best = q; } }
       fx.len = Math.max(0.1, Math.min(room, Math.round(((best ?? T) - g0 - fx.at) * 20) / 20)); }
-    else { const a = d.at0 + ds, h0 = sn(a), h1 = sn(a + d.len0), at = h0 != null && (h1 == null || Math.abs(h0 - a) <= Math.abs(h1 - d.len0 - a)) ? h0 : h1 != null ? h1 - d.len0 : Math.round(a * 20) / 20;
-      fx.at = Math.max(0, Math.min(Math.max(0, D - Math.min(fx.len, D)), D - 0.1, at)); fx.len = Math.min(fx.len, reelFxRoom(d.c, fx.at)); }
-    d.b.style.left = reelTX(g0 + fx.at) + 'px'; d.b.style.width = Math.max(10, reelTX(g0 + fx.at + fx.len) - reelTX(g0 + fx.at)) + 'px';
-    R.t = d.g.start + fx.at + (d.edge ? fx.len - 0.02 : 0.01); reelRender(); }, true);
+    else { /* moving it: anywhere on the reel's clips, in reel time; the clip its start lands in takes it over */
+      const S = reelSegments().segs, clips = S.filter(q => q.kind === 'clip'), raw = reelXT(d.bx0 + dx);
+      const ends = on ? [...clips.flatMap(q => [q.start, q.start + q.dur]), R.t, ...(R.ovl || []).flatMap(q => [q.t0, q.t1])] : [];
+      const tol2 = 10 / Math.max(1e-3, (reelTX(raw + 0.5) - reelTX(raw)) * 2), near = (t) => { let best = null, bd = tol2; for (const q of ends) { const dd = Math.abs(q - t); if (dd < bd) { bd = dd; best = q; } } return best; };
+      const s0 = near(raw), s1 = near(raw + d.len0); let T = s0 != null && (s1 == null || Math.abs(s0 - raw) <= Math.abs(s1 - d.len0 - raw)) ? s0 : s1 != null ? s1 - d.len0 : Math.round(raw * 20) / 20;
+      T = Math.max(clips[0].start, Math.min(clips.at(-1).start + clips.at(-1).dur - 0.1, T));
+      const tg = clips.find(q => T >= q.start - 1e-6 && T < q.start + q.dur - 1e-6) || clips.at(-1);
+      if (tg.clip !== d.c) { d.c.tfx = (d.c.tfx || []).filter(q => q !== fx); (tg.clip.tfx ||= []).push(fx); d.c = tg.clip; d.g = tg; d.b.dataset.tfx = `${tg.clip.id}:${fx.id}`; d.moved2 = true; }   /* handed to that clip */
+      fx.at = Math.round(Math.max(0, Math.min(tg.dur - 0.1, T - tg.start)) * 100) / 100; fx.len = Math.max(0.1, Math.min(d.len0, reelFxRoom(tg.clip, fx.at))); }
+    { const g1 = d.g.start; d.b.style.left = reelTX(g1 + fx.at) + 'px'; d.b.style.width = Math.max(10, reelTX(g1 + fx.at + fx.len) - reelTX(g1 + fx.at)) + 'px'; }
+    R.t = d.g.start + fx.at + (d.edge ? fx.len - 0.02 : 0.01); reelRender(); }, true);   /* d.g: the clip it's on now */
   const up = (e) => { if (!d) return; const was = d; d = null; if (was.moved) R.tlMoved = true;
     R.tfxSel = was.fx.id; R.tab = 'edit'; R.tool = 'tfx';
     if (!(R.pick?.kind === 'clip' && R.pick.key === was.c.id)) R.pick = { kind: 'clip', key: was.c.id };
@@ -13902,6 +13909,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 658, when: '2026-12-07T16:00', added: [
+    'Reel maker: drag an effect’s bar along the timeline into any clip, not just the one it started on. The clip it lands on takes it over, and it keeps its length.'],
+    test: 'Add an effect to the first clip, then drag its bar by the middle onto the third clip: it should play on the third clip instead.' },
   { build: 657, when: '2026-12-07T14:00', added: [
     'Reel maker: a layers button under the + at the left of the timeline folds and opens the text and sticker rows. It stays put while you scroll and shows how many there are.'],
     test: 'In a reel with text, fold the text rows, scroll the timeline to the end, then tap the layers button under the +: the rows should open again.' },
