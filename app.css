@@ -3252,7 +3252,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .b-ring { margin: 4px 0 10px; }
 .pay-keys { margin-top: 8px; } .pay-keys button { min-height: 46px; font-size: 20px; } .pay-t { font-size: 22px; font-weight: 600; text-align: right; }
 .b-tillp { font-size: 13px; margin: 2px 0 8px; } .b-tillp a { color: var(--teal); font-weight: 600; }
-:root { --app-build: 648; }
+:root { --app-build: 649; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

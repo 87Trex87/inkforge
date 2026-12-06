@@ -386,6 +386,12 @@ function blurredCover(ctx, el, sw, sh, W, H) {
 
 // Draws a clip into W x H. Rotation (0/90/180/270) and mirror are applied around the centre;
 // for 90/270 the image is fitted into the swapped box so it still fills the frame.
+/* A small still of a picture or video frame, as a data URL: what the timeline shows. A phone photo drawn full size
+   into every timeline block made picking a clip slow once a reel had many of them. */
+function reelMini(el, w, h, H = 96) { try { const c = document.createElement('canvas'); c.height = H; c.width = Math.max(1, Math.round(H * w / h)) || 54; c.getContext('2d').drawImage(el, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); } catch { return ''; } }
+/* The same picture at a small size (a canvas), kept with the clip: filter previews draw from it, not the full photo. */
+function reelSmall(c, H = 200) { if (c.type !== 'image' || !c.el || !c.w) return null; if (c._sm?.src === c.el) return c._sm;
+  try { const k = Math.min(1, H / c.h), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(c.w * k)); cv.height = Math.max(1, Math.round(c.h * k)); cv.getContext('2d').drawImage(c.el, 0, 0, cv.width, cv.height); return c._sm = { src: c.el, cv }; } catch { return null; } }
 function drawMedia(ctx, c, W, H, p) {
   if (c.type === 'blank') {   // a plain page: one colour, or a gradient from top to bottom
     if (c.bg2) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, c.bg || '#111'); g.addColorStop(1, c.bg2); ctx.fillStyle = g; } else ctx.fillStyle = c.bg || '#111';
@@ -1113,7 +1119,7 @@ async function reelAddFile(file, keep = true) {
     } catch {}
   } else {
     const img = new Image(); img.src = url; await img.decode();
-    Object.assign(c, { type: 'image', el: img, w: img.naturalWidth, h: img.naturalHeight, dur: 2.5, thumb: url });
+    Object.assign(c, { type: 'image', el: img, w: img.naturalWidth, h: img.naturalHeight, dur: 2.5, thumb: reelMini(img, img.naturalWidth, img.naturalHeight) });   /* the timeline's still: small, never the full photo */
   }
   R.clips.push(c);
   if (keep && typeof reelKeep === 'function') reelKeep(c, file);   // copied into the media folder, so the reel can be opened again

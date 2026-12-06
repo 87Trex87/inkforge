@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 648;
+const APP_BUILD = 649;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10551,7 +10551,7 @@ function reelTimeline() {
     if (k === 'add-intro' || k === 'add-outro') { const w = k.slice(4); reelSetStyle(w, true); reelPick(w, w); return; }
     if (k === 'add-blank') { const c = reelBlank(); R.clips.splice(R.sel >= 0 ? R.sel + 1 : R.clips.length, 0, c); reelPick('clip', c.id);
       const g = reelSegments().segs.find(x => x.clip === c); R.t = g.start + 0.01; R.tool = 'text'; reelOvAdd({ text: 'Your text', x: 0.5, y: 0.45, s: 1.2, anim: 'pop' }, g.dur); return; }
-    reelPick(k, k === 'clip' ? +b.dataset.key : b.dataset.key);
+    reelPick(k, k === 'clip' ? +b.dataset.key : b.dataset.key, true);
   };
   reelTlHead();
 }
@@ -11004,8 +11004,12 @@ function reelCanvasBind(cv) {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
 }
 
+/* Just the selection on the timeline: what's picked lights up, nothing is rebuilt. */
+function reelTlMark() { const tl = $('#reel-tl'), p = R.pick; if (!tl?.querySelector('#tl-row')) return false;
+  tl.querySelectorAll('[data-pk]').forEach(b => b.classList.toggle('on', !!p && b.dataset.pk === p.kind && String(b.dataset.key) === String(p.key))); return true; }
 // Select a timeline item: jump the preview to it and open its settings in the Edit tab.
-function reelPick(kind, key) {
+/* light: a tap on the timeline as it is (nothing added or moved), so only the highlight moves */
+function reelPick(kind, key, light) {
   R.pick = { kind, key };
   const segs = reelSegments().segs;
   if (kind === 'clip') {
@@ -11016,7 +11020,7 @@ function reelPick(kind, key) {
   else { const g = segs.find(x => x.key === key); if (g) reelShow(Math.max(0, g.start - 0.05)); }
   R.tab = 'edit';
   $('#reel-tabs')?.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.t === 'edit'));
-  reelTimeline(); reelPanel();
+  if (!(light && reelTlMark())) reelTimeline(); reelPanel();
 }
 
 const reelSeg = (key, cur, opts, attr = 'data-v') => `<div class="seg" data-seg="${key}" style="margin-bottom:12px">${opts.map(([v, l]) =>
@@ -11029,7 +11033,7 @@ const reelSlider = (attr, key, label, min, max, step, val, shown) =>
 function reelFollow() {
   const g = reelSegments().segs.filter(x => R.t >= x.start - 1e-6 && R.t < x.start + x.dur).at(-1); if (!g || (R.pick?.kind === g.kind && R.pick?.key === g.key)) return;
   R.pick = { kind: g.kind, key: g.key }; if (g.kind === 'clip') R.sel = R.clips.findIndex(c => c.id === g.key);
-  reelTimeline(); reelPanel();
+  if (!reelTlMark()) reelTimeline(); reelPanel();
 }
 function reelShow(t) { if (R.playing) reelPause(); R.t = Math.max(0, t); reelSyncVideos(R.t, false); reelRender(); }
 function reelShowCard(kind) {
@@ -11258,7 +11262,7 @@ function reelFilterThumbs(c) {
   document.querySelectorAll('.fx').forEach(b => {
     const cv = b.querySelector('canvas'), x = cv.getContext('2d');
     x.fillStyle = '#000'; x.fillRect(0, 0, 54, 96);
-    drawMedia(x, { ...c, filter: b.dataset.fx, motion: 'none' }, 54, 96, 0);
+    const sm = reelSmall(c); drawMedia(x, { ...c, ...(sm ? { el: sm.cv, w: sm.cv.width, h: sm.cv.height } : {}), filter: b.dataset.fx, motion: 'none' }, 54, 96, 0);
   });
 }
 
@@ -13726,6 +13730,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 649, when: '2026-12-06T10:00', added: [
+    'Reel maker: picking a clip on the timeline is quick again with lots of photos in a reel. The timeline now shows small previews instead of the full photos, and a tap only moves the highlight.'],
+    test: 'Open a reel with many photos and tap between clips on the timeline: each should open at once.' },
   { build: 648, when: '2026-12-04T20:00', added: [
     'Paying cash at the till: tap the amount handed over on a big number pad, and the change shows as you go.',
     'Tattoos and piercings on the till: a piercing’s jewellery now comes off stock, the booking shows it was paid at the till (with its receipt), and voiding a sale leaves a booking you changed since alone.'],
