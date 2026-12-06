@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 655;
+const APP_BUILD = 656;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10449,6 +10449,9 @@ R.tool ||= 'look'; R.stab ||= 'brand'; R.lookTab ||= 'filters';
    under that clip on the timeline. Drag the bar to move it, its end to change how long it lasts; tap it to change
    it: which effect, start, length, speed and strength. */
 const reelClipDur = (c) => reelSegments().segs.find(g => g.clip === c)?.dur || c.dur || 3;
+/* An effect starting `at` into clip c can run on over the clips after it, up to the outro card: how long it can last. */
+const reelFxRoom = (c, at) => { const segs = reelSegments().segs, i = segs.findIndex(g => g.clip === c); if (i < 0) return Math.max(0.1, reelClipDur(c) - at); let t = segs[i].dur - at;
+  for (let j = i + 1; j < segs.length && segs[j].kind === 'clip'; j++) t += segs[j].dur; return Math.max(0.1, Math.min(60, t)); };
 function reelTfxPanel(c) {
   const L = c.tfx || [], sel = L.find(e => e.id === R.tfxSel), D = reelClipDur(c), name = (k) => REEL_TFX.find(x => x[0] === k)?.[1] || k;
   const groups = [...new Set(REEL_TFX.map(x => x[2]))];
@@ -10458,7 +10461,7 @@ function reelTfxPanel(c) {
   if (sel) return `<div class="tfx-head"><b>${esc(name(sel.k))}</b><span class="muted">${sel.at.toFixed(1)}s to ${(sel.at + sel.len).toFixed(1)}s</span>
       <button class="btn small" data-tfdone>Done</button></div>
     ${reelSlider('data-tf', 'at', 'Starts at', 0, Math.max(0, D - 0.1).toFixed(2), 0.05, sel.at, sel.at.toFixed(1) + 's')}
-    ${reelSlider('data-tf', 'len', 'Lasts', 0.1, D.toFixed(2), 0.05, sel.len, sel.len.toFixed(1) + 's')}
+    ${reelSlider('data-tf', 'len', `Lasts ${help('It can run on over the next clips: drag its end on the timeline past this clip, or slide this further.')}`, 0.1, reelFxRoom(c, sel.at).toFixed(2), 0.05, sel.len, sel.len.toFixed(1) + 's' + (sel.at + sel.len > D + 0.01 ? ' \u00b7 into the next clip' + (sel.at + sel.len > D + 0.01 + (reelSegments().segs.find((g, i, a) => a[i - 1]?.clip === c)?.dur || 1e9) ? 's' : '') : ''))}
     ${reelSlider('data-tf', 'sp', 'Speed', 0.25, 4, 0.05, sel.sp || 1, (sel.sp || 1).toFixed(2) + '×')}
     ${reelSlider('data-tf', 'amt', 'Strength', 0.05, 1, 0.05, sel.amt ?? 0.7, Math.round((sel.amt ?? 0.7) * 100) + '%')}
     <div class="row" style="gap:6px;margin:8px 0"><button class="btn small" data-tfall>Whole clip</button><button class="btn small" data-tfdup>Duplicate</button><button class="btn small danger" data-tfdel>Delete</button></div>
@@ -10479,7 +10482,7 @@ function reelTfxBind(ed, c) {
     if (t.closest('[data-tfdup]')) { const d = { ...sel, id: 'e' + Date.now().toString(36), at: Math.min(D - 0.1, sel.at + sel.len) }; d.len = Math.min(sel.len, D - d.at); L.push(d); R.tfxSel = d.id; reelChanged(); reelTimeline(); return reelPanel(); }
     if (t.closest('[data-tfall]')) { sel.at = 0; sel.len = D; reelChanged(); reelTimeline(); reelRender(); return reelPanel(); } });
   ed.addEventListener('input', (e) => { const t = e.target, f = t.dataset.tf; if (!f) return; const sel = (c.tfx || []).find(x => x.id === R.tfxSel); if (!sel) return; const D = reelClipDur(c);
-    sel[f] = +t.value; if (f === 'at') sel.at = Math.min(sel.at, D - 0.1); if (sel.at + sel.len > D) sel.len = Math.max(0.1, D - sel.at);
+    sel[f] = +t.value; if (f === 'at') sel.at = Math.min(sel.at, D - 0.1); sel.len = Math.max(0.1, Math.min(sel.len, reelFxRoom(c, sel.at)));   /* it may run on into the next clips */
     t.closest('.slider').querySelector('b').textContent = f === 'sp' ? sel.sp.toFixed(2) + '×' : f === 'amt' ? Math.round(sel.amt * 100) + '%' : sel[f].toFixed(1) + 's';
     const g = reelSegments().segs.find(x => x.clip === c); if (g && (f === 'at' || f === 'len')) R.t = g.start + sel.at + 0.01;
     reelChanged(); reelTimeline(); reelRender(); });
@@ -10487,7 +10490,7 @@ function reelTfxBind(ed, c) {
 /* The effect bars, in a row under the clips, each under its own clip. */
 function reelTlFx(segs) { let x = 0, bars = '';
   for (const g of segs) { const w = reelSegW(g);
-    if (g.kind === 'clip') for (const e of g.clip.tfx || []) { const pp = w / g.dur, l = x + e.at * pp, bw = Math.max(10, e.len * pp), nm = REEL_TFX.find(q => q[0] === e.k)?.[1] || e.k;
+    if (g.kind === 'clip') for (const e of g.clip.tfx || []) { const l = x + Math.min(e.at, g.dur) * (w / g.dur), bw = Math.max(10, reelTX(g.start + e.at + e.len) - reelTX(g.start + e.at)), nm = REEL_TFX.find(q => q[0] === e.k)?.[1] || e.k;
       bars += `<button class="tl-fx ${R.tfxSel === e.id ? 'on' : ''}" data-tfx="${g.clip.id}:${e.id}" style="left:${l}px;width:${bw}px" title="${esc(nm)}"><span>${esc(nm)}</span><i class="tl-fxe" data-tfxr></i></button>`; }
     x += w; }
   return bars ? `<div class="tl-fxrow">${bars}</div>` : ''; }
@@ -10495,17 +10498,21 @@ function reelTlFxBind(el) { let d = null;
   el.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-tfx]'); if (!b) return; e.stopPropagation(); e.preventDefault();
     const [cid, eid] = b.dataset.tfx.split(':'), c = R.clips.find(q => String(q.id) === cid), fx = c?.tfx?.find(q => q.id === eid); if (!fx) return;
     const g = reelSegments().segs.find(q => q.clip === c), pp = reelSegW(g) / g.dur;
-    d = { b, c, fx, g, pp, x0: e.clientX, at0: fx.at, len0: fx.len, edge: !!e.target.closest('[data-tfxr]'), moved: false }; try { b.setPointerCapture(e.pointerId); } catch {} }, true);
+    d = { b, c, fx, g, pp, x0: e.clientX, at0: fx.at, len0: fx.len, edge: !!e.target.closest('[data-tfxr]'), moved: false, st: $('#tl-stack')?.getBoundingClientRect(), ex0: b.getBoundingClientRect().right }; try { b.setPointerCapture(e.pointerId); } catch {} }, true);
   el.addEventListener('pointermove', (e) => { if (!d) return; const dx = e.clientX - d.x0; if (!d.moved && Math.abs(dx) < 5) return; d.moved = true;
     const D = d.g.dur, ds = dx / d.pp, fx = d.fx;
     /* ends catch on the clip's ends, the playhead and the stickers' ends over this clip, within 10 px (Ctrl or snap off: free) */
     const on = R.snap !== false && !reelMod(e, 'ctrl'), tol = 10 / d.pp, g0 = d.g.start;
     const pts = on ? [0, D, R.t - g0, ...(R.ovl || []).flatMap(q => [q.t0 - g0, q.t1 - g0])].filter(q => q >= 0 && q <= D) : [];
     const sn = (t) => { let best = null, bd = tol; for (const q of pts) { const dd = Math.abs(q - t); if (dd < bd) { bd = dd; best = q; } } return best; };
-    if (d.edge) { const raw = d.at0 + d.len0 + ds, hit = sn(raw); fx.len = Math.max(0.1, Math.min(D - fx.at, hit != null ? hit - fx.at : Math.round((d.len0 + ds) * 20) / 20)); }
+    if (d.edge) { /* its end, in reel time: past the clip it starts in, over the next ones, catching on their ends */
+      const S = reelSegments().segs, T = reelTlTimeAt(d.ex0 + dx - d.st.left), room = reelFxRoom(d.c, fx.at);
+      const ends = on ? [...S.map(q => q.start + q.dur), R.t, ...(R.ovl || []).flatMap(q => [q.t0, q.t1])] : [];
+      let best = null, bd = 10 / Math.max(1e-3, (reelTX(T + 0.5) - reelTX(T)) * 2); for (const q of ends) { const dd = Math.abs(q - T); if (dd < bd) { bd = dd; best = q; } }
+      fx.len = Math.max(0.1, Math.min(room, Math.round(((best ?? T) - g0 - fx.at) * 20) / 20)); }
     else { const a = d.at0 + ds, h0 = sn(a), h1 = sn(a + d.len0), at = h0 != null && (h1 == null || Math.abs(h0 - a) <= Math.abs(h1 - d.len0 - a)) ? h0 : h1 != null ? h1 - d.len0 : Math.round(a * 20) / 20;
-      fx.at = Math.max(0, Math.min(D - fx.len, at)); }
-    d.b.style.left = (Array.from(reelSegments().segs).slice(0, reelSegments().segs.indexOf(d.g)).reduce((a, q) => a + reelSegW(q), 0) + fx.at * d.pp) + 'px'; d.b.style.width = Math.max(10, fx.len * d.pp) + 'px';
+      fx.at = Math.max(0, Math.min(Math.max(0, D - Math.min(fx.len, D)), D - 0.1, at)); fx.len = Math.min(fx.len, reelFxRoom(d.c, fx.at)); }
+    d.b.style.left = reelTX(g0 + fx.at) + 'px'; d.b.style.width = Math.max(10, reelTX(g0 + fx.at + fx.len) - reelTX(g0 + fx.at)) + 'px';
     R.t = d.g.start + fx.at + (d.edge ? fx.len - 0.02 : 0.01); reelRender(); }, true);
   const up = (e) => { if (!d) return; const was = d; d = null; if (was.moved) R.tlMoved = true;
     R.tfxSel = was.fx.id; R.tab = 'edit'; R.tool = 'tfx';
@@ -13893,6 +13900,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 656, when: '2026-12-07T12:00', added: [
+    'Reel maker: an effect can run on over the next clips. Drag the end of its bar past its clip on the timeline (it catches on each clip’s end), or slide Lasts further.'],
+    test: 'Add an effect to a clip, then drag the end of its bar over the next clip: it should carry on through that clip too when you play it.' },
   { build: 655, when: '2026-12-07T10:00', added: [
     'Reel maker: music and voice tracks show their waveform on the timeline, lined up with the clips, so beats and drops can be matched to cuts and effects without listening.'],
     test: 'Add a song in Sound: its block on the timeline should show the waveform, and the spikes should line up with the beats you hear when it plays.' },

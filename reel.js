@@ -619,14 +619,22 @@ function drawWatermark(ctx, s, W, H) {
   ctx.restore();
 }
 
+/* Effects that run on past their own clip's end carry over into the clips after it (not onto the cards): a clip gets
+   its own effects plus any from the clips just before it still running, moved onto its own clock. */
+function reelTfxCarry(seg) { const c = seg.clip, segs = reelSegments().segs, i = segs.findIndex(g => g.key === seg.key); if (i < 1) return c;
+  const base = seg.start - (seg.pre || 0), extra = [];
+  for (let j = i - 1; j >= 0 && segs[j].kind === 'clip'; j--) { const gp = segs[j], own = gp.dur + (gp.pre || 0);
+    for (const e of gp.clip.tfx || []) { if (e.at + e.len <= own + 1e-6) continue; const at = gp.start - (gp.pre || 0) + e.at - base; if (at + e.len > 0) extra.push({ ...e, at }); } }
+  return extra.length ? { ...c, tfx: [...(c.tfx || []), ...extra] } : c; }
 // One segment as it looks `local` seconds in: the clip (with caption and watermark) or a card.
 function drawSeg(ctx, s, W, H, seg, local) {
   local = Math.max(0, local + (seg.pre || 0));   /* a clip that bled in early is that much further along */
   const p = Math.min(1, local / (seg.dur + (seg.pre || 0)));
   if (seg.kind !== 'clip') return drawCard(ctx, s, W, H, p, seg.kind);
   const c = seg.clip;
-  ctx.save(); reelFxPre(ctx, c, W, H, local); reelTfx(ctx, s, c, W, H, local, 'pre'); drawMedia(ctx, c, W, H, p); ctx.restore();
-  reelFxPost(ctx, s, c, W, H, local); reelTfx(ctx, s, c, W, H, local, 'post');
+  const cx = reelTfxCarry(seg);   /* its own timed effects and any running on from before */
+  ctx.save(); reelFxPre(ctx, c, W, H, local); reelTfx(ctx, s, cx, W, H, local, 'pre'); drawMedia(ctx, c, W, H, p); ctx.restore();
+  reelFxPost(ctx, s, c, W, H, local); reelTfx(ctx, s, cx, W, H, local, 'post');
   for (const st of c.stickers || []) reelStkDraw(ctx, s, st, W, H, local, seg.dur);
   if (c.caption) {
     const k = Math.min(W, H) / 1080, L = capLayout(ctx, s, c, W, H), an = R.dragging ? 'none' : c.capAnim || 'fade';
