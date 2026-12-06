@@ -3252,7 +3252,16 @@ button.setx-row:hover { border-color: var(--teal2); }
 .b-ring { margin: 4px 0 10px; }
 .pay-keys { margin-top: 8px; } .pay-keys button { min-height: 46px; font-size: 20px; } .pay-t { font-size: 22px; font-weight: 600; text-align: right; }
 .b-tillp { font-size: 13px; margin: 2px 0 8px; } .b-tillp a { color: var(--teal); font-weight: 600; }
-:root { --app-build: 649; }
+.rc-card { width: min(100%, 580px); } .rc-stage { position: relative; margin: 0; touch-action: none; user-select: none; background: repeating-conic-gradient(#2a2f31 0 25%, #1d2123 0 50%) 0 0 / 16px 16px; }
+.rc-wrap { padding: 15px; display: flex; justify-content: center; } .rc-clip { position: absolute; inset: 0; overflow: hidden; }
+.rc-stage img { display: block; pointer-events: none; } .rc-shade { position: absolute; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); pointer-events: none; }
+.rc-box { position: absolute; outline: 2px solid #fff; cursor: move; } .rc-box.round, .rc-shade.round { border-radius: 50%; } .rc-h { position: absolute; width: 22px; height: 22px; background: #fff; border-radius: 50%; border: 2px solid var(--teal); margin: -11px 0 0 -11px; }
+.rc-h.nw { left: 0; top: 0; cursor: nwse-resize; } .rc-h.ne { left: 100%; top: 0; cursor: nesw-resize; } .rc-h.sw { left: 0; top: 100%; cursor: nesw-resize; } .rc-h.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.rc-h.n, .rc-h.s { width: 26px; height: 10px; border-radius: 5px; margin: -5px 0 0 -13px; left: 50%; cursor: ns-resize; } .rc-h.n { top: 0; } .rc-h.s { top: 100%; }
+.rc-h.w, .rc-h.e { width: 10px; height: 26px; border-radius: 5px; margin: -13px 0 0 -5px; top: 50%; cursor: ew-resize; } .rc-h.w { left: 0; } .rc-h.e { left: 100%; }
+.rc-dim { display: none; } .rc-opts { gap: 8px; margin-top: 12px; flex-wrap: wrap; } .rc-opts .seg { flex: 1 1 200px; }
+@media (pointer: coarse) { .rc-h { width: 30px; height: 30px; margin: -15px 0 0 -15px; } }
+:root { --app-build: 650; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

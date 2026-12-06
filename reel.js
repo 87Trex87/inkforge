@@ -576,7 +576,7 @@ function reelStkImg(st) {
 const _mctx = document.createElement('canvas').getContext('2d');
 function stickerLayout(st, W, H) {
   if (st.text != null) return reelTextLayout(st, W, H);
-  const img = reelStkImg(st), iw = img.naturalWidth || 1, ih = img.naturalHeight || 1;
+  const img = reelStkImg(st), cr = st.crop, iw = (img.naturalWidth || 1) * (cr?.w || 1), ih = (img.naturalHeight || 1) * (cr?.h || 1);   /* a cropped one is the size of what's left */
   const w0 = Math.min(W, H) * 0.35 * st.s, w = w0 * (st.sx || 1), h = w0 * ih / iw * (st.sy || 1);
   return { cx: st.x * W, cy: st.y * H, w, h };
 }
@@ -814,7 +814,11 @@ function reelStkDraw(ctx, s, st, W, H, local, dur) {
   if (fx.includes('glow')) { ctx.shadowColor = s.accent; ctx.shadowBlur = 36 * k; }
   if (st.flip) ctx.scale(-1, 1);
   if (st.text != null) reelTextDraw(ctx, s, st, b, upto, local);
-  else ctx.drawImage(reelHQ(img, b.w * sc), -b.w / 2, -b.h / 2, b.w, b.h);
+  else { const cr = st.crop;
+    if (st.cropShape === 'circle') { ctx.beginPath(); ctx.ellipse(0, 0, b.w / 2, b.h / 2, 0, 0, Math.PI * 2); ctx.clip(); }   /* cut to a circle (an oval when it's not square) */
+    if (cr) { const src = reelHQ(img, b.w * sc / cr.w), SW = src.naturalWidth || src.width, SH = src.naturalHeight || src.height;   /* just the cropped part, from a copy sized for it */
+      ctx.drawImage(src, cr.x * SW, cr.y * SH, cr.w * SW, cr.h * SH, -b.w / 2, -b.h / 2, b.w, b.h); }
+    else ctx.drawImage(reelHQ(img, b.w * sc), -b.w / 2, -b.h / 2, b.w, b.h); }
   ctx.restore();
 }
 /* The selected sticker's handles in canvas pixels: 4 corners (size), 4 sides (stretch, pictures only) and the

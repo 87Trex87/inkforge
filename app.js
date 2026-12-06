@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 649;
+const APP_BUILD = 650;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10356,6 +10356,7 @@ function reelTextDefaults() {
 }
 /* Icons for the reel editor's buttons (24 px grid, drawn in the button's colour). */
 const RI = {
+  crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>',
   media: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
   text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>', page: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 9v6M9 12h6"/>',
   snap: '<path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 7h4M14 7h4"/>', finger: '<path d="M9 11V5a1.5 1.5 0 0 1 3 0v5"/><path d="M12 10V8.5a1.5 1.5 0 0 1 3 0V11"/><path d="M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.6 16a1.6 1.6 0 0 1 2.4-2.1L9 15.5"/>', watch: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',
@@ -11007,6 +11008,47 @@ function reelCanvasBind(cv) {
 /* Just the selection on the timeline: what's picked lights up, nothing is rebuilt. */
 function reelTlMark() { const tl = $('#reel-tl'), p = R.pick; if (!tl?.querySelector('#tl-row')) return false;
   tl.querySelectorAll('[data-pk]').forEach(b => b.classList.toggle('on', !!p && b.dataset.pk === p.kind && String(b.dataset.key) === String(p.key))); return true; }
+/* Cropping a picture sticker: drag the box or its corners over the picture, pick Rectangle or Circle, Done. The crop
+   is kept on the sticker (st.crop: x, y, w, h as parts of the picture; st.cropShape), so the picture itself is never
+   changed and Reset brings it all back. What's left keeps the size it had on the reel. */
+function reelStkCrop(st) { const img = reelStkImg(st); if (!img.naturalWidth) return toast('The picture is still loading.');
+  const iw = img.naturalWidth, ih = img.naturalHeight, c0 = st.crop || { x: 0, y: 0, w: 1, h: 1 }, S = { ...c0, shape: st.cropShape || 'rect', ratio: 'free' };
+  const o = document.createElement('div'); o.id = 'merge-dlg';
+  o.innerHTML = `<div class="card rc-card"><h2>Crop sticker</h2>
+    <div class="rc-wrap"><div class="rc-stage" id="rc-stage"><div class="rc-clip"><img src="${esc(st.url || img.src)}" alt="" draggable="false"><div class="rc-shade" id="rc-shade"></div></div><div class="rc-box" id="rc-box">${['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e'].map(k => `<i class="rc-h ${k}" data-h="${k}"></i>`).join('')}</div></div></div>
+    <div class="row rc-opts"><div class="seg" data-rcs>${[['rect', 'Rectangle'], ['circle', 'Circle']].map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-rcr>${[['free', 'Free'], ['1', 'Square'], ['0.8', '4:5'], ['1.778', '16:9']].map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join('')}</div></div>
+    <div class="row" style="gap:8px;margin-top:12px"><button class="btn" data-rc="reset">Reset</button><span style="flex:1"></span><button class="btn" data-rc="x">Cancel</button><button class="btn primary" data-rc="ok">Done</button></div></div>`;
+  document.body.appendChild(o);
+  const stage = o.querySelector('#rc-stage'), box = o.querySelector('#rc-box'), shade = o.querySelector('#rc-shade'), pic = stage.querySelector('img');
+  const fit = () => { const mw = Math.min(stage.parentElement.clientWidth - 30, 520), mh = Math.min(innerHeight * 0.55, 520), k = Math.min(mw / iw, mh / ih); pic.style.width = iw * k + 'px'; pic.style.height = ih * k + 'px'; stage.style.width = iw * k + 'px'; stage.style.height = ih * k + 'px'; };
+  const draw = () => { for (const el of [box, shade]) { el.style.left = S.x * 100 + '%'; el.style.top = S.y * 100 + '%'; el.style.width = S.w * 100 + '%'; el.style.height = S.h * 100 + '%'; el.classList.toggle('round', S.shape === 'circle'); }
+    o.querySelectorAll('[data-rcs] button').forEach(b => b.classList.toggle('on', b.dataset.v === S.shape)); o.querySelectorAll('[data-rcr] button').forEach(b => b.classList.toggle('on', b.dataset.v === S.ratio)); };
+  /* a ratio (width over height, on screen): the box keeps its middle and is made to fit inside the picture */
+  const setRatio = (v) => { S.ratio = v; if (v === 'free') return draw(); const R2 = +v * ih / iw, cx = S.x + S.w / 2, cy = S.y + S.h / 2; let w = S.w, h = w / R2; if (h > S.h) { h = S.h; w = h * R2; }
+    w = Math.min(w, 1); h = Math.min(w / R2, 1); w = h * R2; S.w = w; S.h = h; S.x = Math.min(1 - w, Math.max(0, cx - w / 2)); S.y = Math.min(1 - h, Math.max(0, cy - h / 2)); draw(); };
+  fit(); draw(); const onRs = () => o.isConnected ? (fit(), draw()) : removeEventListener('resize', onRs); addEventListener('resize', onRs);
+  let d = null; const MIN = 0.05;
+  stage.addEventListener('pointerdown', (e) => { const h = e.target.closest('[data-h]')?.dataset.h, inBox = e.target.closest('#rc-box'); if (!h && !inBox) return; e.preventDefault();
+    try { stage.setPointerCapture(e.pointerId); } catch {} const r = stage.getBoundingClientRect(); d = { h: h || 'move', px: e.clientX, py: e.clientY, r, s: { ...S } }; });
+  stage.addEventListener('pointermove', (e) => { if (!d) return; const dx = (e.clientX - d.px) / d.r.width, dy = (e.clientY - d.py) / d.r.height, s = d.s; let { x, y, w, h } = s;
+    if (d.h === 'move') { x = Math.min(1 - w, Math.max(0, s.x + dx)); y = Math.min(1 - h, Math.max(0, s.y + dy)); }
+    else { if (d.h.includes('w')) { x = Math.min(s.x + s.w - MIN, Math.max(0, s.x + dx)); w = s.x + s.w - x; } if (d.h.includes('e')) w = Math.min(1 - s.x, Math.max(MIN, s.w + dx));
+      if (d.h.includes('n')) { y = Math.min(s.y + s.h - MIN, Math.max(0, s.y + dy)); h = s.y + s.h - y; } if (d.h.includes('s')) h = Math.min(1 - s.y, Math.max(MIN, s.h + dy));
+      if (S.ratio !== 'free') { const R2 = +S.ratio * ih / iw; if (d.h.length === 1 && (d.h === 'n' || d.h === 's')) w = h * R2; else h = w / R2;   /* keep the shape: the other side follows */
+        if (x + w > 1) { w = 1 - x; h = w / R2; } if (y + h > 1) { h = 1 - y; w = h * R2; } if (d.h.includes('w')) x = s.x + s.w - w; if (d.h.includes('n')) y = s.y + s.h - h; } }
+    Object.assign(S, { x, y, w, h }); draw(); });
+  const up = () => { d = null; }; stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  o.onclick = (e) => { const sv = e.target.closest('[data-rcs] [data-v]'); if (sv) { S.shape = sv.dataset.v; if (S.shape === 'circle' && S.ratio === 'free') return setRatio('1'); return draw(); }
+    const rv = e.target.closest('[data-rcr] [data-v]'); if (rv) return setRatio(rv.dataset.v);
+    const a = e.target.closest('[data-rc]')?.dataset.rc; if (!a && e.target !== o) return;
+    if (a === 'reset') { Object.assign(S, { x: 0, y: 0, w: 1, h: 1, shape: 'rect', ratio: 'free' }); return draw(); }
+    o.remove(); if (a !== 'ok') return;
+    const full = S.w > 0.999 && S.h > 0.999, was = st.crop?.w || 1;
+    st.s = (st.s || 1) * (full ? 1 : S.w) / was;   /* what's left stays the size it was on the reel */
+    if (full) delete st.crop; else st.crop = { x: +S.x.toFixed(4), y: +S.y.toFixed(4), w: +S.w.toFixed(4), h: +S.h.toFixed(4) };
+    if (S.shape === 'circle') st.cropShape = 'circle'; else delete st.cropShape;
+    reelChanged(); reelRender(); reelPanel(); }; }
 // Select a timeline item: jump the preview to it and open its settings in the Edit tab.
 /* light: a tap on the timeline as it is (nothing added or moved), so only the highlight moves */
 function reelPick(kind, key, light) {
@@ -11209,7 +11251,7 @@ function reelClipTool(c) {
         <label class="btn small rib-x" data-tip="A PNG with a see-through background works best">${ri('device')}<span>Device</span><input type="file" accept="image/png,image/webp,image/*" multiple hidden data-stkfile></label>
         <button class="btn small rib-x" data-act="stkpf" data-tip="A picture from your portfolio, simulator pieces, references, assets or stencils">${ri('pf')}<span>Portfolio</span></button></div>
       <div class="emo-row">${REEL_EMOJI.map(m => `<button type="button" data-emoji="${m}">${m}</button>`).join('')}</div>`}
-      ${st && mine(st) ? `<div class="reel-sub"><div class="rib-row">${rib('data-act="stkdup"', 'dup', 'Duplicate (Ctrl D)')}${rib('data-act="stkflip"', 'flip', 'Flip (H)')}${rib('data-act="stkup"', 'up', 'Bring forward (Ctrl ])')}${rib('data-act="stkdown"', 'down', 'Send back (Ctrl [)')}${st.sx || st.sy ? rib('data-act="stkunstretch"', 'unstretch', 'Unstretch') : ''}${rib('data-act="stkall"', 'whole', 'Show for the whole reel')}<i class="rib-gap"></i>${rib(`data-stkdel="${si}"`, 'del', 'Delete (Delete)')}</div>
+      ${st && mine(st) ? `<div class="reel-sub"><div class="rib-row">${rib('data-act="stkdup"', 'dup', 'Duplicate (Ctrl D)')}${rib('data-act="stkflip"', 'flip', 'Flip (H)')}${!txt ? rib('data-act="stkcrop"', 'crop', st.crop || st.cropShape ? 'Crop (cropped)' : 'Crop: cut off the edges, or make it a circle') : ''}${rib('data-act="stkup"', 'up', 'Bring forward (Ctrl ])')}${rib('data-act="stkdown"', 'down', 'Send back (Ctrl [)')}${st.sx || st.sy ? rib('data-act="stkunstretch"', 'unstretch', 'Unstretch') : ''}${rib('data-act="stkall"', 'whole', 'Show for the whole reel')}<i class="rib-gap"></i>${rib(`data-stkdel="${si}"`, 'del', 'Delete (Delete)')}</div>
         ${txt ? `<textarea class="in rt-ta" rows="2" data-stt placeholder="Type here">${esc(st.text)}</textarea>
           <div class="rt-bar">${reelFontBtn(st.font, 'st', true)}
             <button class="rt-b ${st.bold === false ? '' : 'on'}" data-sttog="bold" data-tip="Bold" aria-label="Bold"><b>B</b></button><button class="rt-b ${st.ital ? 'on' : ''}" data-sttog="ital" data-tip="Italic" aria-label="Italic"><i>I</i></button>
@@ -11468,6 +11510,7 @@ function reelClipBind(ed, c) {
     if (act === 'stktext') { reelAddText(c); return; }
     if (act === 'stkpara') { R.tool = 'text'; reelOvAdd({ text: 'Write a few lines here. They wrap inside the frame.', box: true, bw: 0.72, align: 'left', x: 0.5, y: 0.6, s: 0.7, lh: 1.25, anim: 'fade' }, 4); return; }
     if (stO && ['stkdup', 'stkflip', 'stkup', 'stkdown', 'stkunstretch'].includes(act)) return reelLayerAct(act.slice(3));
+    if (stO && act === 'stkcrop') return reelStkCrop(stO);
     if (act === 'stkpf') return (async () => { const ref = await dzPortfolioPick(true); if (!ref) return; const url = await Media.url(ref); if (!url) return toast('Could not open that picture.');
       const img = new Image(); img.src = url; await img.decode().catch(() => {}); reelOvAdd({ url, img, ref, x: 0.5, y: 0.4, s: 0.8, anim: 'pop' }); })();
     if (act === 'stkall' && stO) { stO.t0 = 0; stO.t1 = reelSegments().total; toast('It now shows for the whole reel.'); reelChanged(); return reelPanel(); }
@@ -13730,6 +13773,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 650, when: '2026-12-06T12:00', added: [
+    'Reel maker: crop a picture sticker. Its Crop button opens a box to drag over the part you want, as a rectangle or a circle, with Free, Square, 4:5 or 16:9. Reset brings the whole picture back.'],
+    test: 'In a reel, pick a picture sticker › Crop, drag a corner in, pick Circle, Done: only that round part should show on the reel.' },
   { build: 649, when: '2026-12-06T10:00', added: [
     'Reel maker: picking a clip on the timeline is quick again with lots of photos in a reel. The timeline now shows small previews instead of the full photos, and a tap only moves the highlight.'],
     test: 'Open a reel with many photos and tap between clips on the timeline: each should open at once.' },
