@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 654;
+const APP_BUILD = 655;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10557,7 +10557,7 @@ function reelTimeline() {
     const c = R.clips[R.clips.length - 1];
     if (c) reelPick('clip', c.id); else reelChanged();
   });
-  reelTlDrag(el); reelTlLanes(el); reelTlZoomBind(el); reelTlLen(el); reelTlScrub(el); if (!el._tfxb) { el._tfxb = 1; reelTlFxBind(el); }
+  reelTlDrag(el); reelTlLanes(el); reelTlZoomBind(el); reelTlLen(el); reelTlScrub(el); reelWaves(); if (!el._tfxb) { el._tfxb = 1; reelTlFxBind(el); }
   el.onclick = (e) => {
     if (R.lenMoved) { R.lenMoved = false; return; }
     if (e.target.closest('[data-addmenu]')) return reelAddMenu(e.target.closest('[data-addmenu]'));
@@ -10715,10 +10715,32 @@ function reelTlOv(segs, W) {
     return `<div class="tl-ob ${i === sel ? 'on' : ''}" data-ov="${i}" style="left:${x0}px;width:${w}px;top:${14 + r * 24}px">${o.text != null ? `<b>T</b><span>${esc(String(o.text).split('\n')[0])}</span>` : `<img src="${o.url || ''}" alt="">`}${o.tfx?.length ? `<i class="tl-obfx" title="${o.tfx.length} effect${o.tfx.length > 1 ? 's' : ''}"><svg viewBox="0 0 24 24">${RI.fx}</svg>${o.tfx.length > 1 ? o.tfx.length : ''}</i>` : ''}<em data-edge="l"></em><em data-edge="r"></em></div>`; }).join('')}</div>`;
 }
 // Two sound rows under the clips: tracks where they play, with their fades drawn in.
+/* ---------- Waveforms on the music rows ----------
+   Each track's loudness drawn in its block, so beats and drops can be lined up by eye. The song is read once into
+   peaks (100 a second, the loudest of both channels, scaled to the track's own loudest moment) and kept with its
+   audio; each pixel of a block is then placed by the timeline's own time scale (clips have a minimum width, so it
+   isn't even), allowing for where in the song it starts and its speed. */
+const _reelPeaks = new WeakMap();
+function reelPeaks(buf) { let P = _reelPeaks.get(buf); if (P) return P;
+  const R2 = 100, n = Math.max(1, Math.ceil(buf.duration * R2)), v = new Float32Array(n), step = buf.sampleRate / R2;
+  for (let ch = 0; ch < Math.min(2, buf.numberOfChannels); ch++) { const d = buf.getChannelData(ch);
+    for (let i = 0; i < n; i++) { let m = 0; const a = Math.floor(i * step), b = Math.min(d.length, Math.floor((i + 1) * step)); for (let j = a; j < b; j += 3) { const s = d[j] < 0 ? -d[j] : d[j]; if (s > m) m = s; } if (m > v[i]) v[i] = m; } }
+  let mx = 0; for (let i = 0; i < n; i++) if (v[i] > mx) mx = v[i]; if (mx > 0) for (let i = 0; i < n; i++) v[i] = Math.sqrt(v[i] / mx);   /* square root: quiet parts still show */
+  _reelPeaks.set(buf, P = { r: R2, v }); return P; }
+function reelWaves() { const st = $('#tl-stack'); if (!st) return; const cvs = st.querySelectorAll('canvas[data-wv]'); if (!cvs.length) return;
+  const { segs, total } = reelSegments(), W = segs.map(g => reelSegW(g)), dpr = Math.min(2, devicePixelRatio || 1);
+  const tAt = (x) => { let x0 = 0; for (let i = 0; i < segs.length; i++) { if (x < x0 + W[i]) return segs[i].start + Math.max(0, (x - x0) / W[i]) * segs[i].dur; x0 += W[i]; } return total; };
+  cvs.forEach(cv => { const a = (R.aud || []).find(x => x.id === +cv.dataset.wv); if (!a?.buffer) return; const P = reelPeaks(a.buffer), blk = cv.parentElement, w = blk.offsetWidth, h = blk.offsetHeight; if (!w || !h) return;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+    x.fillStyle = blk.classList.contains('r2') ? 'rgba(230,219,245,.55)' : 'rgba(207,238,233,.55)';
+    const left = parseFloat(blk.style.left) || 0, rate = a.rate || 1, off = a.off || 0, mid = h / 2;
+    for (let px = 0; px < w; px++) { const s0 = off + (tAt(left + px) - a.t0) * rate, s1 = off + (tAt(left + px + 1) - a.t0) * rate;
+      const i0 = Math.max(0, Math.floor(s0 * P.r)), i1 = Math.min(P.v.length, Math.max(i0 + 1, Math.ceil(s1 * P.r))); let m = 0; for (let i = i0; i < i1; i++) if (P.v[i] > m) m = P.v[i];
+      const bh = Math.max(1, m * (h - 4)); x.fillRect(px, mid - bh / 2, 1, bh); } }); }
 function reelTlAud(W) {
   const A = R.aud || []; if (!A.length) return '';
   return `<div class="tl-au" style="width:${W}px">${[0, 1].map(r => `<div class="tl-aur">${A.filter(a => a.row === r).map(a => { const x0 = reelTX(a.t0), w = Math.max(18, reelTX(a.t0 + a.len) - x0), fi = (a.fadeIn || 0) / a.len * 100, fo = (a.fadeOut ?? 1) / a.len * 100;
-    return `<div class="tl-ab ${a.id === R.audSel ? 'on' : ''} ${r ? 'r2' : ''}" data-au="${a.id}" style="left:${x0}px;width:${w}px;--fi:${fi}%;--fo:${fo}%"><span>♪ ${esc(a.name)}</span><em data-edge="l"></em><em data-edge="r"></em></div>`; }).join('')}</div>`).join('')}</div>`;
+    return `<div class="tl-ab ${a.id === R.audSel ? 'on' : ''} ${r ? 'r2' : ''}" data-au="${a.id}" style="left:${x0}px;width:${w}px;--fi:${fi}%;--fo:${fo}%"><canvas class="tl-wave" data-wv="${a.id}" aria-hidden="true"></canvas><span>♪ ${esc(a.name)}</span><em data-edge="l"></em><em data-edge="r"></em></div>`; }).join('')}</div>`).join('')}</div>`;
 }
 /* Dragging layer and sound blocks: the middle moves them, either end trims (for sound, the left end trims into the
    song). Sound can be dragged to the other row. */
@@ -10757,7 +10779,7 @@ function reelTlLanes(el) {
     d.b.style.left = x0 + 'px'; d.b.style.width = Math.max(18, x1 - x0) + 'px';
     if (!d.ov) { d.b.style.setProperty('--fi', (o.fadeIn || 0) / o.len * 100 + '%'); d.b.style.setProperty('--fo', (o.fadeOut ?? 1) / o.len * 100 + '%');
       const row = el.querySelectorAll('.tl-aur')[o.row]; if (row && d.b.parentElement !== row) row.appendChild(d.b); d.b.classList.toggle('r2', !!o.row); }
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; reelRender(); });
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; reelRender(); if (d?.b?.classList.contains('tl-ab')) reelWaves(); });   /* a track's waveform keeps up while it's dragged or trimmed */
   });
   const up = () => { if (!d) return; const moved = d.moved; d = null; R.dragLane = false; if (moved) { setTimeout(() => R.laneMoved = false, 60); reelTimeline(); reelRender(); if (R.playing) reelMusicStart(R.t); reelPanel(); } };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
@@ -13871,6 +13893,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 655, when: '2026-12-07T10:00', added: [
+    'Reel maker: music and voice tracks show their waveform on the timeline, lined up with the clips, so beats and drops can be matched to cuts and effects without listening.'],
+    test: 'Add a song in Sound: its block on the timeline should show the waveform, and the spikes should line up with the beats you hear when it plays.' },
   { build: 654, when: '2026-12-06T22:00', added: [
     'Reel maker: texts and stickers stay with the clip they start in. When that clip gets longer or shorter, or moves, they move with it.',
     'Reel maker: drag the red handle on the timeline’s playhead, or press an empty part of the timeline and drag, to move through the reel (as in VN). The slider above still works.'],
