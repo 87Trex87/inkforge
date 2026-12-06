@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 650;
+const APP_BUILD = 651;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -3597,42 +3597,41 @@ const VIEWS = {
         <input class="in" id="reel-name" aria-label="Reel name" placeholder="Reel name">
         <button class="btn icon-btn" id="reel-undo" aria-label="Undo" data-tip="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
         <button class="btn icon-btn" id="reel-redo" aria-label="Redo" data-tip="Redo (Ctrl Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
-        <i class="st-sep"></i>
-        <label class="btn icon-btn rib" data-tip="Add photos or videos" aria-label="Add photos or videos">${ri('media')}<input type="file" accept="image/*,video/*" multiple hidden id="reel-file2"></label>
-        ${rib('data-top="text"', 'text', 'Add text (T)')}
-        ${rib('data-top="blank"', 'page', 'Add a blank page')}
-        <i class="st-sep"></i>
-        <button class="btn icon-btn" data-top="dup" data-tip="Duplicate the selected text, sticker or clip (Ctrl D)" aria-label="Duplicate"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
-        <button class="btn icon-btn" data-top="split" data-tip="Split the video clip at the playhead (S)" aria-label="Split"><svg viewBox="0 0 24 24"><path d="M12 3v18M6 8l-3 4 3 4M18 8l3 4-3 4"/></svg></button>
-        <button class="btn icon-btn" data-top="del" data-tip="Delete the selected text, sticker or clip (Delete)" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
-        <i class="st-sep"></i>
-        ${rib('data-top="snap" id="reel-snap"', 'snap', 'Snap to the centre and other layers (hold Ctrl to skip once)')}
-        ${rib('data-top="fview" id="reel-fview"', 'finger', 'Fingers only move and zoom: the stylus picks and moves text and stickers')}
-        <span class="reel-mods" data-tip="For tablets: tap to hold a key down">${[['shift', '⇧', 'Shift'], ['ctrl', 'Ctrl', 'Ctrl'], ['alt', 'Alt', 'Alt']].map(([m, l, n]) => `<button class="btn" data-mod="${m}" aria-label="Hold ${n}">${l}</button>`).join('')}</span>
+
+        <span class="rt-gap"></span>
         <button class="btn rib-t" data-top="size" id="reel-size" data-tip="The reel's shape: vertical, portrait, square or landscape">9:16</button>
         ${rib('data-top="watch"', 'watch', 'Watch full screen (Esc or tap to stop)')}
-        ${rib('data-top="keys"', 'keys', 'Shortcuts')}
-        <button class="btn icon-btn" data-top="fs" id="reel-fs" aria-label="Full screen" data-tip="Full screen: hides the browser's bars"></button>
+        <span class="rm-wrap"><button class="btn icon-btn" data-top="more" id="reel-more-b" aria-label="More" data-tip="More: page, duplicate, split, delete, snap, keys">${ri('more')}</button>
+          <div class="rm-menu" id="reel-more" hidden>
+            <button class="rm-i" data-top="blank">${ri('page')}<span>Add a blank page</span></button>
+            <button class="rm-i" data-top="dup">${ri('dup')}<span>Duplicate <kbd>Ctrl D</kbd></span></button>
+            <button class="rm-i" data-top="split">${ri('split')}<span>Split video at the playhead <kbd>S</kbd></span></button>
+            <button class="rm-i" data-top="del">${ri('del')}<span>Delete selected <kbd>Del</kbd></span></button>
+            <i class="rm-sep"></i>
+            <button class="rm-i" data-top="snap" id="reel-snap">${ri('snap')}<span>Snap to the centre and layers</span></button>
+            <button class="rm-i" data-top="fview" id="reel-fview">${ri('finger')}<span>Fingers only move and zoom</span></button>
+            <div class="rm-mods" data-tip="For tablets: tap to hold a key down"><span>Hold</span>${[['shift', '⇧', 'Shift'], ['ctrl', 'Ctrl', 'Ctrl'], ['alt', 'Alt', 'Alt']].map(([m, l, n]) => `<button class="btn" data-mod="${m}" aria-label="Hold ${n}">${l}</button>`).join('')}</div>
+            <i class="rm-sep"></i>
+            <button class="rm-i" data-top="keys">${ri('keys')}<span>Keyboard shortcuts</span></button>
+            <button class="rm-i" data-top="fs" id="reel-fs"></button>
+          </div></span>
         <i class="st-sep"></i><button class="btn primary rib-x" id="reel-export" data-tip="Export the reel as a video">${ri('export')}<span>Export</span></button></div>
       <div class="reel-wrap">
         <div class="reel-stage">
           <div class="reel-vp" id="reel-vp"><canvas id="reel-cv" width="${PREVIEW_W}" height="${PREVIEW_H}"></canvas>
+            <nav class="reel-rail" id="reel-rail">${REEL_RAIL.map(([k, ic, l]) => k === '|' ? '<i class="rr-sep"></i>' : k === 'media' ? `<label class="rr-b" data-rt="media" data-tip="${l}" aria-label="${l}">${ri(ic)}<input type="file" accept="image/*,video/*" multiple hidden id="reel-file2"></label>` : `<button class="rr-b" data-rt="${k}" data-tip="${l}" aria-label="${l.replace(/:.*/, '')}">${ri(ic)}</button>`).join('')}</nav>
             <div class="reel-zoom"><button class="btn icon-btn" data-z="-" aria-label="Zoom out" data-tip="Zoom out (Ctrl −)">−</button><button class="btn" data-z="fit" id="reel-zv" data-tip="Fit (Ctrl 0)">Fit</button><button class="btn icon-btn" data-z="+" aria-label="Zoom in" data-tip="Zoom in (Ctrl +)">+</button></div></div>
           <div class="reel-ctrl">
             <button class="btn icon-btn" id="reel-restart" aria-label="Play from the start" data-tip="Play from the start"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5l-10 7 10 7z"/></svg></button>
             <button class="btn icon-btn" id="reel-play" aria-label="Play"></button>
             <input type="range" id="reel-scrub" min="0" step="0.01" value="0" aria-label="Scrub">
             <span id="reel-time" class="muted"></span>
-            <span class="tl-zoom" data-tip="Timeline zoom: also Ctrl + wheel, or pinch on the timeline"><button class="btn icon-btn" data-tz="-" aria-label="Zoom the timeline out">−</button><button class="btn" data-tz="fit" aria-label="Fit the whole reel">Fit</button><button class="btn icon-btn" data-tz="+" aria-label="Zoom the timeline in">+</button></span>
-            <label class="reel-pbar" data-tip="A thin accent bar along the top that fills as the reel plays"><input type="checkbox" id="reel-pbar"><span>Progress bar</span></label>
+            <span class="tl-zoom" data-tip="Timeline zoom: also Ctrl + wheel, or pinch on the timeline"><button class="btn icon-btn" data-tz="-" aria-label="Zoom the timeline out">−</button><button class="btn icon-btn" data-tz="fit" aria-label="Fit the whole reel" data-tip="Fit the whole reel">${ri('fitw')}</button><button class="btn icon-btn" data-tz="+" aria-label="Zoom the timeline in">+</button></span>
           </div>
           <div class="reel-tl" id="reel-tl"></div>
           <div class="reel-quick" id="reel-quick" hidden></div>
         </div>
         <div class="reel-side">
-          <div class="seg" id="reel-tabs" style="margin-bottom:12px">
-            ${[['edit', 'Edit'], ['style', 'Style'], ['music', 'Sound'], ['tpl', 'Templates']].map(([k, l]) => `<button data-t="${k}" class="${R.tab === k ? 'on' : ''}" style="flex:1" data-tip="${l}" aria-label="${l}">${ri(k)}<span>${l}</span></button>`).join('')}
-          </div>
           <div id="reel-panel"></div>
         </div>
       </div>`,
@@ -3651,8 +3650,8 @@ const VIEWS = {
       const sc = $('#reel-scrub');
       sc.addEventListener('input', () => { R.scrubbing = true; if (R.playing) reelPause(); R.t = +sc.value; reelSyncVideos(R.t, false); reelRender(); reelFollow(); });
       sc.addEventListener('change', () => { R.scrubbing = false; });
-      $('#reel-tabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; R.tab = b.dataset.t;
-        $('#reel-tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); reelPanel(); };
+      reelRailBind($('#reel-rail'));
+      if (!reelRailBind.out) { reelRailBind.out = 1; document.addEventListener('pointerdown', (e) => { const m = $('#reel-more'); if (m && !m.hidden && !e.target.closest?.('.rm-wrap')) { m.hidden = true; $('#reel-more-b')?.classList.remove('on'); } }); }   /* a tap anywhere else closes More */
       document.querySelector('.tl-zoom').onclick = (e) => { const b = e.target.closest('[data-tz]'); if (!b) return; const z = b.dataset.tz; z === 'fit' ? reelTlZoom(1, null, true) : reelTlZoom(z === '+' ? 1.5 : 1 / 1.5); };
       $('#reel-export').onclick = () => {
         const o = document.createElement('div'); o.id = 'merge-dlg'; const q = reelStyle().quality;
@@ -3669,14 +3668,18 @@ const VIEWS = {
       R.mods ||= {}; reelModsDraw();
       R.snap = Settings.get('reel_snap', '1') !== '0'; reelSnapBtn(); reelSizeBtn();
       const fsb = $('#reel-fs'), fsShow = () => { if (!fsb.isConnected) return document.removeEventListener('fullscreenchange', fsShow); const on = FS.on();
-        fsb.innerHTML = on ? '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+        fsb.innerHTML = (on ? '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>') + `<span>${on ? 'Exit full screen' : 'Full screen'}</span>`;
         fsb.classList.toggle('on', on); fsb.dataset.tip = on ? 'Exit full screen' : "Full screen: hides the browser's bars"; };
       document.addEventListener('fullscreenchange', fsShow); fsShow();
       reelViewBind();
-      const pb = $('#reel-pbar'); if (pb) { pb.checked = !!reelStyle().progress; pb.onchange = () => { reelSetStyle('progress', pb.checked); reelRender(); }; }
+
       document.querySelector('.reel-top').onclick = (e) => {
         const m = e.target.closest('[data-mod]'); if (m) { R.mods[m.dataset.mod] = !R.mods[m.dataset.mod]; return reelModsDraw(); }
         const b = e.target.closest('[data-top]'); if (!b) return; const a = b.dataset.top, c = R.clips[R.sel], lay = R.layer?.startsWith('stk') || R.multi?.size > 1;
+        if (a === 'more') { const m = $('#reel-more'); m.hidden = !m.hidden; b.classList.toggle('on', !m.hidden);
+          if (!m.hidden) { const r = b.getBoundingClientRect(); m.style.top = r.bottom + 6 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px'; }   /* fixed: the bar would clip it */
+          return; }
+        if (b.closest('#reel-more') && !['snap', 'fview'].includes(a)) { $('#reel-more').hidden = true; $('#reel-more-b')?.classList.remove('on'); }
         if (a === 'text') { if (!c) return toast('Add a clip or a page first.'); return reelAddText(c); }
         if (a === 'blank') return reelAddBlank();
         if (a === 'dup') { if (lay) return reelLayerAct('dup'); return reelClipDup(c); }
@@ -10356,6 +10359,8 @@ function reelTextDefaults() {
 }
 /* Icons for the reel editor's buttons (24 px grid, drawn in the button's colour). */
 const RI = {
+  more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>', fitw: '<path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3"/><path d="M8 12h8"/>',
+  trans: '<rect x="2" y="6" width="8" height="12" rx="1.5"/><rect x="14" y="6" width="8" height="12" rx="1.5"/><path d="M10 12h4M12.5 10.5l1.5 1.5-1.5 1.5"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>',
   media: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
   text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>', page: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 9v6M9 12h6"/>',
@@ -11065,6 +11070,31 @@ function reelPick(kind, key, light) {
   if (!(light && reelTlMark())) reelTimeline(); reelPanel();
 }
 
+/* The tool rail beside the preview: what used to be two rows of tabs. A clip's tools (look, frame, effects, speed,
+   text, stickers) work on the clip picked, or the one under the playhead; the rest open the reel-wide panels. */
+const REEL_RAIL = [['media', 'media', 'Add photos or videos'], ['text', 'text', 'Text: headings and paragraphs (T)'], ['stickers', 'sticker', 'Stickers: emoji, pictures and logos'], ['|'],
+  ['look', 'look', 'Look: filters, colour and overlays'], ['frame', 'frame', 'Frame: zoom, move and motion'], ['tfx', 'fx', 'Effects over time'], ['speed', 'gauge', 'Speed: ramps and slow motion (videos)'], ['trans', 'trans', 'Transitions between clips'], ['|'],
+  ['style', 'style', 'Style: captions, intro and outro, watermark, progress bar'], ['music', 'music', 'Sound: music and voiceover'], ['tpl', 'tpl', 'Templates']];
+const REEL_RAIL_TAB = { style: 'style', music: 'music', tpl: 'tpl' };
+function reelRailMark() { const r = $('#reel-rail'); if (!r) return; const p = R.pick, c = p?.kind === 'clip' ? R.clips.find(x => x.id === p.key) : null;
+  r.querySelectorAll('[data-rt]').forEach(b => { const k = b.dataset.rt; b.classList.toggle('on', REEL_RAIL_TAB[k] ? R.tab === k : k === 'trans' ? R.tab === 'edit' && p?.kind === 'trans' : R.tab === 'edit' && !!c && R.tool === k);
+    if (k === 'speed') b.hidden = !!c && c.type !== 'video'; }); }
+function reelRailBind(r) { if (!r) return;
+  r.addEventListener('pointerdown', (e) => e.stopPropagation());   /* a tap here never starts a drag or pan on the preview */
+  r.onclick = (e) => { const b = e.target.closest('[data-rt]'); if (!b || b.dataset.rt === 'media') return; e.stopPropagation(); const k = b.dataset.rt;
+    if (REEL_RAIL_TAB[k]) { R.tab = k; reelRailMark(); return reelPanel(); }
+    const { segs } = reelSegments(); if (!R.clips.length) return toast('Add photos or videos first.');
+    if (k === 'trans') { const at = reelSegAt(segs, R.t), i = segs.indexOf(at), g = segs[i + 1] || at; if (segs.length < 2) return toast('Add a second clip for a transition.'); return reelPick('trans', g.key, true); }
+    /* a clip tool: the clip picked, or the one at the playhead */
+    let c = R.pick?.kind === 'clip' ? R.clips.find(x => x.id === R.pick.key) : null;
+    if (!c) { const at = reelSegAt(segs, R.t); c = at?.kind === 'clip' ? at.clip : R.clips[0]; }
+    if (k === 'speed' && c.type !== 'video') return toast('Speed is for video clips.');
+    R.tool = k; if (R.pick?.kind === 'clip' && R.pick.key === c.id && R.tab === 'edit') { reelRailMark(); return reelPanel(); }
+    reelPick('clip', c.id, true); };
+  /* short preview (a phone): the rail wraps into a second column rather than running off the bottom */
+  const vp = $('#reel-vp'), fit = () => { if (!r.isConnected) return R.railObs?.disconnect(); const n = r.querySelectorAll('.rr-b:not([hidden])').length, seps = r.querySelectorAll('.rr-sep').length, step = parseFloat(getComputedStyle(r.querySelector('.rr-b')).height) + 2 || 36;
+    const room = Math.max(3, Math.floor((vp.clientHeight - 18) / step)), two = room < n + seps * 0.3; r.classList.toggle('two', two); r.style.setProperty('--rr', two ? Math.ceil(n / 2) : n); };
+  R.railObs?.disconnect(); R.railObs = new ResizeObserver(fit); R.railObs.observe(vp); fit(); reelRailMark(); }
 const reelSeg = (key, cur, opts, attr = 'data-v') => `<div class="seg" data-seg="${key}" style="margin-bottom:12px">${opts.map(([v, l]) =>
   `<button ${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>`;
 const reelSlider = (attr, key, label, min, max, step, val, shown) =>
@@ -11106,7 +11136,7 @@ function reelPeekTransition(key) {
 }
 
 async function reelPanel() {
-  const el = $('#reel-panel'); if (!el) return;
+  const el = $('#reel-panel'); if (!el) return; reelRailMark();
   const s = reelStyle();
   // One set of named listeners for every panel; adding the same function again is a no-op.
   el.addEventListener('input', reelStyleInput);
@@ -11149,7 +11179,9 @@ async function reelPanel() {
   } else if (R.tab === 'style') {
     el.innerHTML = `<div class="reel-tools" id="reel-stabs">${REEL_STYLE_TABS.map(([k, l]) => `<button data-stab="${k}" class="${R.stab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="card">${await reelStyleSection(s)}</div>
-      <p class="muted" style="font-size:12px;margin:6px 4px 0">Style is saved and reused on every reel, so your posts look consistent.</p>`;
+      <label class="toggle reel-pb" data-tip="A thin accent bar along the top that fills as the reel plays"><input type="checkbox" id="reel-pbar" ${s.progress ? 'checked' : ''}><span>Progress bar</span></label>
+      <p class="muted" style="font-size:12px;margin:6px 4px 0">Used on every reel ${help('Style is saved and reused on every reel, so your posts look consistent.')}</p>`;
+    $('#reel-pbar').onchange = (e) => { reelSetStyle('progress', e.target.checked); reelRender(); };
     el.addEventListener('input', reelStyleInput);
     el.addEventListener('click', reelStyleClick);
     el.addEventListener('change', reelStyleChange);
@@ -13773,6 +13805,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 651, when: '2026-12-06T15:00', added: [
+    'Reel maker: the tools are now a rail of icons on the left of the preview (hover or hold one for its name), in place of the two rows of tabs.',
+    'Reel maker: the top bar is shorter and fits a phone. Blank page, duplicate, split, delete, snap, the hold keys, shortcuts and full screen are under More (the three dots). Progress bar is now in Style.'],
+    test: 'Open a reel on your phone: the rail should sit on the left of the preview, the top bar should fit, and More should open its list.' },
   { build: 650, when: '2026-12-06T12:00', added: [
     'Reel maker: crop a picture sticker. Its Crop button opens a box to drag over the part you want, as a rectangle or a circle, with Free, Square, 4:5 or 16:9. Reset brings the whole picture back.'],
     test: 'In a reel, pick a picture sticker › Crop, drag a corner in, pick Circle, Done: only that round part should show on the reel.' },
