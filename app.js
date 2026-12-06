@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 656;
+const APP_BUILD = 657;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10373,6 +10373,7 @@ function reelTextDefaults() {
 }
 /* Icons for the reel editor's buttons (24 px grid, drawn in the button's colour). */
 const RI = {
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>', fitw: '<path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3"/><path d="M8 12h8"/>',
   trans: '<rect x="2" y="6" width="8" height="12" rx="1.5"/><rect x="14" y="6" width="8" height="12" rx="1.5"/><path d="M10 12h4M12.5 10.5l1.5 1.5-1.5 1.5"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>',
@@ -10552,6 +10553,7 @@ function reelTimeline() {
   });
   el.innerHTML = `<div class="tl-track" id="tl-track">
       <div class="tl-addw"><button class="tl-addb" data-addmenu aria-label="Add" data-tip="Add photos, videos, a page, or the intro and outro">+</button>
+        ${(R.ovl || []).length ? `<button class="tl-lyb ${R.ovOpen ? 'on' : ''}" data-ovfold aria-label="${R.ovOpen ? 'Hide' : 'Show'} the text and sticker rows" aria-expanded="${!!R.ovOpen}" data-tip="${R.ovOpen ? 'Fold away' : 'Open'} the text and sticker rows (${R.ovl.length})">${ri('layers')}<b>${R.ovl.length}</b><i>${R.ovOpen ? '\u25be' : '\u25b8'}</i></button>` : ''}
         <input type="file" accept="image/*,video/*" multiple hidden id="reel-file"></div>
       <div class="tl-stack" id="tl-stack">${reelTlOv(segs, x)}<div class="tl-row" id="tl-row">${blocks}${marks}${segs.length ? ['@start', '@end'].map(kk => { const ed = reelEdge(kk);
         return `<button class="tl-tr tl-edgetr ${ed ? 'own' : ''} ${on('trans', kk)}" data-pk="trans" data-key="${kk}" style="left:${kk === '@start' ? 0 : x}px" aria-label="${kk === '@start' ? 'Opening' : 'Closing'} transition" data-tip="${kk === '@start' ? 'How the reel starts' : 'How the reel ends'}">${REEL_EDGE_ICON[ed?.type || 'none']}</button>`; }).join('') : ''}</div>${reelTlFx(segs)}${reelTlAud(x)}<i class="tl-head" id="tl-head"><b class="tl-knob" data-tip="Drag to move through the reel"></b></i></div>
@@ -13900,6 +13902,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 657, when: '2026-12-07T14:00', added: [
+    'Reel maker: a layers button under the + at the left of the timeline folds and opens the text and sticker rows. It stays put while you scroll and shows how many there are.'],
+    test: 'In a reel with text, fold the text rows, scroll the timeline to the end, then tap the layers button under the +: the rows should open again.' },
   { build: 656, when: '2026-12-07T12:00', added: [
     'Reel maker: an effect can run on over the next clips. Drag the end of its bar past its clip on the timeline (it catches on each clip’s end), or slide Lasts further.'],
     test: 'Add an effect to a clip, then drag the end of its bar over the next clip: it should carry on through that clip too when you play it.' },
