@@ -1063,6 +1063,7 @@ function reelRender() {
   if (sc && !R.scrubbing) { sc.max = total || 0; sc.value = R.t; }
   if (tm) tm.textContent = `${R.t.toFixed(1)} / ${total.toFixed(1)}s`;
   if (typeof reelTlHead === 'function') reelTlHead();
+  if (typeof reelSelBar === 'function') reelSelBar();   /* the selection's own bar follows it */
 }
 function reelPlay() {
   const { total } = reelSegments();

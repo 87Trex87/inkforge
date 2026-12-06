@@ -3282,7 +3282,18 @@ button.setx-row:hover { border-color: var(--teal2); }
 .reel-side .reel-pb { display: flex; margin: 0 0 6px; }
 .tl-zoom .btn.icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.3; }
 @media (max-width: 600px) { .rr-b { width: 32px; height: 32px; } .rr-b svg { width: 18px; height: 18px; } .reel-rail { left: 4px; top: 4px; } .reel-top .in { flex: 1 1 80px !important; } }
-:root { --app-build: 651; }
+/* reel maker panels: one-line hints (the how-to in a ? tip), a title on the reel-wide panels, effect groups */
+.reel-side .rp-hint { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin: 0 0 8px; }
+.reel-side .rp-hint .muted { margin-left: auto; font-size: 11px; } .reel-side .rp-hint .help { margin: 0; }
+.reel-side .rp-title { font: 600 13px var(--ui); color: var(--ink); margin: 2px 2px 8px; }
+.reel-side .reel-clip-head b { display: flex; align-items: baseline; gap: 8px; min-width: 0; } .reel-side .rp-of { font-weight: 500; font-size: 11px; white-space: nowrap; }
+.reel-side .rp-grp { margin-bottom: 6px !important; }
+.reel-selbar { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(15,18,19,.92); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+.reel-selbar[hidden] { display: none; } .reel-selbar button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+.reel-selbar button:hover { background: var(--bg3); } .reel-selbar button.del { color: var(--red, #e0605a); }
+.reel-selbar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.reel-vp.watching .reel-selbar { display: none; }
+:root { --app-build: 652; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

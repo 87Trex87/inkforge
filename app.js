@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 651;
+const APP_BUILD = 652;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -10438,7 +10438,9 @@ const reelClipDur = (c) => reelSegments().segs.find(g => g.clip === c)?.dur || c
 function reelTfxPanel(c) {
   const L = c.tfx || [], sel = L.find(e => e.id === R.tfxSel), D = reelClipDur(c), name = (k) => REEL_TFX.find(x => x[0] === k)?.[1] || k;
   const groups = [...new Set(REEL_TFX.map(x => x[2]))];
-  const grid = (on) => groups.map(g => `<div class="lbl" style="margin:8px 0 4px">${g}</div><div class="tfx-grid">${REEL_TFX.filter(x => x[2] === g).map(([k, l, , d]) => `<button class="tfx-b ${on === k ? 'on' : ''}" data-tfk="${k}" data-tip="${d}">${l}</button>`).join('')}</div>`).join('');
+  if (!groups.includes(R.tfxGrp)) R.tfxGrp = groups[0];   /* one group at a time: the whole list ran over a screen */
+  const grid = (on) => `<div class="seg rp-grp" data-tfgrp>${groups.map(g => `<button type="button" data-v="${esc(g)}" class="${R.tfxGrp === g ? 'on' : ''}">${g}</button>`).join('')}</div>
+    <div class="tfx-grid">${REEL_TFX.filter(x => x[2] === R.tfxGrp).map(([k, l, , d]) => `<button class="tfx-b ${on === k ? 'on' : ''}" data-tfk="${k}" data-tip="${d}">${l}</button>`).join('')}</div>`;
   if (sel) return `<div class="tfx-head"><b>${esc(name(sel.k))}</b><span class="muted">${sel.at.toFixed(1)}s to ${(sel.at + sel.len).toFixed(1)}s</span>
       <button class="btn small" data-tfdone>Done</button></div>
     ${reelSlider('data-tf', 'at', 'Starts at', 0, Math.max(0, D - 0.1).toFixed(2), 0.05, sel.at, sel.at.toFixed(1) + 's')}
@@ -10447,10 +10449,11 @@ function reelTfxPanel(c) {
     ${reelSlider('data-tf', 'amt', 'Strength', 0.05, 1, 0.05, sel.amt ?? 0.7, Math.round((sel.amt ?? 0.7) * 100) + '%')}
     <div class="row" style="gap:6px;margin:8px 0"><button class="btn small" data-tfall>Whole clip</button><button class="btn small" data-tfdup>Duplicate</button><button class="btn small danger" data-tfdel>Delete</button></div>
     <details class="tfx-change"><summary>Change the effect</summary>${grid(sel.k)}</details>`;
-  return `<p class="muted" style="font-size:12px;margin:0 0 4px">Tap an effect to put it on this clip at the playhead. It shows as a bar under the clip: drag it to move it, drag its end to make it longer or shorter, tap it to change it.${L.length ? ` This clip has ${L.length}.` : ''}</p>${grid(null)}`;
+  return `<p class="rp-hint">Tap one to add it at the playhead ${help('It shows as a bar under the clip on the timeline: drag it to move it, drag its end to make it longer or shorter, tap it to change it.')}${L.length ? `<span class="muted">${L.length} on this clip</span>` : ''}</p>${grid(null)}`;
 }
 function reelTfxBind(ed, c) {
   ed.addEventListener('click', (e) => { const t = e.target, L = (c.tfx ||= []), sel = L.find(x => x.id === R.tfxSel), D = reelClipDur(c);
+    const gb = t.closest('[data-tfgrp] [data-v]'); if (gb) { R.tfxGrp = gb.dataset.v; return reelPanel(); }
     const tk = t.closest('[data-tfk]');
     if (tk) { if (sel && t.closest('.tfx-change')) { sel.k = tk.dataset.tfk; reelChanged(); reelTimeline(); reelPanel(); return reelPeekFx(c, sel); }
       const g = reelSegments().segs.find(x => x.clip === c), here = g ? R.t - g.start : 0, at = here > 0 && here < D - 0.2 ? here : 0, len = Math.min(1.5, D - at);
@@ -10491,7 +10494,7 @@ function reelTlFxBind(el) { let d = null;
     d.b.style.left = (Array.from(reelSegments().segs).slice(0, reelSegments().segs.indexOf(d.g)).reduce((a, q) => a + reelSegW(q), 0) + fx.at * d.pp) + 'px'; d.b.style.width = Math.max(10, fx.len * d.pp) + 'px';
     R.t = d.g.start + fx.at + (d.edge ? fx.len - 0.02 : 0.01); reelRender(); }, true);
   const up = (e) => { if (!d) return; const was = d; d = null; if (was.moved) R.tlMoved = true;
-    R.tfxSel = was.fx.id; R.tab = 'edit'; R.tool = 'tfx'; document.querySelectorAll('#reel-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'edit'));
+    R.tfxSel = was.fx.id; R.tab = 'edit'; R.tool = 'tfx';
     if (!(R.pick?.kind === 'clip' && R.pick.key === was.c.id)) R.pick = { kind: 'clip', key: was.c.id };
     if (!was.moved) R.t = was.g.start + was.fx.at + 0.01;
     reelChanged(); reelTimeline(); reelRender(); reelPanel(); };
@@ -10547,10 +10550,10 @@ function reelTimeline() {
     if (e.target.closest('[data-ovfold]')) { R.ovOpen = !R.ovOpen; return reelTimeline(); }
     if (R.laneMoved) { R.laneMoved = false; return; }
     const ob = e.target.closest('[data-ov]'); if (ob) { const i = +ob.dataset.ov, st = R.ovl[i]; R.layer = 'stk' + i; R.tab = 'edit'; R.tool = st.text != null ? 'text' : 'stickers';
-      document.querySelectorAll('#reel-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'edit'));
+     
       if (!(R.t >= st.t0 && R.t < st.t1)) R.t = st.t0 + 0.01; const c = R.pick?.kind === 'clip' ? R.clips.find(x => x.id === R.pick.key) : R.clips[0]; if (c && R.pick?.kind !== 'clip') R.pick = { kind: 'clip', key: c.id };
       reelSyncVideos(R.t, false); reelTimeline(); reelRender(); return reelPanel(); }
-    const ab = e.target.closest('[data-au]'); if (ab) { R.audSel = +ab.dataset.au; R.tab = 'music'; document.querySelectorAll('#reel-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'music')); reelTimeline(); return reelPanel(); }
+    const ab = e.target.closest('[data-au]'); if (ab) { R.audSel = +ab.dataset.au; R.tab = 'music'; reelTimeline(); return reelPanel(); }
     if (R.tlMoved) { R.tlMoved = false; return; }
     const b = e.target.closest('[data-pk]'); if (!b) return;
     const k = b.dataset.pk;
@@ -10856,10 +10859,10 @@ function reelCanvasBind(cv) {
   // Opens the panel that belongs to a layer, so its controls are right there.
   const openFor = (o, seg) => {
     if (o.kind === 'card') { if (R.pick?.kind !== o.card) reelPick(o.card, o.card); return; }
-    if (o.kind === 'wm') return;   /* moved straight on the preview; its settings are in Style › Brand */
+    if (o.kind === 'wm') { if (R.tab !== 'style' || R.stab !== 'brand') { R.tab = 'style'; R.stab = 'brand'; reelPanel(); } return; }   /* its settings: Style › Brand */
     const want = o.kind === 'cap' || o.clip.stickers?.[o.i]?.text != null ? 'text' : 'stickers';
     const ck = seg.kind === 'clip' ? seg.key : (R.clips[R.sel] || R.clips[0])?.id;   /* on a card: keep a clip's tools open */
-    R.tab = 'edit'; document.querySelectorAll('#reel-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'edit'));
+    R.tab = 'edit';
     if (ck != null && (R.pick?.kind !== 'clip' || R.pick.key !== ck || R.tool !== want)) { const t = R.t; R.tool = want; reelPick('clip', ck); reelShow(t); }
     else reelPanel();
     reelTimeline();
@@ -10921,10 +10924,15 @@ function reelCanvasBind(cv) {
       return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= o.box.w / 2 + 8 * p.k && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= o.box.h / 2 + 8 * p.k; };
     const hit = [...list].reverse().find(inBox);
     /* Framing a picture or video: dragging an empty part of it moves the picture itself (not the view). */
-    const mc = R.tool === 'frame' && seg?.kind === 'clip' && R.pick?.kind === 'clip' && R.pick.key === seg.key ? R.clips.find(q => q.id === seg.key) : null;
-    if (!hit && mc && mc.type !== 'blank' && pts.size === 1) { if (R.layer) R.layer = null; R.dragging = true;
+    const mc = seg?.kind === 'clip' && R.pick?.kind === 'clip' && R.pick.key === seg.key && (R.tool === 'frame' || R.vz?.z === 1) ? R.clips.find(q => q.id === seg.key) : null;
+    if (!hit && mc && mc.type !== 'blank' && pts.size === 1) { if (R.layer) { R.layer = null; reelRender(); } R.dragging = true;
       drag = { mode: 'media', c: mc, sx: p.x, sy: p.y, ox0: mc.ox || 0, oy0: mc.oy || 0 }; return; }
-    if (!hit) { drag = null; if (R.layer) { R.layer = null; reelRender(); } pts.delete(e.pointerId); R.panStart?.(e); return; }
+    if (!hit) { drag = null; if (R.layer) { R.layer = null; reelRender(); } pts.delete(e.pointerId); R.panStart?.(e);
+      /* a tap (not a pan) on the clip or card under it picks that, so its tools open */
+      if (seg && pts.size === 0) { const x0 = e.clientX, y0 = e.clientY; addEventListener('pointerup', (u) => { if (Math.hypot(u.clientX - x0, u.clientY - y0) > 8) return;
+        if (seg.kind === 'clip') { if (R.pick?.kind !== 'clip' || R.pick.key !== seg.key || R.tab !== 'edit') { if (!REEL_RAIL.some(x => x[0] === R.tool) || ['trans'].includes(R.tool)) R.tool = 'look'; const t = R.t; reelPick('clip', seg.key, true); reelShow(t); } }
+        else if (R.pick?.kind !== seg.kind) reelPick(seg.kind, seg.kind, true); }, { once: true, capture: true }); }
+      return; }
     R.layer = hit.id; R.dragging = true; R.pxk = p.k;
     if (hit.kind === 'stk' && reelMod(e, 'alt')) {   /* Alt-drag leaves a copy behind and moves the new one */
       const st = hit.clip.stickers[hit.i], { img, ...rest } = st; hit.clip.stickers.splice(hit.i, 0, { ...JSON.parse(JSON.stringify(rest)), img }); hit.i++; hit.id = 'stk' + hit.i; R.layer = hit.id;
@@ -11002,7 +11010,7 @@ function reelCanvasBind(cv) {
     pts.delete(e.pointerId); clearTimeout(R.holdT);
     if (drag?.g && !pts.size) { drag = null; R.dragging = false; reelChanged(); return reelRender(); }
     if (pts.size) { if (drag?.mode === 'pinch') drag = null; if (drag?.mode === 'mpinch') { const q = [...pts.values()][0], c = drag.c; drag = { mode: 'media', c, sx: q.x, sy: q.y, ox0: c.ox || 0, oy0: c.oy || 0 }; } return; }
-    if (drag?.mode === 'media' || drag?.mode === 'mpinch') { drag = null; R.dragging = false; reelChanged(); return reelPanel(); }
+    if (drag?.mode === 'media' || drag?.mode === 'mpinch') { const moved = drag.live || drag.mode === 'mpinch'; drag = null; R.dragging = false; if (!moved) return reelRender(); reelChanged(); return reelPanel(); }
     if (drag?.o.kind === 'card' || drag?.o.kind === 'wm') Settings.set('reel_style', Settings.cache.reel_style);
     if (drag?.o.kind === 'card' || drag?.o.kind === 'cap' || ['corner', 'side', 'rot'].includes(drag?.mode)) reelPanel();   // enables the reset buttons, updates the sliders
     drag = null; R.dragging = false; R.guides = []; reelRender();
@@ -11010,6 +11018,36 @@ function reelCanvasBind(cv) {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
 }
 
+/* ---------- The selection's own bar ----------
+   A small bar of the actions you reach for most, sitting just above what's selected on the preview: a text or sticker
+   (duplicate, flip, crop, forward, back, delete) or, with nothing on it picked, the clip itself (duplicate, split,
+   delete). It follows the selection as it's dragged and hides while playing. Called after every redraw, so it only
+   touches the page when what it shows changes. */
+const REEL_SB = { stk: [['dup', 'dup', 'Duplicate (Ctrl D)'], ['flip', 'flip', 'Flip (H)'], ['crop', 'crop', 'Crop'], ['up', 'up', 'Bring forward (Ctrl ])'], ['down', 'down', 'Send back (Ctrl [)'], ['del', 'del', 'Delete (Delete)']],
+  clip: [['cdup', 'dup', 'Duplicate clip (Ctrl D)'], ['csplit', 'split', 'Split at the playhead (S)'], ['cdel', 'del', 'Remove clip (Delete)']] };
+function reelSelBar() {
+  const vp = $('#reel-vp'), cv = $('#reel-cv'); if (!vp || !cv) return; let bar = $('#reel-selbar');
+  const hide = () => { if (bar && !bar.hidden) bar.hidden = true; };
+  if (R.playing || R.watching || R.recording || R.multi?.size > 1) return hide();
+  const si = R.layer?.startsWith('stk') ? +R.layer.slice(3) : -1, st = R.ovl?.[si], c = R.pick?.kind === 'clip' ? R.clips.find(x => x.id === R.pick.key) : null;
+  let kind = null, box = null;
+  if (st && R.t >= st.t0 && R.t < st.t1) { kind = 'stk'; box = stickerLayout(st, cv.width, cv.height); }
+  else if (!R.layer && c && R.tab === 'edit') { const g = reelSegAt(reelSegments().segs, R.t); if (g?.kind === 'clip' && g.clip === c) { kind = 'clip'; box = { cx: cv.width / 2, cy: cv.height * 0.06, w: 0, h: 0 }; } }
+  if (!kind) return hide();
+  if (!bar) { bar = document.createElement('div'); bar.id = 'reel-selbar'; bar.className = 'reel-selbar'; vp.appendChild(bar);
+    bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-sb]'); if (!b) return; e.stopPropagation(); const a = b.dataset.sb, cc = R.clips[R.sel];
+      if (a === 'crop') { const s2 = R.ovl?.[+R.layer?.slice(3)]; return s2 && reelStkCrop(s2); }
+      if (a === 'cdup') return cc && reelClipDup(cc); if (a === 'csplit') return cc && reelClipSplit(cc); if (a === 'cdel') return R.sel >= 0 && reelRemoveClip(R.sel);
+      reelLayerAct(a); }); }
+  const isTxt = kind === 'stk' && st.text != null, list = REEL_SB[kind].filter(([a]) => !(isTxt && (a === 'crop' || a === 'flip')) && !(a === 'csplit' && c?.type !== 'video'));
+  const key = kind + ':' + list.map(x => x[0]).join(); if (bar.dataset.k !== key) { bar.dataset.k = key; bar.innerHTML = list.map(([a, ic, tip]) => `<button data-sb="${a}" data-tip="${tip}" aria-label="${tip.replace(/ \(.*\)$/, '')}" class="${a.includes('del') ? 'del' : ''}">${ri(ic)}</button>`).join(''); }
+  /* canvas pixels to the viewport's own: above the item, kept inside the preview */
+  const r = cv.getBoundingClientRect(), vr = vp.getBoundingClientRect(), k = r.width / cv.width, a = (kind === 'stk' ? st.rot || 0 : 0) * Math.PI / 180;
+  const hh = Math.abs(box.w * Math.sin(a)) / 2 + Math.abs(box.h * Math.cos(a)) / 2, x = r.left - vr.left + box.cx * k, top = r.top - vr.top + (box.cy - hh) * k;
+  if (bar.hidden) bar.hidden = false; if (!bar._sz || bar._sz.k !== key) bar._sz = { k: key, w: bar.offsetWidth, h: bar.offsetHeight }; const bw = bar._sz.w, bh = bar._sz.h;   /* measured once per set of buttons, never mid-drag */
+  bar.style.left = Math.max(4, Math.min(vr.width - bw - 4, x - bw / 2)) + 'px'; bar.style.top = Math.max(4, Math.min(vr.height - bh - 4, kind === 'clip' ? r.top - vr.top + 8 : top - bh - 26 * Math.max(1, k * 2))) + 'px';
+}
 /* Just the selection on the timeline: what's picked lights up, nothing is rebuilt. */
 function reelTlMark() { const tl = $('#reel-tl'), p = R.pick; if (!tl?.querySelector('#tl-row')) return false;
   tl.querySelectorAll('[data-pk]').forEach(b => b.classList.toggle('on', !!p && b.dataset.pk === p.kind && String(b.dataset.key) === String(p.key))); return true; }
@@ -11066,7 +11104,6 @@ function reelPick(kind, key, light) {
   } else if (kind === 'intro' || kind === 'outro') reelShowCard(kind);
   else { const g = segs.find(x => x.key === key); if (g) reelShow(Math.max(0, g.start - 0.05)); }
   R.tab = 'edit';
-  $('#reel-tabs')?.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.t === 'edit'));
   if (!(light && reelTlMark())) reelTimeline(); reelPanel();
 }
 
@@ -11153,7 +11190,7 @@ async function reelPanel() {
       R.sel = R.clips.indexOf(c);
       el.innerHTML = `<div class="reel-tools" id="reel-tools">${REEL_CLIP_TOOLS.filter(([k]) => k !== 'speed' || c.type === 'video').map(([k, l]) => `<button data-tool="${k}" class="${R.tool === k ? 'on' : ''}" data-tip="${k === 'speed' ? 'Speed: ramps, slow motion and speed-ups' : l}" aria-label="${l}">${ri({ look: 'look', frame: 'frame', tfx: 'fx', speed: 'gauge', text: 'text', stickers: 'sticker' }[k])}<span>${l}</span></button>`).join('')}</div>
         <div class="card reel-clip-ed">
-          <div class="reel-clip-head"><b>${c.type === 'video' ? 'Video' : c.type === 'blank' ? 'Blank page' : 'Photo'} ${R.sel + 1} of ${R.clips.length}</b>
+          <div class="reel-clip-head"><b>${esc((REEL_RAIL.find(x => x[0] === R.tool)?.[2] || '').split(':')[0])}<span class="muted rp-of">${c.type === 'video' ? 'Video' : c.type === 'blank' ? 'Page' : 'Photo'} ${R.sel + 1} of ${R.clips.length}</span></b>
             <span class="rib-inl">${rib('data-cact="dup"', 'dup', 'Duplicate clip (Ctrl D)')}${c.type === 'video' ? rib('data-cact="split"', 'split', 'Split at the playhead (S)') + rib('data-cact="freeze"', 'freeze', 'Freeze frame: a still of this moment, held for 2 seconds') : ''}${rib('data-cact="still"', 'camera', 'Save this frame as a picture')}${c.type !== 'blank' ? rib('data-cact="swap"', 'swap', 'Replace the picture or video, keeping its length, look, stickers and effects') : ''}</span>
             <button class="reel-x" data-act="del" data-tip="Remove this clip (Delete)" aria-label="Remove clip"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div>
           ${reelClipTool(c)}</div>`;
@@ -11175,9 +11212,9 @@ async function reelPanel() {
         : '<b>Add photos or videos to start.</b><span class="muted">Use the + at the left of the timeline, or + Media at the top.</span>'}</div>`;
     }
   } else if (R.tab === 'tpl') {
-    el.innerHTML = reelTplPanel();
+    el.innerHTML = '<div class="rp-title">Templates</div>' + reelTplPanel();
   } else if (R.tab === 'style') {
-    el.innerHTML = `<div class="reel-tools" id="reel-stabs">${REEL_STYLE_TABS.map(([k, l]) => `<button data-stab="${k}" class="${R.stab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    el.innerHTML = `<div class="rp-title">Style</div><div class="reel-tools" id="reel-stabs">${REEL_STYLE_TABS.map(([k, l]) => `<button data-stab="${k}" class="${R.stab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="card">${await reelStyleSection(s)}</div>
       <label class="toggle reel-pb" data-tip="A thin accent bar along the top that fills as the reel plays"><input type="checkbox" id="reel-pbar" ${s.progress ? 'checked' : ''}><span>Progress bar</span></label>
       <p class="muted" style="font-size:12px;margin:6px 4px 0">Used on every reel ${help('Style is saved and reused on every reel, so your posts look consistent.')}</p>`;
@@ -11187,7 +11224,7 @@ async function reelPanel() {
     el.addEventListener('change', reelStyleChange);
   } else {
     const { total } = reelSegments(), A = R.aud || [], a = A.find(x => x.id === R.audSel) || null;
-    el.innerHTML = `<div class="card">
+    el.innerHTML = `<div class="rp-title">Sound</div><div class="card">
       <div class="reel-addrow"><label class="btn small primary rib-x" data-tip="A song on row 1">${ri('music')}<span>Add music</span><input type="file" accept="audio/*" hidden id="reel-mfile" data-row="0"></label>
         <label class="btn small rib-x" data-tip="A second row: a voiceover, or a song that blends into the next">${ri('plus')}<span>Voice / row 2</span><input type="file" accept="audio/*" hidden id="reel-mfile2" data-row="1"></label></div>
       ${A.length ? `<div class="aud-list">${A.map(x => `<button class="aud-it ${x === a ? 'on' : ''}" data-aud="${x.id}"><i>${x.row ? '2' : '1'}</i><b>${esc(x.name)}</b><span>${(x.rate || 1) !== 1 ? x.rate.toFixed(2) + '× · ' : ''}${x.t0.toFixed(1)}s · ${x.len.toFixed(1)}s</span></button>`).join('')}</div>` : ''}
@@ -11199,7 +11236,7 @@ async function reelPanel() {
         ${reelSlider('data-m', 'fadeIn', 'Fade in', 0, 5, 0.1, a.fadeIn || 0, (a.fadeIn || 0).toFixed(1) + 's')}
         ${reelSlider('data-m', 'fadeOut', 'Fade out', 0, 5, 0.1, a.fadeOut ?? 1, (a.fadeOut ?? 1).toFixed(1) + 's')}
 </div>`
-      : `<p class="muted" style="font-size:12px;margin:8px 0 0">${A.length ? 'Tap a track here or on the timeline to set it. Drag it on the timeline to move it, drag its end to change its length.' : 'Add a song or a voiceover from this device. Free music without credit: pixabay.com/music.'} Reel: ${total.toFixed(1)}s.</p>`}
+      : `<p class="rp-hint">${A.length ? 'Tap a track to set it' : 'A song or a voiceover from this device'} ${help(A.length ? 'Tap a track here or on the timeline. On the timeline, drag it to move it and drag its end to change its length.' : 'Free music without credit: pixabay.com/music.')}<span class="muted">Reel ${total.toFixed(1)}s</span></p>`}
     </div>`;
     for (const id of ['#reel-mfile', '#reel-mfile2']) $(id).addEventListener('change', async (e) => {
       const f = e.target.files[0]; if (!f) return; const row = +e.target.dataset.row;
@@ -11252,7 +11289,7 @@ function reelClipTool(c) {
       <div class="row"><button class="btn small" data-act="adjreset" ${Object.values(a).some(Boolean) ? '' : 'disabled'}>Reset adjustments</button>
         <button class="btn small" data-act="adjall" data-tip="Give every clip these adjustments and this filter">Apply to all clips</button></div>`; }
   if (R.tool === 'tfx') return reelTfxPanel(c);
-  if (R.tool === 'fx') return `<p class="muted" style="font-size:12px;margin:0 0 10px">Looks laid over the whole clip. Tap to turn on; mix as many as you like. For an effect on part of the clip, use Effects.</p>
+  if (R.tool === 'fx') return `<p class="rp-hint">Over the whole clip; mix any ${help('Tap to turn one on or off. For an effect on just part of the clip, use Effects.')}</p>
       <div class="fx-list">${REEL_FX.map(([k, l, d]) => `<button class="tr tr-s ${c.fx?.includes(k) ? 'on' : ''}" data-fxk="${k}" data-tip="${d}"><b>${l}</b></button>`).join('')}</div>
       ${c.fx?.length ? '<div class="row" style="margin-top:10px"><button class="btn small" data-act="fxclear">Turn all off</button></div>' : ''}`;
   if (R.tool === 'frame' && c.type === 'blank') { const sw = (k) => `<span class="ink-dots">${(k === 'bg2' ? [''] : []).map(col => `<button class="ink ${(c[k] || '') === col ? 'on' : ''}" data-blk="${k}" data-v="${col}" style="background:${col || 'repeating-linear-gradient(45deg,#333 0 4px,#555 4px 8px)'}" aria-label="${col || 'None'}"></button>`).join('')}<input type="color" data-blkc="${k}" value="${c[k] || '#000000'}" aria-label="Any colour">${reelPalExtra(col => `data-blk="${k}" data-v="${col}"`, 'data-v', 'data-blk=' + k, c[k])}</span>`;
@@ -11318,7 +11355,7 @@ function reelClipTool(c) {
           ${reelSlider('data-stk-n', 'rot', 'Turn', -180, 180, 1, st.rot || 0, (st.rot || 0) + '°')}
           ${reelSlider('data-stk-n', 'op', 'Opacity', 0.1, 1, 0.05, st.op ?? 1, Math.round((st.op ?? 1) * 100) + '%')}`)}
 </div>`
-      : `<p class="muted" style="font-size:12px;margin:8px 0 0">${txt ? 'Tap a text above or on the preview to edit it.' : 'Tap a sticker above or on the preview to set how it appears and moves.'} Corners size it, sides stretch it, the gold dot turns it. Keys: Delete, arrows, + −, [ ], Ctrl D, Ctrl C / V.</p>`}`;
+      : `<p class="rp-hint">${txt ? 'Tap a text to edit it' : 'Tap a sticker to set it'}, here or on the preview ${help('On the preview: corners size it, sides stretch it, the gold dot turns it. Keys: Delete, arrows, + and \u2212, [ and ], Ctrl D, Ctrl C and V.')}</p>`}`;
   }
   const here = reelSegments().segs.find(x => x.clip === c);
   const canSplit = video && here && R.t > here.start + 0.3 && R.t < here.start + here.dur - 0.3;
@@ -11619,9 +11656,9 @@ async function reelCardPanel(s, kind) {
       : `<label class="field"><span>Outro text</span><input class="in" data-s="outroText" value="${esc(s.outroText)}"></label>`}
     ${reelSlider('data-s', kind + 'Dur', 'Duration', 0.8, 6, 0.1, s[kind + 'Dur'], (+s[kind + 'Dur']).toFixed(1) + 's')}
     <label class="toggle" style="display:inline-flex;margin-bottom:12px" data-tip="Your studio logo above the text on both cards"><input type="checkbox" data-s="cardLogo" ${s.cardLogo ? 'checked' : ''}><span>Show logo</span></label>
-    ${hasLogo ? '' : '<p class="muted" style="font-size:12px;margin:-4px 0 12px">Add your studio logo in More › Settings to use it here.</p>'}
+    ${hasLogo ? '' : `<p class="rp-hint">No logo yet ${help('Add your studio logo in More › Settings to use it here.')}</p>`}
     <div class="row" style="margin-bottom:12px"><button class="btn small" data-cardpos="${kind}" ${s[kind + 'Pos'] ? '' : 'disabled'}>Reset text position and size</button></div>
-    <p class="muted" style="font-size:12px;margin:-4px 0 12px">Drag the card text on the preview to move it; drag its corner dot to resize.</p>
+    <p class="rp-hint">Drag the text on the preview ${help('Drag the card text on the preview to move it; drag its corner dot to resize.')}</p>
     <div class="lbl">Background image ${help('A photo of your studio or a tattoo behind the card text. Lower the opacity so the text stays readable.')}</div>
     <div class="row" style="margin-bottom:12px;flex-wrap:nowrap">
       <span class="bg-thumb">${bgUrl ? `<img src="${bgUrl}" alt="">` : ''}</span>
@@ -11662,7 +11699,7 @@ async function reelStyleSection(s) {
   const swatches = (k) => `<span class="ink-dots" data-sw="${k}">${reelPalExtra(c => `data-v="${c}"`, 'data-v', '', s[k])}</span>`;
   const seg = (k, opts) => `<div class="seg" data-st="${k}" style="margin-bottom:12px">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(s[k]) === String(v) ? 'on' : ''}" style="flex:1">${l}</button>`).join('')}</div>`;
   const hasLogo = !!reelLogoRef(s);
-  const noLogo = '<p class="muted" style="font-size:12px;margin:-4px 0 12px">Add your studio logo in More › Settings to use it here.</p>';
+  const noLogo = `<p class="rp-hint">No logo yet ${help('Add your studio logo in More › Settings to use it here.')}</p>`;
   if (!REEL_STYLE_TABS.some(([k]) => k === R.stab)) R.stab = 'brand';
   if (R.stab === 'brand') {
     const lu = reelLogoRef(s) ? await Media.url(reelLogoRef(s)) : '';
@@ -11679,7 +11716,7 @@ async function reelStyleSection(s) {
       ${seg('wmMode', [['off', 'Off'], ['text', 'Handle'], ['logo', 'Logo']])}
       ${s.wmMode === 'logo' && !hasLogo ? noLogo : ''}
       ${s.wmMode !== 'off' ? `${reelSlider('data-s', 'wmOp', 'Opacity', 0.2, 1, 0.05, s.wmOp, Math.round(s.wmOp * 100) + '%')}
-      <p class="muted" style="font-size:12px;margin:4px 0 0">Drag the watermark on the preview to place it; its corner dot sizes it. ${s.wmXY ? '<button class="link" data-wmreset>Back to bottom right</button>' : ''}</p>` : ''}`;
+      <p class="rp-hint">Drag it on the preview ${help('Drag the watermark on the preview to place it; its corner dot sizes it.')}${s.wmXY ? '<button class="link" data-wmreset>Back to bottom right</button>' : ''}</p>` : ''}`;
   }
   if (R.stab === 'trans') {
     const custom = Object.keys(R.trans).length;
@@ -11882,7 +11919,7 @@ function reelTplApply(t) {
 function reelTplPanel() {
   const list = reelTemplates(), cur = list.find(x => x.id === R.tplId);
   return `<div class="card">
-    <p class="muted" style="font-size:13px;margin:0 0 12px">Save the current look as a template: intro and outro cards, backgrounds, logo, text, watermark and transitions, plus each clip's length, look and motion. Apply it later and new photos and videos pick up the same settings.</p>
+    <p class="rp-hint">Save this reel's look to use again ${help('A template keeps the intro and outro cards, backgrounds, logo, text, watermark and transitions, plus each clip\u2019s length, look and motion. Apply it later and new photos and videos pick up the same settings.')}</p>
     <div class="tpl-list">${list.map(t => `<div class="tpl ${t.id === R.tplId ? 'on' : ''}">
         <span class="tpl-n"><b>${esc(t.name)}</b><span class="muted">${t.slots.length} clip setting${t.slots.length === 1 ? '' : 's'}${t.id === R.tplId ? ' · in use' : ''}</span></span>
         <button class="btn small primary" data-tpl-apply="${t.id}">Apply</button>
@@ -13805,6 +13842,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 652, when: '2026-12-06T18:00', added: [
+    'Reel maker: tap anything on the preview to pick it and open its tool. That includes a clip’s photo (drag it to frame it), a text, a sticker, a card or the watermark.',
+    'Reel maker: a small bar above what’s picked has its quick actions: duplicate, flip, crop, forward, back and delete for stickers and text; duplicate, split and remove for a clip.',
+    'Reel maker: tidier panels. Each one says which tool it is, the instructions sit behind a ? tip, and Effects shows one group at a time.'],
+    test: 'In a reel, tap a clip’s photo on the preview, then drag it: it should move in the frame. Tap a sticker: its bar should show above it.' },
   { build: 651, when: '2026-12-06T15:00', added: [
     'Reel maker: the tools are now a rail of icons on the left of the preview (hover or hold one for its name), in place of the two rows of tabs.',
     'Reel maker: the top bar is shorter and fits a phone. Blank page, duplicate, split, delete, snap, the hold keys, shortcuts and full screen are under More (the three dots). Progress bar is now in Style.'],
