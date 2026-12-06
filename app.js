@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 652;
+const APP_BUILD = 653;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -3613,9 +3613,9 @@ const VIEWS = {
             <div class="rm-mods" data-tip="For tablets: tap to hold a key down"><span>Hold</span>${[['shift', '⇧', 'Shift'], ['ctrl', 'Ctrl', 'Ctrl'], ['alt', 'Alt', 'Alt']].map(([m, l, n]) => `<button class="btn" data-mod="${m}" aria-label="Hold ${n}">${l}</button>`).join('')}</div>
             <i class="rm-sep"></i>
             <button class="rm-i" data-top="keys">${ri('keys')}<span>Keyboard shortcuts</span></button>
-            <button class="rm-i" data-top="fs" id="reel-fs"></button>
           </div></span>
-        <i class="st-sep"></i><button class="btn primary rib-x" id="reel-export" data-tip="Export the reel as a video">${ri('export')}<span>Export</span></button></div>
+        <i class="st-sep"></i><button class="btn primary rib-x" id="reel-export" data-tip="Export the reel as a video">${ri('export')}<span>Export</span></button>
+        <button class="btn icon-btn" data-top="fs" id="reel-fs" aria-label="Full screen" data-tip="Full screen: hides the browser's bars"></button></div>
       <div class="reel-wrap">
         <div class="reel-stage">
           <div class="reel-vp" id="reel-vp"><canvas id="reel-cv" width="${PREVIEW_W}" height="${PREVIEW_H}"></canvas>
@@ -3668,7 +3668,7 @@ const VIEWS = {
       R.mods ||= {}; reelModsDraw();
       R.snap = Settings.get('reel_snap', '1') !== '0'; reelSnapBtn(); reelSizeBtn();
       const fsb = $('#reel-fs'), fsShow = () => { if (!fsb.isConnected) return document.removeEventListener('fullscreenchange', fsShow); const on = FS.on();
-        fsb.innerHTML = (on ? '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>') + `<span>${on ? 'Exit full screen' : 'Full screen'}</span>`;
+        fsb.innerHTML = on ? '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
         fsb.classList.toggle('on', on); fsb.dataset.tip = on ? 'Exit full screen' : "Full screen: hides the browser's bars"; };
       document.addEventListener('fullscreenchange', fsShow); fsShow();
       reelViewBind();
@@ -8671,7 +8671,7 @@ document.getElementById('rf-btn')?.addEventListener('click', () => { if (typeof 
   const b = document.getElementById('fs-btn'); if (!b) return;
   const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
   const ios = /iP(hone|od)/.test(navigator.userAgent);
-  b.hidden = standalone || (!FS.can() && !ios);
+  b.hidden = !FS.can() && (!ios || standalone);   /* the installed app too (on Android it still hides the status bar); not on an iPhone already added to the Home Screen, which is full screen */
   const ON = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>', OFF = '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
   const show = () => { const on = FS.on(); b.innerHTML = on ? OFF : ON; b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); b.dataset.tip = on ? 'Exit full screen' : 'Full screen: hides the browser\'s bars'; };
   b.onclick = () => FS.can() ? FS.set(!FS.on()) : toast('On iPhone: tap Share, then "Add to Home Screen". InkForge then opens full screen.', 6000);
@@ -11209,7 +11209,7 @@ async function reelPanel() {
       R.pick = null; reelQuick();
       el.innerHTML = `<div class="card reel-hint">${R.clips.length
         ? '<b>Tap the timeline to edit.</b><span class="muted">A clip opens its look, frame, text and sticker tools; drag its ends to change its length. A card opens its text and background. The small dots between them are transitions: each one can be different.</span>'
-        : '<b>Add photos or videos to start.</b><span class="muted">Use the + at the left of the timeline, or + Media at the top.</span>'}</div>`;
+        : '<b>Add photos or videos to start.</b><span class="muted">Use the + at the left of the timeline, or the photo button at the top of the tool rail.</span>'}</div>`;
     }
   } else if (R.tab === 'tpl') {
     el.innerHTML = '<div class="rp-title">Templates</div>' + reelTplPanel();
@@ -13842,6 +13842,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 653, when: '2026-12-06T20:00', added: [
+    'Full screen is always at the top right: the last button on the top bar (in the installed app too), and in the reel maker after Export instead of under More.'],
+    test: 'On your phone, the full screen button should be the last one at the top right, on the home screen and in the reel maker.' },
   { build: 652, when: '2026-12-06T18:00', added: [
     'Reel maker: tap anything on the preview to pick it and open its tool. That includes a clip’s photo (drag it to frame it), a text, a sticker, a card or the watermark.',
     'Reel maker: a small bar above what’s picked has its quick actions: duplicate, flip, crop, forward, back and delete for stickers and text; duplicate, split and remove for a clip.',

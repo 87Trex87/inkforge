@@ -3293,7 +3293,10 @@ button.setx-row:hover { border-color: var(--teal2); }
 .reel-selbar button:hover { background: var(--bg3); } .reel-selbar button.del { color: var(--red, #e0605a); }
 .reel-selbar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .reel-vp.watching .reel-selbar { display: none; }
-:root { --app-build: 652; }
+.tb-right + .tb-fs { margin-left: 8px; }   /* full screen: last, at the top right, beside the badges */
+@media (max-width: 420px) { #topbar .tb-ic, #topbar .tb-fs { width: 30px; height: 30px; } #topbar .tb-draw { gap: 2px; } #topbar .tb-fs + .tb-fs { margin-left: 2px; } #topbar .tb-draw + .tb-fs { margin-left: 2px; } #topbar .tb-right { margin-left: 4px; } #topbar .tb-right + .tb-fs { margin-left: 4px; } }   /* room for full screen on the top row of a phone */
+@media (max-width: 600px) { .reel-top .in { min-width: 0 !important; flex: 1 1 50px !important; } .reel-top .st-sep { display: none; } }   /* the name gives way so full screen fits at the end */
+:root { --app-build: 653; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
