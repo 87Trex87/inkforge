@@ -1627,7 +1627,9 @@ dzSwatchTools();
    photo clip. Everything else becomes picture stickers in the same places and sizes: a group, or a layer with what's
    clipped to it, is one sticker; text blocks sitting close together are one; more than 10 and the nearest ones are
    combined. Each gets an entrance (text slides up, pictures pop, shapes zoom in, one big picture fades), one after
-   the other. 3 to 6 seconds, by how many there are; no intro or outro card. Opens it in the reel maker. */
+   the other, picked at random from those that suit it. 3 to 6 seconds, by how many there are; no intro or outro card.
+   A design with pages: each page is its own clip with its own pieces (the master's on every page), with a transition
+   picked at random between them. Each tap makes a new reel; the design is never changed. Opens it in the reel maker. */
 async function dzAnimate(doc, name) {
   if (typeof REEL_SIZES === 'undefined' || typeof reelStyle !== 'function') return toast('The reel maker is not loaded yet.');
   /* A progress window while it works (a few seconds on a tablet), with Cancel: stops between steps and lets go of
@@ -1641,55 +1643,67 @@ async function dzAnimate(doc, name) {
   const step = async (done, of, what) => { dlg.querySelector('#dz-animbar').style.width = Math.round(done / of * 100) + '%'; dlg.querySelector('#dz-animst').textContent = what; await new Promise(r => setTimeout(r, 0)); };
   const quit = async () => { for (const r of saved) await Media.release(r); dlg.remove(); toast('Animate cancelled.'); };
   try {
-  const L = doc.layers.filter(l => !l.hide && (!doc.sides || dzSide(l) === 'f' || l.side === 'm'));
-  const bgIds = new Set(), units = []; let cur = null;
-  for (const l of L) {
-    if (l.bgpic) { bgIds.add(l.id); cur = { bg: true }; continue; }
-    if (l.clip && cur) { if (cur.bg) bgIds.add(l.id); else { cur.ids.push(l.id); cur.ls.push(l); } continue; }   /* clipped: goes with the layer under it */
-    if (l.g && cur && !cur.bg && cur.g === l.g) { cur.ids.push(l.id); cur.ls.push(l); continue; }
-    cur = { ids: [l.id], ls: [l], g: l.g }; units.push(cur);
-  }
-  const box = (u) => { const B = u.ls.map(dzBounds); return { x0: Math.min(...B.map(b => b.x0)), y0: Math.min(...B.map(b => b.y0)), x1: Math.max(...B.map(b => b.x1)), y1: Math.max(...B.map(b => b.y1)) }; };
-  const join = (a, b) => ({ ids: [...a.ids, ...b.ids], ls: [...a.ls, ...b.ls], g: a.g });
-  /* Text close together (a heading over its lines, a paragraph in pieces) comes in as one. */
-  for (let i = 0; i < units.length - 1; i++) { const a = units[i], b = units[i + 1];
-    if (!a.ls.every(l => l.t === 'text') || !b.ls.every(l => l.t === 'text')) continue;
-    const A = box(a), B = box(b), gap = Math.max(A.y0, B.y0) - Math.min(A.y1, B.y1), over = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0);
-    if (gap < Math.max(40, doc.h * 0.03) && over > 0) { units.splice(i, 2, join(a, b)); i--; } }
-  while (units.length > 10) { let best = 0, bs = Infinity;   /* too many: the neighbours that together take the least room */
-    for (let i = 0; i < units.length - 1; i++) { const b = box(join(units[i], units[i + 1])), a = (b.x1 - b.x0) * (b.y1 - b.y0); if (a < bs) { bs = a; best = i; } }
-    units.splice(best, 2, join(units[best], units[best + 1])); }
+  /* each page is a clip: its background a photo, its pieces stickers on it (the master's pieces on every page) */
+  const faces = doc.sides ? dzOutFaces(doc) : ['f'];
   const sc = Math.min(1, 1440 / Math.max(doc.w, doc.h)), W = Math.round(doc.w * sc), H = Math.round(doc.h * sc);
   const canvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const blob = (c, t, q) => new Promise(r => c.toBlob(r, t, q));
-  const steps = units.length + 2; await step(0, steps, 'The background…'); if (stop) return quit();
-  const bgc = canvas(); await dzDraw(bgc, doc, sc, { only: bgIds, noStencil: true });
-  const bgRef = await Media.save(await blob(bgc, 'image/jpeg', 0.92), 'jpg'); saved.push(bgRef);
   const r0 = doc.w / doc.h, size = [...REEL_SIZES].sort((a, b) => Math.abs(Math.log(a[3] / a[4] / r0)) - Math.abs(Math.log(b[3] / b[4] / r0)))[0];
   const [ar, , , FW, FH] = size, fit = Math.abs(Math.log(FW / FH / r0)) < 0.03, f = Math.min(FW / doc.w, FH / doc.h), ox = (FW - doc.w * f) / 2, oy = (FH - doc.h * f) / 2;
-  const n = units.length, dur = Math.max(3, Math.min(6, 3 + (n - 1) * 0.5)), gap = n > 1 ? Math.min(0.45, dur * 0.45 / (n - 1)) : 0;
-  const big = units.map(u => { const b = box(u); return (b.x1 - b.x0) * (b.y1 - b.y0); }), main = big.indexOf(Math.max(0, ...big)), mainBig = big[main] > doc.w * doc.h * 0.35;
-  const ovl = [];
-  for (let i = 0; i < n; i++) { await step(i + 1, steps, `Piece ${i + 1} of ${n}…`); if (stop) return quit();
-    const u = units[i], c = canvas(); await dzDraw(c, doc, sc, { only: new Set(u.ids), noBg: true, noStencil: true });
-    const px = c.getContext('2d').getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 3) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    if (x1 < 0) continue;   /* nothing shows */
-    x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); x1 = Math.min(W - 1, x1 + 2); y1 = Math.min(H - 1, y1 + 2);
-    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, cut = document.createElement('canvas'); cut.width = cw; cut.height = ch; cut.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
-    const ref = await Media.save(await blob(cut, 'image/png'), 'png'); saved.push(ref);
-    const bw = cw / sc, cx = (x0 + cw / 2) / sc, cy = (y0 + ch / 2) / sc, kind = u.ls.every(l => l.t === 'text') ? 'text' : u.ls.some(l => l.t === 'image' || l.t === 'table') ? 'pic' : 'shape';
-    const anim = i === main && mainBig ? { anim: 'fade' } : kind === 'text' ? { anim: 'slide', adir: 'up' } : kind === 'pic' ? { anim: 'pop' } : { anim: 'zoom', adir: 'out' };
-    const t0 = Math.round((0.25 + ovl.length * gap) * 100) / 100;
-    ovl.push({ ref, x: (ox + cx * f) / FW, y: (oy + cy * f) / FH, s: bw * f / (0.35 * Math.min(FW, FH)), t0, t1: dur, ...anim, animDur: 0.6, name: u.ls.length === 1 && u.ls[0].name ? u.ls[0].name : u.ls.length > 1 && kind !== 'text' ? 'Group' : { text: 'Text', pic: 'Picture', shape: 'Shape' }[kind] }); }
+  const pick = (L) => L[Math.floor(Math.random() * L.length)];
+  /* the pieces of one page: a group, or a layer with what's clipped to it, is one; text close together is one; 10 at most */
+  const unitsOf = (face) => { const L = dzPages(doc, face).flat().filter(l => !l.hide), bgIds = new Set(), units = []; let cur = null;
+    for (const l of L) {
+      if (l.bgpic) { bgIds.add(l.id); cur = { bg: true }; continue; }
+      if (l.clip && cur) { if (cur.bg) bgIds.add(l.id); else { cur.ids.push(l.id); cur.ls.push(l); } continue; }   /* clipped: goes with the layer under it */
+      if (l.g && cur && !cur.bg && cur.g === l.g) { cur.ids.push(l.id); cur.ls.push(l); continue; }
+      cur = { ids: [l.id], ls: [l], g: l.g }; units.push(cur); }
+    const box = (u) => { const B = u.ls.map(dzBounds); return { x0: Math.min(...B.map(b => b.x0)), y0: Math.min(...B.map(b => b.y0)), x1: Math.max(...B.map(b => b.x1)), y1: Math.max(...B.map(b => b.y1)) }; };
+    const join = (a, b) => ({ ids: [...a.ids, ...b.ids], ls: [...a.ls, ...b.ls], g: a.g });
+    for (let i = 0; i < units.length - 1; i++) { const a = units[i], b = units[i + 1];
+      if (!a.ls.every(l => l.t === 'text') || !b.ls.every(l => l.t === 'text')) continue;
+      const A = box(a), B = box(b), gap = Math.max(A.y0, B.y0) - Math.min(A.y1, B.y1), over = Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0);
+      if (gap < Math.max(40, doc.h * 0.03) && over > 0) { units.splice(i, 2, join(a, b)); i--; } }
+    while (units.length > 10) { let best = 0, bs = Infinity;
+      for (let i = 0; i < units.length - 1; i++) { const b = box(join(units[i], units[i + 1])), a = (b.x1 - b.x0) * (b.y1 - b.y0); if (a < bs) { bs = a; best = i; } }
+      units.splice(best, 2, join(units[best], units[best + 1])); }
+    return { bgIds, units, box }; };
+  const P = faces.map(fc => ({ face: fc, ...unitsOf(fc) })), steps = P.reduce((t, p) => t + p.units.length + 1, 0) + 1; let done = 0;
+  /* entrances: picked at random from those that suit the piece; the page's one big picture fades in */
+  const ENTER = { text: [['slide', 'up'], ['slide', 'left'], ['fade'], ['pop'], ['drop', 'top']], pic: [['pop'], ['zoom', 'out'], ['fade'], ['bounce'], ['spin', 'cw'], ['drop', 'top']], shape: [['zoom', 'out'], ['pop'], ['fade'], ['drop', 'bottom']] };
+  const TRANS = ['fade', 'flash', 'zoom', 'wipe', 'slide', 'dissolve', 'whip', 'iris', 'spin', 'blur', 'glitch'].filter(k => typeof REEL_TR_ICON === 'undefined' || REEL_TR_ICON[k]);
+  const clips = [], ovl = [], trans = {}; let at = 0;
+  for (let pi = 0; pi < P.length; pi++) { const pg = P[pi], pn = P.length > 1 ? `Page ${pi + 1}: ` : '';
+    await step(done++, steps, `${pn}the background…`); if (stop) return quit();
+    const bgc = canvas(); await dzDraw(bgc, doc, sc, { only: pg.bgIds, noStencil: true, face: pg.face });
+    const bgRef = await Media.save(await blob(bgc, 'image/jpeg', 0.92), 'jpg'); saved.push(bgRef);
+    const n = pg.units.length, dur = Math.max(3, Math.min(6, 3 + (n - 1) * 0.5)), gap = n > 1 ? Math.min(0.45, dur * 0.45 / (n - 1)) : 0;
+    const big = pg.units.map(u => { const b = pg.box(u); return (b.x1 - b.x0) * (b.y1 - b.y0); }), main = big.indexOf(Math.max(0, ...big)), mainBig = big[main] > doc.w * doc.h * 0.35;
+    let k = 0;
+    for (let i = 0; i < n; i++) { await step(done++, steps, `${pn}piece ${i + 1} of ${n}…`); if (stop) return quit();
+      const u = pg.units[i], c = canvas(); await dzDraw(c, doc, sc, { only: new Set(u.ids), noBg: true, noStencil: true, face: pg.face });
+      const px = c.getContext('2d').getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 3) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 < 0) continue;   /* nothing shows */
+      x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); x1 = Math.min(W - 1, x1 + 2); y1 = Math.min(H - 1, y1 + 2);
+      const cw = x1 - x0 + 1, ch = y1 - y0 + 1, cut = document.createElement('canvas'); cut.width = cw; cut.height = ch; cut.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+      const ref = await Media.save(await blob(cut, 'image/png'), 'png'); saved.push(ref);
+      const bw = cw / sc, cx = (x0 + cw / 2) / sc, cy = (y0 + ch / 2) / sc, kind = u.ls.every(l => l.t === 'text') ? 'text' : u.ls.some(l => l.t === 'image' || l.t === 'table') ? 'pic' : 'shape';
+      const [anim, adir] = i === main && mainBig ? ['fade'] : pick(ENTER[kind]);
+      const t0 = Math.round((at + 0.25 + k * gap) * 100) / 100; k++;
+      ovl.push({ ref, x: (ox + cx * f) / FW, y: (oy + cy * f) / FH, s: bw * f / (0.35 * Math.min(FW, FH)), t0, t1: Math.round((at + dur) * 100) / 100, anim, ...(adir ? { adir } : {}), animDur: 0.6,
+        name: u.ls.length === 1 && u.ls[0].name ? u.ls[0].name : u.ls.length > 1 && kind !== 'text' ? 'Group' : { text: 'Text', pic: 'Picture', shape: 'Shape' }[kind] }); }
+    const id = pi + 1; clips.push({ id, ref: bgRef, name: P.length > 1 ? `Page ${pi + 1}` : 'Background', type: 'image', dur, motion: 'none', fit: fit ? 'cover' : 'plain', caption: '', mute: true, filter: 'none', speed: 1, rot: 0, flip: false });
+    /* into every page after the first: a transition picked at random (and its variant, where it has them) */
+    if (pi > 0 && TRANS.length) { const ty = pick(TRANS), vs = typeof REEL_TR_VARIANTS !== 'undefined' ? REEL_TR_VARIANTS[ty] : null; trans[id] = { type: ty, dur: 0.45, ...(vs?.length ? { dir: pick(vs)[0] } : {}) }; }
+    at += dur; }
   await step(steps - 1, steps, 'Making the reel…'); if (stop) return quit();
-  const clip = { id: 1, ref: bgRef, name: 'Background', type: 'image', dur, motion: 'none', fit: fit ? 'cover' : 'plain', caption: '', mute: true, filter: 'none', speed: 1, rot: 0, flip: false };
   const st0 = reelStyle(), style = { ...st0, intro: false, outro: false, fromDesign: st0.fromDesign || { intro: st0.intro, outro: st0.outro } };   /* fromDesign: the cards as they were, for the next new reel */
-  await DB.run('INSERT INTO reels (name, doc) VALUES (?, ?)', [`${name || 'Design'} (animated)`, JSON.stringify({ v: 1, ar, clips: [clip], trans: {}, music: null, ovl, aud: [], style })]);
+  await DB.run('INSERT INTO reels (name, doc) VALUES (?, ?)', [`${name || 'Design'} (animated)`, JSON.stringify({ v: 1, ar, clips, trans, music: null, ovl, aud: [], style })]);
   const id = (await DB.one('SELECT last_insert_rowid() AS id')).id;
   await step(steps, steps, 'Opening the reel maker…'); dlg.remove();
   location.hash = 'reel/' + id;
-  setTimeout(() => toast(`${ovl.length} piece${ovl.length === 1 ? '' : 's'} came in, each with an entrance. Pick one to change how it moves.`, 4000), 1200);
+  setTimeout(() => toast(clips.length > 1 ? `${clips.length} pages came in as ${clips.length} clips, ${ovl.length} pieces in all, each with an entrance.` : `${ovl.length} piece${ovl.length === 1 ? '' : 's'} came in, each with an entrance. Pick one to change how it moves.`, 4500), 1200);
   } catch (err) { for (const r of saved) await Media.release(r); dlg.remove(); throw err; }
 }
 /* ---------- SVG ----------
@@ -2732,7 +2746,7 @@ DZ.edit = async (id) => {
       <button class="dz-ib" id="dz-focus" aria-label="Full screen design" data-tip="Full screen: the design fills the screen (Focus hides the panels)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       <button class="dz-ib" id="dz-tpl" aria-label="Save as template" data-tip="Save as template, to start new designs from it"><svg viewBox="0 0 24 24">${DZ_UI.tpl}</svg></button>
       <button class="dz-ib" id="dz-print" aria-label="Print" data-tip="Print it (or Save as PDF from the print screen)"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg></button>
-      ${!doc.sides && !doc.form && !doc.chal && !doc.pat && !doc.fold && doc.kind !== 'note' ? `<button class="dz-ib" id="dz-anim" aria-label="Animate" data-tip="Animate: open it in the reel maker with each piece moving in"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/><path d="M7 9l4 3-4 3z"/></svg></button>` : ''}
+      ${!doc.form && !doc.chal && !doc.pat && !doc.fold && doc.kind !== 'note' ? `<button class="dz-ib" id="dz-anim" aria-label="Animate" data-tip="Animate: a new reel each time, each page a clip with its pieces moving in"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/><path d="M7 9l4 3-4 3z"/></svg></button>` : ''}
       <button class="btn small dz-saveas" id="dz-saveas" data-tip="Save it as a picture or a PDF, or keep a copy">Save as…</button>
       <button class="dz-ib dz-go" id="dz-export" aria-label="Share" data-tip="Share, and more ways to print and save"><svg viewBox="0 0 24 24">${DZ_UI.export}</svg></button>
     </div>

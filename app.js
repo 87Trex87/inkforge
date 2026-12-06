@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 658;
+const APP_BUILD = 659;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -13909,6 +13909,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 659, when: '2026-12-07T18:00', added: [
+    'Design studio: Animate works on designs with pages. Each page becomes its own reel clip with its pictures, shapes and text moving in, and random transitions between the pages.',
+    'Design studio: the Animate button stays put, and each tap makes a new reel with fresh random entrances and transitions.'],
+    test: 'Make a design with 3 pages and tap Animate: the reel should have 3 clips, one per page, with transitions between. Go back and tap Animate again: a second reel should open.' },
   { build: 658, when: '2026-12-07T16:00', added: [
     'Reel maker: drag an effect’s bar along the timeline into any clip, not just the one it started on. The clip it lands on takes it over, and it keeps its length.'],
     test: 'Add an effect to the first clip, then drag its bar by the middle onto the third clip: it should play on the third clip instead.' },
