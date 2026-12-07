@@ -64,6 +64,35 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) Snaps
 /* Phone numbers are kept in international form (+27 82 123 4567) so WhatsApp and links work.
    A local number starting with 0 is converted with the country code from Settings. */
 const countryCode = () => (Settings.get('country_code') || '').replace(/\D/g, '');
+/* Countries: picking one in Settings (or the welcome steps) fills in the dialling code and currency symbol at once, and
+   sets how amounts are written (R1 234.50 in southern Africa, \u00a31,234.50 in the UK). Both can still be changed by
+   hand after. VAT is left alone: not every studio charges it (the till's own setting). */
+const COUNTRIES = [
+  { id: 'ZA', name: 'South Africa', dial: '27', symbol: 'R', locale: 'en-ZA', spaced: true },
+  { id: 'NA', name: 'Namibia', dial: '264', symbol: 'N$', locale: 'en-NA', spaced: true },
+  { id: 'BW', name: 'Botswana', dial: '267', symbol: 'P', locale: 'en-BW', spaced: true },
+  { id: 'ZW', name: 'Zimbabwe', dial: '263', symbol: 'US$', locale: 'en-ZW' },
+  { id: 'MU', name: 'Mauritius', dial: '230', symbol: 'Rs', locale: 'en-MU' },
+  { id: 'GB', name: 'United Kingdom', dial: '44', symbol: '\u00a3', locale: 'en-GB' },
+  { id: 'IE', name: 'Ireland', dial: '353', symbol: '\u20ac', locale: 'en-IE' },
+  { id: 'US', name: 'United States', dial: '1', symbol: '$', locale: 'en-US' },
+  { id: 'CA', name: 'Canada', dial: '1', symbol: '$', locale: 'en-CA' },
+  { id: 'AU', name: 'Australia', dial: '61', symbol: '$', locale: 'en-AU' },
+  { id: 'NZ', name: 'New Zealand', dial: '64', symbol: '$', locale: 'en-NZ' },
+  { id: 'DE', name: 'Germany', dial: '49', symbol: '\u20ac', locale: 'de-DE' },
+  { id: 'NL', name: 'Netherlands', dial: '31', symbol: '\u20ac', locale: 'nl-NL' },
+  { id: 'FR', name: 'France', dial: '33', symbol: '\u20ac', locale: 'fr-FR' },
+  { id: 'ES', name: 'Spain', dial: '34', symbol: '\u20ac', locale: 'es-ES' },
+  { id: 'PT', name: 'Portugal', dial: '351', symbol: '\u20ac', locale: 'pt-PT' }
+];
+const country = () => COUNTRIES.find(c => c.id === Settings.get('country')) || null;
+/* A number written the country's way (no country set: the device's way). */
+const numFmt = (n, o) => { const c = country(), t = (+n).toLocaleString(c ? (c.spaced ? 'en-US' : c.locale) : undefined, o); return c?.spaced ? t.replace(/,/g, '\u00a0') : t; };
+/* The country picker, for Settings and the welcome steps. */
+const countrySelect = (id, cur) => `<select class="in" id="${id}"><option value="">Not set</option>${COUNTRIES.map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+/* Picking a country: saves it, and the code and symbol that go with it. Returns the country, or null for Not set. */
+async function countryApply(id) { await Settings.set('country', id || ''); const c = COUNTRIES.find(x => x.id === id); if (!c) return null;
+  await Settings.set('country_code', c.dial); await Settings.set('currency', c.symbol); return c; }
 function intlPhone(v) {
   const t = String(v || '').trim(); if (!t) return '';
   if (t.startsWith('+')) return t;
@@ -3849,6 +3878,7 @@ const VIEWS = {
             <label class="btn small"><span id="s-logo-l">Choose PNG</span><input type="file" accept="image/png,image/*" hidden id="s-logo"></label>
             <button class="btn small danger" id="s-logo-rm" hidden>Remove</button>
           </div></div>
+        <label class="field"><span>Country ${help('Fills in the currency symbol and country code below, and writes amounts the way that country does (R1 234.50 in South Africa). You can still change the symbol and code by hand.')}</span>${countrySelect('s-country', Settings.get('country'))}</label>
         <div class="two">
           <label class="field"><span>Currency symbol ${help('Shown before quotes and deposits, e.g. R, $, £, €.')}</span><input class="in" id="s-cur" value="${esc(Settings.get('currency'))}" maxlength="4"></label>
           <label class="field"><span>Country code ${help('Numbers typed with a leading 0 get this code, so WhatsApp and quote links work. For South Africa: 27.')}</span>
@@ -3966,6 +3996,8 @@ const VIEWS = {
       $('#s-name').addEventListener('change', save('artist_name'));
       $('#s-studio').addEventListener('change', save('studio_name'));
       $('#s-cur').addEventListener('change', save('currency'));
+      $('#s-country').addEventListener('change', async (e) => { const c = await countryApply(e.target.value); if (!c) return;
+        $('#s-cur').value = c.symbol; $('#s-cc').value = c.dial; toast(`${c.name}: ${c.symbol} and +${c.dial}. Amounts now read ${money(1234.5)}.`, 3500); });
       /* the day has to finish after it starts: otherwise no open times could ever be found */
       const dayTimes = (e) => { const st = $('#s-start'), en = $('#s-end'); if (st.value && en.value && en.value <= st.value) { toast('The day has to finish after it starts.', 2600);
           e.target.value = Settings.get(e.target === st ? 'day_start' : 'day_end', e.target === st ? '10:00' : '17:00'); return; }
@@ -4070,7 +4102,7 @@ const VIEWS = {
    strips, sizes of panels and tables, and anything pointing at one client or design (those ids differ elsewhere). */
 const SETX_GROUPS = [
   ['start', 'Workspace type', 'Full studio, piercing only or design only, and whether piercing and point of sale are on.', ['ws_mode', 'pc_on', 'pos_on']],
-  ['profile', 'Profile', 'Artist and studio name, logo, currency, country code, contact number and socials.', ['artist_name', 'studio_name', 'studio_logo_ref', 'currency', 'country_code', 'artist_phone', 'artist_instagram', 'artist_facebook', 'artist_tiktok']],
+  ['profile', 'Profile', 'Artist and studio name, logo, country, currency, country code, contact number and socials.', ['artist_name', 'studio_name', 'studio_logo_ref', 'currency', 'country', 'country_code', 'artist_phone', 'artist_instagram', 'artist_facebook', 'artist_tiktok']],
   ['week', 'Your week', 'Hours, most tattoos a day, time between bookings, days off, reminders and follow-ups, and how day ends are kept.', ['day_start', 'day_end', 'max_per_day', 'booking_gap', 'days_off', 'notify_lead', 'notify_day', 'followup_weeks', 'de_days', 'de_parts', 'de_note']],
   ['home', 'Home screen', 'Its app shortcuts (not ones to a client or design), icon size, what it shows, and the reminders.', ['home_apps', 'home_show', 'home_ico', 'news_off', 'bd_days', 'de_remind', 'bk_remind']],
   ['quote', 'Quote calibration', 'Your rates, speeds, pain, styles and everything else quotes use, and promotion length.', ['quote_v2', 'promo_months']],
@@ -4164,7 +4196,7 @@ function runSetup() {
   const S = {
     step: 0,
     artist_name: Settings.get('artist_name'), studio_name: Settings.get('studio_name'), currency: Settings.get('currency') || 'R',
-    country_code: countryCode(), artist_phone: Settings.get('artist_phone'), artist_instagram: Settings.get('artist_instagram'),
+    country_code: countryCode(), country: Settings.get('country') || '', artist_phone: Settings.get('artist_phone'), artist_instagram: Settings.get('artist_instagram'),
     day_start: Settings.get('day_start', '10:00'), day_end: Settings.get('day_end', '17:00'), weekly: [...off.weekly],
     max_per_day: Settings.get('max_per_day', '1'), booking_gap: Settings.get('booking_gap', '60'),
     ...(() => { const o1 = an[0] || [1, 650], o4 = an.find(a => a[0] === 4) || an[1] || [4, 2500], o9 = an.find(a => a[0] === 9) || an[an.length - 1] || [9, 4500];
@@ -4183,6 +4215,7 @@ function runSetup() {
       <div class="field"><span class="lbl">Logo <span class="muted">(optional, a PNG with a clear background works best)</span></span>
         <div class="row" style="flex-wrap:nowrap"><span class="logo-box">${logo ? `<img src="${logo}" alt="Logo">` : '<span class="muted">None</span>'}</span>
           <label class="btn small">${logo ? 'Change' : 'Choose picture'}<input type="file" accept="image/png,image/*" hidden id="su-logo"></label></div></div>
+      <label class="field"><span>Country ${help('Fills in the country code and currency symbol below. You can still change them.')}</span>${countrySelect('su-country', S.country)}</label>
       <div class="two"><label class="field"><span>Country code ${help('Used for WhatsApp and quote links. South Africa: 27.')}</span><div class="unit-in"><input class="in" data-f="country_code" inputmode="numeric" placeholder="27" value="${esc(S.country_code)}"><em>+</em></div></label>
         <label class="field"><span>Currency symbol</span><input class="in" data-f="currency" maxlength="4" value="${esc(S.currency)}" placeholder="R"></label></div>
       <div class="two"><label class="field"><span>Contact number</span><input class="in" type="tel" data-f="artist_phone" value="${esc(S.artist_phone)}"></label>
@@ -4266,6 +4299,8 @@ function runSetup() {
     if (k === 'country_code') Settings.set('country_code', e.target.value.replace(/\D/g, ''));   // so the number below converts as it's typed
   });
   o.addEventListener('change', async (e) => {
+    if (e.target.id === 'su-country') { S.country = e.target.value; const c = await countryApply(S.country); if (!c) return;
+      S.country_code = c.dial; S.currency = c.symbol; const q = (k) => o.querySelector(`[data-f="${k}"]`); if (q('country_code')) q('country_code').value = c.dial; if (q('currency')) q('currency').value = c.symbol; return; }
     if (e.target.id === 'su-vat') { S.vatOn = e.target.checked; return draw(); }
     if (e.target.id === 'su-loy') { S.loy = e.target.checked; return; }
     if (e.target.id === 'su-vou') { S.vou = e.target.checked; return; }
@@ -5295,7 +5330,7 @@ function payForm(el) { const c = payCfg(), cur = esc(Settings.get('currency') ||
   el.onchange = async (e) => { if (e.target.dataset.pd) { c.anchor = e.target.value; await keep(); } if (e.target.dataset.pn) payForm(el); };
 }
 
-const money = (v) => v == null ? '' : (Settings.get('currency') || '') + (+v).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const money = (v) => v == null ? '' : (Settings.get('currency') || '') + numFmt(v, { maximumFractionDigits: 2 });
 const HOUR_PX = 60, DAY_FROM = 7, DAY_TO = 23;
 
 const Cal = {
@@ -15196,7 +15231,7 @@ const posHome = () => deskGroup('Selling', [deskApp('pos', 'Till', 'pos-till'), 
   + deskGroup('Products', [deskApp('recipe', 'Products and recipes', 'pos-products'), deskApp('stock', 'Count made-up', 'pos-take')])
   + deskGroup('Settings', [deskApp('settings', 'Till settings', 'pos-set')]);
 const POSV = { q: '', f: 'all' };
-const posMoney = (v) => v == null || v === '' || isNaN(v) ? '\u2014' : (Settings.get('currency') || '') + (Math.round(+v * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });   /* always cents, as a till shows them */
+const posMoney = (v) => v == null || v === '' || isNaN(v) ? '\u2014' : (Settings.get('currency') || '') + numFmt(Math.round(+v * 100) / 100, { minimumFractionDigits: 2, maximumFractionDigits: 2 });   /* always cents, as a till shows them */
 // Every product with its parts' costs from stock (a part whose stock item is gone counts as no cost).
 async function posProducts() {
   const ps = await DB.all('SELECT * FROM pos_products ORDER BY active DESC, coalesce(sort, 1e9), name COLLATE NOCASE');
