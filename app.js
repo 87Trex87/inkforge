@@ -4082,7 +4082,7 @@ const SETX_GROUPS = [
   ['pos', 'Point of sale', 'Whether the point of sale is on, VAT, payment methods, void reasons, the day end log and the made-up count order.', ['pos_on', 'pos_vat', 'pos_vat_incl', 'pos_voids', 'pos_methods', 'pos_de_at', 'pos_de_log', 'pos_inv_order']],
   ['counts', 'Stock count order', 'The order your tattoo and piercing stock takes walk through.', ['inv_order', 'pc_inv_order']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
-  ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size']],
+  ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts, table filters and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size', 'trules']],
   ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
   ['sim', 'Tattoo simulator', 'Feel and look sliders, skin, body area, challenge skin, ink palettes, the marker and panels. Not pressure, tilt or tune-in.', ['tt_feel', 'tt_thin', 'tt_tex', 'tt_skin', 'tt_area', 'tt_chskin', 'tt_pals', 'tt_mk', 'tt_magflip', 'tt_panels', 'tt_cheat_prefs']],
   ['tags', 'NFC tags and QR codes', 'The tag password, workspace-only tags and asking before a tag opens.', ['tag_pw', 'tag_wsonly', 'tag_ask', 'tag_ws']],
@@ -6735,6 +6735,9 @@ const QL = { f: 'open' };
 const QT_COLS = [['summary', 'Summary', true], ['saved', 'Saved', true], ['created', 'Created', false], ['total', 'Quote', true], ['hours', 'Est. time', true],
   ['status', 'Status', true], ['booked', 'Booked for', true], ['took', 'Real time', false], ['paid', 'Paid', false], ['reply', 'Client reply', false]];
 const QT = { q: '', st: 'all', range: 'all', sort: { k: 'saved', dir: -1 } };
+const QT_RULES = () => TRules.defs([{ k: 'client', l: 'Client', t: 'text', v: (r) => r.client_name || '' }], QT_COLS,
+  { saved: ['date', (r) => r.updated_at], created: ['date', (r) => r.created_at], booked: ['date', (r) => r.b_start], total: ['number', (r) => r.total], hours: ['number', (r) => r.hours],
+    took: ['number', (r) => r.b_done && r.b_min ? r.b_min / 60 : null], paid: ['number', (r) => r.b_paid] }, (r, k) => qtCell(r, k));
 const qtStatus = (r) => r.completed ? 'Completed' : r.booking_id ? 'Booked' : r.reply ? 'Replied' : 'Open';
 const qtCell = (r, k) => k === 'client' ? r.client_name || 'No name' : k === 'summary' ? r.summary || '' : k === 'saved' ? fmtDay(r.updated_at.slice(0, 10)) : k === 'created' ? fmtDay(r.created_at.slice(0, 10))
   : k === 'total' ? (r.total != null ? money(r.total) : '') : k === 'hours' ? (r.hours ? fmtH(r.hours) : '') : k === 'status' ? qtStatus(r) : k === 'booked' ? (r.b_start ? fmtDay(r.b_start.slice(0, 10)) : '')
@@ -6753,9 +6756,9 @@ async function qtTable() {
     $('#qt-f').innerHTML = `<div class="bkt-filters">
       <label class="bkt-sel"><select id="qt-range" aria-label="Saved">${[['all', 'Any date'], ['month', 'Saved this month'], ['3m', 'Last 3 months'], ['year', 'This year']].map(([k, l]) => `<option value="${k}" ${QT.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></label>
       <div class="bkt-seg">${[['all', 'All'], ['open', 'Open'], ['booked', 'Booked'], ['done', 'Completed']].map(([k, l]) => `<button data-qs="${k}" class="${QT.st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <span style="flex:1"></span>
+      ${TRules.ui('qt', QT_RULES())}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${QT_COLS.length - hid}/${QT_COLS.length}</b>` : ''}`, QT_COLS.map(([k, l]) => `<label><input type="checkbox" data-qcol="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Client is always shown.</p>')}</div>`; };
-  const table = async () => { rows = await qtRows(); const C = QT_COLS.filter(c => cols.has(c[0])), S = QT.sort;
+  const table = async () => { rows = TRules.apply('qt', QT_RULES(), await qtRows()); const C = QT_COLS.filter(c => cols.has(c[0])), S = QT.sort;
     const key = (r) => S.k === 'saved' ? r.updated_at : S.k === 'created' ? r.created_at : S.k === 'booked' ? r.b_start || '' : S.k === 'total' ? r.total ?? -1 : S.k === 'hours' ? r.hours ?? -1 : S.k === 'paid' ? r.b_paid ?? -1 : S.k === 'took' ? r.b_min ?? -1 : S.k === 'done' ? (r.completed ? 1 : 0) : String(qtCell(r, S.k)).toLowerCase();
     rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${S.k === k ? 'on' : ''}">${l}<i>${S.k === k ? (S.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
@@ -6787,7 +6790,7 @@ async function qtTable() {
     afterPrint(done); window.print(); };
   const F = $('#qt-f');
   F.onchange = async (e) => { const t = e.target; if (t.id === 'qt-range') QT.range = t.value; if (t.dataset.qcol) { t.checked ? cols.add(t.dataset.qcol) : cols.delete(t.dataset.qcol); await remember(); } both(); };
-  F.onclick = (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
+  F.onclick = async (e) => { if (await TRules.click(e, 'qt', QT_RULES())) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
     const qs = e.target.closest('[data-qs]')?.dataset.qs; if (qs) { QT.st = qs; return both(); } };
   const shut = (e) => { if (!document.contains(F)) return removeEventListener('pointerdown', shut, true); if (open && !e.target.closest('.bkt-dd')) { open = null; filters(); } };
   addEventListener('pointerdown', shut, true);
@@ -9434,6 +9437,8 @@ async function sxTable() {
   let saved = {}; try { saved = JSON.parse(Settings.get('sx_table', '{}')); } catch {}
   const ALL = SX_COLS(), cols = new Set((saved.cols || ALL.filter(c => c[2]).map(c => c[0])).filter(k => ALL.some(c => c[0] === k))), remember = () => Settings.set('sx_table', JSON.stringify({ cols: [...cols] }));
   const pc = payOn() ? payCfg() : null;
+  const SX_RULES = TRules.defs([{ k: 'date', l: 'Date', t: 'date', v: (r) => r.start_at }, { k: 'client', l: 'Client', t: 'text', v: (r) => bName(r) }], ALL,
+    Object.fromEntries([...SX_NUM.map(k => [k, ['number', (r) => sxVal(r, k, pc)]]), ['payday', ['date', (r) => sxVal(r, 'payday', pc)]]]), (r, k) => String(sxVal(r, k, pc) ?? ''));
   let all = [], rows = [], open = null, tags = [];
   const PER = [['month', 'This month'], ['3m', 'Last 3 months'], ['year', 'This year'], ['all', 'All time'], ['custom', 'Custom']];
   const filters = () => { const hid = ALL.filter(c => !cols.has(c[0])).length, uniq = (f) => [...new Set(all.map(f))].sort();
@@ -9446,7 +9451,7 @@ async function sxTable() {
       ${multi('kinds', 'Type', SX.kinds, uniq(r => kindLabel(r)), 'sxk')}
       ${multi('pays', 'Paid by', SX.pays, uniq(r => r.pay_method || ''), 'sxm')}
       ${multi('srcs', 'Found you', SX.srcs, uniq(r => r._src || ''), 'sxs')}
-      <span style="flex:1"></span>
+      ${TRules.ui('sx', SX_RULES)}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${ALL.length - hid}/${ALL.length}</b>` : ''}`, ALL.map(([k, l]) => `<label><input type="checkbox" data-sxc="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Date and client are always shown.</p>')}</div>`; };
   const sxKey = (attr, r) => attr === 'sxk' ? kindLabel(r) : attr === 'sxm' ? r.pay_method || '' : r._src || '';
   const table = async () => {
@@ -9455,6 +9460,7 @@ async function sxTable() {
     const q = SX.q.trim().toLowerCase(), C = ALL.filter(c => cols.has(c[0])), S = SX.sort;
     rows = all.filter(r => (!SX.kinds || SX.kinds.has(kindLabel(r))) && (!SX.pays || SX.pays.has(r.pay_method || '')) && (!SX.srcs || SX.srcs.has(r._src || ''))
       && (!q || [bName(r), r.description, r.placement, r.size, r.pay_method, r.tag].some(v => v && String(v).toLowerCase().includes(q))));
+    rows = TRules.apply('sx', SX_RULES, rows);
     const key = (r) => { const v = sxVal(r, S.k, pc); return S.k === 'date' ? r.start_at : SX_NUM.includes(S.k) ? (v ?? -1) : String(v ?? '').toLowerCase(); };
     rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     sxTable.shown = { rows, cols: C, pc };
@@ -9492,7 +9498,7 @@ async function sxTable() {
     if (t.dataset.sxs != null) flip('srcs', t.dataset.sxs, uniq(r => r._src || ''));
     if (t.dataset.sxc) { t.checked ? cols.add(t.dataset.sxc) : cols.delete(t.dataset.sxc); await remember(); }
     both(); };
-  F.onclick = (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); } };
+  F.onclick = async (e) => { if (await TRules.click(e, 'sx', SX_RULES)) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); } };
   const shut = (e) => { if (!document.contains(F)) return removeEventListener('pointerdown', shut, true); if (open && !e.target.closest('.bkt-dd')) { open = null; filters(); } };
   addEventListener('pointerdown', shut, true);
   $('#sx').onclick = (e) => { const sk = e.target.closest('[data-sk]')?.dataset.sk; if (sk) { SX.sort = SX.sort.k === sk ? { k: sk, dir: -SX.sort.dir } : { k: sk, dir: SX_NUM.includes(sk) || sk === 'date' ? -1 : 1 }; return table(); }
@@ -9706,7 +9712,9 @@ async function renderInventory() {
 const itCols = () => IVS.pc ? [IT_COLS[0], ['jtype', 'Type', true], ['material', 'Material', true], ['gauge', 'Gauge', true], ['jsize', 'Size', false], ...IT_COLS.slice(1), ['price', 'Price', false], ['batch', 'Batch', false]] : IT_COLS;
 const IT_COLS = [['category', 'Category', true], ['qty', 'In stock', true], ['unit', 'Unit', true], ['min', 'Minimum', true], ['status', 'Status', true],
   ['supplier', 'Supplier', true], ['link', 'Buy link', true], ['cost', 'Cost each', false], ['value', 'Stock value', false], ['notes', 'Notes', false], ['updated', 'Updated', false], ['tag', 'Artist tag', true]];
-const IT = { q: '', st: 'active', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } };   /* ord: one of the count orders (My order too) instead of a column */
+const IT = { q: '', st: 'active', cats: null, sups: null, ord: null, sort: { k: 'name', dir: 1 } };
+const IT_RULES = () => TRules.defs([{ k: 'name', l: 'Name', t: 'text', v: (r) => r.name || '' }], itCols(),
+  { qty: ['number', (r) => r.qty], min: ['number', (r) => r.min_qty], cost: ['number', (r) => r.cost], price: ['number', (r) => r.price], value: ['number', (r) => r.cost != null ? (+r.qty || 0) * r.cost : null], updated: ['date', (r) => r.updated_at] }, (r, k) => itCell(r, k));   /* ord: one of the count orders (My order too) instead of a column */
 /* Where the loyalty program uses a product: as the reward, the product swap, or a product for several rewards. */
 function invLoyUse(id) { if (IVS.pc) return [];   /* loyalty uses tattoo stock only; a piercing item's id is from another table */
   const c = Loy.cfg(), out = []; id = +id;
@@ -9737,11 +9745,12 @@ async function itTable() {
         + INV_ORDERS.map(([v, l]) => `<label><input type="radio" name="itord" data-iord="${v}" ${IT.ord === v ? 'checked' : ''}>${l}${v === 'custom' ? ' <span class="muted" style="margin-left:auto">your count order</span>' : ''}</label>`).join('')
         + '<p>My order is the order you set with Arrange in the stock take, the one you walk the shop in.</p>')}
       <div class="bkt-seg">${[['active', 'Stocked'], ['low', 'Running low'], ['off', 'Not stocked'], ['all', 'All']].map(([k, l]) => `<button data-is="${k}" class="${IT.st === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <span style="flex:1"></span>
+      ${TRules.ui('it', IT_RULES())}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${itCols().length - hid}/${itCols().length}</b>` : ''}`, itCols().map(([k, l]) => `<label><input type="checkbox" data-icol="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Name is always shown.</p>')}</div>`; };
   const table = async () => { all = await DB.all(`SELECT * FROM ${IVS.t}`); const q = IT.q.trim().toLowerCase(), C = itCols().filter(c => cols.has(c[0])), S = IT.sort;
     rows = all.filter(r => (!IT.cats || IT.cats.has(r.category || '')) && (!IT.sups || IT.sups.has(r.supplier || '')) && (IT.st === 'all' || (IT.st === 'active' ? r.active : IT.st === 'off' ? !r.active : r.active && r.qty <= r.min_qty))
       && (!q || [r.name, r.category, r.supplier, r.notes, r.unit, r.tag].some(v => v && String(v).toLowerCase().includes(q))));
+    rows = TRules.apply('it', IT_RULES(), rows);
     const key = (r) => S.k === 'qty' ? r.qty : S.k === 'min' ? r.min_qty : S.k === 'cost' ? r.cost ?? -1 : S.k === 'value' ? (r.cost ?? 0) * r.qty : S.k === 'updated' ? r.updated_at : S.k === 'status' ? ['Out', 'Low', 'OK', 'Not stocked'].indexOf(itStatus(r)) : String(itCell(r, S.k)).toLowerCase() || '￿';
     if (IT.ord) rows = invOrder(rows, IT.ord); else rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${!IT.ord && S.k === k ? 'on' : ''}">${l}<i>${!IT.ord && S.k === k ? (S.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
@@ -9779,7 +9788,7 @@ async function itTable() {
     if (t.dataset.icol) { t.checked ? cols.add(t.dataset.icol) : cols.delete(t.dataset.icol); await remember(); }
     if (t.dataset.iord != null) { IT.ord = t.dataset.iord || null; open = null; }
     both(); };
-  F.onclick = (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
+  F.onclick = async (e) => { if (await TRules.click(e, 'it', IT_RULES())) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
     const st = e.target.closest('[data-is]')?.dataset.is; if (st) { IT.st = st; return both(); } };
   const shut = (e) => { if (!document.contains(F)) return removeEventListener('pointerdown', shut, true); if (open && !e.target.closest('.bkt-dd')) { open = null; filters(); } };
   addEventListener('pointerdown', shut, true);
@@ -9801,6 +9810,7 @@ async function itTable() {
    order (category, then the order set with the arrows). Choices are kept in the setting rt_table. */
 const RT_COLS = [['no', 'No.', true], ['category', 'Category', true], ['body', 'Rule', true], ['words', 'Words', false]];
 const RT = { q: '', cats: null, sort: { k: 'order', dir: 1 } };
+const RT_RULES = () => TRules.defs([{ k: 'title', l: 'Title', t: 'text', v: (r) => r.title || '' }], RT_COLS, { no: ['number', (r) => r._no], words: ['number', (r) => rtWords(r)] }, (r, k) => rtCell(r, k));
 const rtWords = (r) => (r.body || '').trim() ? (r.body || '').trim().split(/\s+/).length : 0;
 const rtCell = (r, k) => k === 'title' ? r.title : k === 'no' ? String(r._no) : k === 'category' ? r.category || '' : k === 'body' ? r.body || '' : k === 'words' ? String(rtWords(r)) : '';
 async function rtTable() {
@@ -9813,12 +9823,12 @@ async function rtTable() {
     const menu = (id, label, items) => `<div class="bkt-dd ${open === id ? 'open' : ''}"><button class="bkt-sel" data-dd="${id}">${label}<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>${open === id ? `<div class="bkt-menu">${items}</div>` : ''}</div>`;
     $('#rt-f').innerHTML = `<div class="bkt-filters">
       ${menu('cats', `Categories <b>${RT.cats ? RT.cats.size : 'All'}</b>`, cats.map(c => `<label><input type="checkbox" data-rcat="${esc(c)}" ${!RT.cats || RT.cats.has(c) ? 'checked' : ''}>${esc(c)}<span class="muted" style="margin-left:auto">${all.filter(r => r.category === c).length}</span></label>`).join(''))}
-      <span style="flex:1"></span>
+      ${TRules.ui('rt', RT_RULES())}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${RT_COLS.length - hid}/${RT_COLS.length}</b>` : ''}`, RT_COLS.map(([k, l]) => `<label><input type="checkbox" data-rcol="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Title is always shown.</p>')}</div>`; };
   const table = async () => { all = await DB.all(`SELECT * FROM rules ORDER BY (category = 'Client rules') DESC, category COLLATE NOCASE, sort, id`);
     const per = {}; all.forEach(r => { r._no = per[r.category] = (per[r.category] || 0) + 1; r._o = all.indexOf(r); });
     const q = RT.q.trim().toLowerCase(), C = RT_COLS.filter(c => cols.has(c[0])), S = RT.sort;
-    rows = all.filter(r => (!RT.cats || RT.cats.has(r.category)) && (!q || [r.title, r.body, r.category].some(v => v && String(v).toLowerCase().includes(q))));
+    rows = TRules.apply('rt', RT_RULES(), all.filter(r => (!RT.cats || RT.cats.has(r.category)) && (!q || [r.title, r.body, r.category].some(v => v && String(v).toLowerCase().includes(q)))));
     const key = (r) => S.k === 'order' || S.k === 'no' ? r._o : S.k === 'words' ? rtWords(r) : String(rtCell(r, S.k)).toLowerCase();
     rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${S.k === k || (k === 'no' && S.k === 'order') ? 'on' : ''}">${l}<i>${S.k === k || (k === 'no' && S.k === 'order') ? (S.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
@@ -9850,7 +9860,7 @@ async function rtTable() {
     if (t.dataset.rcat != null) { const L = catList(), S = RT.cats || new Set(L); t.checked ? S.add(t.dataset.rcat) : S.delete(t.dataset.rcat); RT.cats = S.size === L.length ? null : S; }
     if (t.dataset.rcol) { t.checked ? cols.add(t.dataset.rcol) : cols.delete(t.dataset.rcol); await remember(); }
     both(); };
-  F.onclick = (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); } };
+  F.onclick = async (e) => { if (await TRules.click(e, 'rt', RT_RULES())) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); } };
   const shut = (e) => { if (!document.contains(F)) return removeEventListener('pointerdown', shut, true); if (open && !e.target.closest('.bkt-dd')) { open = null; filters(); } };
   addEventListener('pointerdown', shut, true);
   $('#rt').onclick = async (e) => { const t = e.target;
@@ -12697,6 +12707,56 @@ async function renderClientList() {
 
 /* Phonebook print: a table of contacts (pick categories and columns), printed through #print-area as
    real text so a long list flows over as many pages as it needs, with the header row repeated. */
+/* Filter rules on the tables: "+ Filter" adds a rule on any column (contains, is, more than, before...), shown as
+   chips beside the table's own filters and kept per table in the setting trules ({ table id: [{ k, op, v }] }).
+   defs: [{ k, l, t: 'text' | 'number' | 'date', v(row) }]; TRules.defs builds them from a table's columns. */
+const TR_OPS = {
+  text: [['has', 'contains'], ['not_has', 'doesn\u2019t contain'], ['is', 'is'], ['not', 'is not'], ['empty', 'is empty'], ['full', 'is not empty']],
+  number: [['gt', 'more than'], ['lt', 'less than'], ['eq', 'is'], ['empty', 'is empty'], ['full', 'is not empty']],
+  date: [['after', 'after'], ['before', 'before'], ['on', 'on'], ['empty', 'is empty'], ['full', 'is not empty']] };
+const TRules = {
+  all() { try { return JSON.parse(Settings.get('trules', '{}')) || {}; } catch { return {}; } },
+  get(id) { return this.all()[id] || []; },
+  async put(id, L) { const o = this.all(); if (L.length) o[id] = L; else delete o[id]; await Settings.set('trules', JSON.stringify(o)); },
+  /* base: columns always there (the name), cols: the table's [key, heading] list, types: { key: [type, raw value(row)] },
+     txt(row, key): the text a cell shows. */
+  defs(base, cols, types, txt) { return [...base, ...cols.map(([k, l]) => types[k] ? { k, l, t: types[k][0], v: types[k][1] } : { k, l, t: 'text', v: (r) => txt(r, k) })]; },
+  test(d, f, r) { const raw = d.v(r), s = raw == null ? '' : String(raw).trim(), q = String(f.v ?? '').trim(), lo = s.toLowerCase(), ql = q.toLowerCase();
+    switch (f.op) {
+      case 'empty': return !s; case 'full': return !!s;
+      case 'has': return lo.includes(ql); case 'not_has': return !lo.includes(ql); case 'is': return lo === ql; case 'not': return lo !== ql;
+      case 'gt': return s !== '' && +raw > +q; case 'lt': return s !== '' && +raw < +q; case 'eq': return s !== '' && +raw === +q;
+      case 'after': return !!s && s.slice(0, 10) > q; case 'before': return !!s && s.slice(0, 10) < q; case 'on': return s.slice(0, 10) === q; }
+    return true; },
+  apply(id, defs, rows) { const L = this.get(id); if (!L.length) return rows;
+    return rows.filter(r => L.every(f => { const d = defs.find(x => x.k === f.k); return !d || this.test(d, f, r); })); },
+  desc(d, f) { const op = TR_OPS[d.t].find(o => o[0] === f.op)?.[1] || f.op; return `${d.l} ${op}${['empty', 'full'].includes(f.op) ? '' : ' ' + (d.t === 'date' && f.v ? fmtDay(f.v) : f.v)}`; },
+  /* The chips and the + Filter button, for a table's filter bar. */
+  ui(id, defs) { return this.get(id).map((f, i) => { const d = defs.find(x => x.k === f.k); return d ? `<span class="tr-chip">${esc(this.desc(d, f))}<button data-trx="${i}" aria-label="Remove this filter" data-tip="Remove this filter">\u00d7</button></span>` : ''; }).join('')
+    + `<button class="bkt-sel tr-add" data-tradd data-tip="Filter by any column: contains, is, more than, before a date\u2026 Kept until you remove it">+ Filter</button>`; },
+  /* The filter bar's click handler calls this first; true when it was one of these (the table then redraws). */
+  async click(e, id, defs) {
+    const x = e.target.closest('[data-trx]'); if (x) { const L = this.get(id); L.splice(+x.dataset.trx, 1); await this.put(id, L); return true; }
+    if (!e.target.closest('[data-tradd]')) return false;
+    const f = await this.pick(defs); if (!f) return false;
+    await this.put(id, [...this.get(id), f]); return true; },
+  pick(defs) { return new Promise((res) => { const o = document.createElement('div'); o.id = 'merge-dlg'; let d = defs[0];
+    const val = () => d.t === 'date' ? `<input class="in" type="date" id="tr-v">` : d.t === 'number' ? `<input class="in" inputmode="decimal" id="tr-v">` : `<input class="in" id="tr-v" autocomplete="off">`;
+    o.innerHTML = `<div class="card"><h2>Add a filter</h2>
+      <label class="field"><span>Column</span><select class="in" id="tr-k">${defs.map(x => `<option value="${esc(x.k)}">${esc(x.l)}</option>`).join('')}</select></label>
+      <label class="field"><span>Rule</span><select class="in" id="tr-op"></select></label>
+      <label class="field" id="tr-vb"><span>Value</span><span id="tr-vs"></span></label>
+      <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end"><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Add</button></div></div>`;
+    const ops = () => { $('#tr-op', o).innerHTML = TR_OPS[d.t].map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $('#tr-vs', o).innerHTML = val(); sync(); };
+    const sync = () => { $('#tr-vb', o).hidden = ['empty', 'full'].includes($('#tr-op', o).value); };
+    const done = (v) => { o.remove(); removeEventListener('popstate', back); res(v); }, back = () => done(null);
+    o.onchange = (e) => { if (e.target.id === 'tr-k') { d = defs.find(x => x.k === e.target.value); ops(); } if (e.target.id === 'tr-op') sync(); };
+    o.onclick = (e) => { if (e.target.closest('[data-x]') || e.target === o) return done(null);
+      if (e.target.closest('[data-ok]')) { const op = $('#tr-op', o).value, v = ['empty', 'full'].includes(op) ? '' : ($('#tr-v', o)?.value || '').trim();
+        if (!v && !['empty', 'full'].includes(op)) return toast('Fill in a value first.'); done({ k: d.k, op, v }); } };
+    o.onkeydown = (e) => { if (e.key === 'Enter' && e.target.id === 'tr-v') { e.preventDefault(); $('[data-ok]', o).click(); } if (e.key === 'Escape') done(null); };
+    document.body.appendChild(o); ops(); addEventListener('popstate', back); setTimeout(() => $('#tr-v', o)?.focus(), 30); }); }
+};
 const PB_COLS = [['phone', 'Phone', true], ['email', 'Email', true], ['instagram', 'Instagram', false], ['dob', 'Birthday', false],
   ['tags', 'Tags', false], ['notes', 'Notes', false], ['medical', 'Medical', false]];
 /* The contacts table. Columns: [key, heading, on by default]; name is always shown. Bookings, last and next visit come
@@ -12705,6 +12765,8 @@ const CT_COLS = [['category', 'Category', true], ['phone', 'Phone', true], ['ema
   ['pronouns', 'Pronouns', false], ['tags', 'Tags', false], ['visits', 'Bookings', true], ['last', 'Last visit', true], ['next', 'Next booking', true],
   ['added', 'Added', false], ['notes', 'Notes', false], ['medical', 'Medical', false], ['tag', 'Artist tag', true]];
 const CT = { q: '', cats: null, sort: { k: 'name', dir: 1 }, when: 'all' };
+const CT_RULES = () => TRules.defs([{ k: 'name', l: 'Name', t: 'text', v: (r) => fullName(r) }], CT_COLS,
+  { visits: ['number', (r) => r.visits || 0], last: ['date', (r) => r.last], next: ['date', (r) => r.next], added: ['date', (r) => r.created_at], dob: ['date', (r) => r.dob] }, ctCell);
 const ctDate = (v) => v ? fmtDay(v.slice(0, 10)) : '';
 const ctCell = (r, k) => k === 'name' ? fullName(r) : k === 'instagram' ? (r.instagram ? '@' + r.instagram.replace(/^@/, '') : '') : k === 'dob' ? (r.dob ? new Date(r.dob + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '')
   : k === 'visits' ? String(r.visits || 0) : k === 'last' ? ctDate(r.last) : k === 'next' ? ctDate(r.next) : k === 'added' ? ctDate(r.created_at) : r[k] || '';
@@ -12727,10 +12789,10 @@ async function ctTable() {
     $('#ct-f').innerHTML = `<div class="bkt-filters">
       ${menu('cats', `Categories <b>${nC === allCats.length ? 'All' : nC}</b>`, allCats.map(x => `<label><input type="checkbox" data-ccat="${esc(x.c)}" ${!CT.cats || CT.cats.has(x.c) ? 'checked' : ''}>${esc(x.c)}<span class="muted" style="margin-left:auto">${x.n}</span></label>`).join(''))}
       <div class="bkt-seg">${[['all', 'All'], ['booked', 'Booked in'], ['lapsed', 'Not seen in a year'], ['never', 'Never booked']].map(([k, l]) => `<button data-cw="${k}" class="${CT.when === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <span style="flex:1"></span>
+      ${TRules.ui('ct', CT_RULES())}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${CT_COLS.length - hid}/${CT_COLS.length}</b>` : ''}`, CT_COLS.map(([k, l]) => `<label><input type="checkbox" data-cc="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too. Name is always shown.</p>')}</div>`; };
   const NUMK = ['visits'], DATEK = { last: 'last', next: 'next', added: 'created_at', dob: 'dob' };
-  const table = async () => { rows = await ctRows(); const C = CT_COLS.filter(c => cols.has(c[0])), S = CT.sort;
+  const table = async () => { rows = TRules.apply('ct', CT_RULES(), await ctRows()); const C = CT_COLS.filter(c => cols.has(c[0])), S = CT.sort;
     const key = (r) => S.k === 'name' ? fullName(r).toLowerCase() : S.k === 'visits' ? r.visits || 0 : DATEK[S.k] ? (r[DATEK[S.k]] || (S.dir > 0 ? '9' : '')) : String(ctCell(r, S.k)).toLowerCase() || (S.dir > 0 ? '￿' : '');
     rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * S.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${S.k === k ? 'on' : ''}">${l}<i>${S.k === k ? (S.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
@@ -12763,7 +12825,7 @@ async function ctTable() {
     if (t.dataset.ccat != null) { const S = CT.cats || new Set(allCats.map(x => x.c)); t.checked ? S.add(t.dataset.ccat) : S.delete(t.dataset.ccat); CT.cats = S.size === allCats.length ? null : S; }
     if (t.dataset.cc) { t.checked ? cols.add(t.dataset.cc) : cols.delete(t.dataset.cc); await remember(); }
     both(); };
-  F.onclick = (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
+  F.onclick = async (e) => { if (await TRules.click(e, 'ct', CT_RULES())) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
     const cw = e.target.closest('[data-cw]')?.dataset.cw; if (cw) { CT.when = cw; return both(); } };
   const shut = (e) => { if (!document.contains(F)) return removeEventListener('pointerdown', shut, true); if (open && !e.target.closest('.bkt-dd')) { open = null; filters(); } };
   addEventListener('pointerdown', shut, true);
@@ -12904,6 +12966,8 @@ const BK_COLS = [['client', 'Client', true], ['phone', 'Phone', true], ['kind', 
   ['placement', 'Placement', true], ['size', 'Size', false], ['quote', 'Quote', true], ['deposit', 'Deposit', true],
   ['paid', 'Paid', false], ['notes', 'Notes', false]];
 const BK = { range: 'month', from: '', to: '', kinds: null, status: 'all', q: '' };
+const BK_RULES = () => TRules.defs([{ k: 'date', l: 'Date', t: 'date', v: (r) => r.start_at }], BK_COLS,
+  { quote: ['number', (r) => r.quote], deposit: ['number', (r) => r.deposit], paid: ['number', (r) => r.paid] }, (r, k) => bkCell(r, k));
 function bkRange() {
   const t = new Date(), y = t.getFullYear(), m = t.getMonth(), today = ymd(t);
   if (BK.range === 'week') { const ws = Cal.weekStart(t); return [ymd(ws), ymd(addDays(ws, 6))]; }
@@ -12950,10 +13014,10 @@ async function bkTable() {
       <div class="bkt-seg">${[['all', 'All'], ['upcoming', 'Upcoming'], ['done', 'Completed'], ['past', 'Not completed'], ['cancelled', 'Cancelled']].map(([k, l]) => `<button data-bs="${k}" class="${BK.status === k ? 'on' : ''}" ${k === 'past' ? 'data-tip="Past bookings not marked completed"' : ''}>${l}</button>`).join('')}</div>
       ${BK.tags?.length || BK.anyImp ? `<label class="bkt-sel" data-tip="Your own bookings, or ones imported from another workspace"><select id="bkt-src"><option value="all">All sources</option><option value="mine" ${BK.src === 'mine' ? 'selected' : ''}>Mine</option><option value="imported" ${BK.src === 'imported' ? 'selected' : ''}>Imported</option><option value="ghost" ${BK.src === 'ghost' ? 'selected' : ''}>Ghosts</option>${(BK.tags || []).map(t => `<option value="${esc(t)}" ${BK.src === t ? 'selected' : ''}>Tag: ${esc(t)}</option>`).join('')}</select><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></label>` : ''}
       ${BK.src && !['all', 'mine'].includes(BK.src) ? '<button class="bkt-btn" id="bkt-unimp" data-tip="Delete every booking shown here (only imported ones)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>Remove these</span></button>' : ''}
-      <span style="flex:1"></span>
+      ${TRules.ui('bk', BK_RULES())}<span style="flex:1"></span>
       ${menu('cols', `Columns${hid ? ` <b>${BK_COLS.length - hid}/${BK_COLS.length}</b>` : ''}`, BK_COLS.map(([k, l]) => `<label><input type="checkbox" data-bc="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('') + '<p>Hidden columns are left out of the print and the CSV too.</p>')}</div>`; };
   const MONEY = ['quote', 'deposit', 'paid'];
-  const table = async () => { rows = await bkRows(); const C = BK_COLS.filter(c => cols.has(c[0])), today = ymd(new Date()), key = (r) => bkSort.k === 'date' ? r.start_at : bkSort.k === 'done' ? (r.completed ? 1 : 0) : MONEY.includes(bkSort.k) ? (r[bkSort.k] ?? -1) : String(bkCell(r, bkSort.k)).toLowerCase();
+  const table = async () => { rows = TRules.apply('bk', BK_RULES(), await bkRows()); const C = BK_COLS.filter(c => cols.has(c[0])), today = ymd(new Date()), key = (r) => bkSort.k === 'date' ? r.start_at : bkSort.k === 'done' ? (r.completed ? 1 : 0) : MONEY.includes(bkSort.k) ? (r[bkSort.k] ?? -1) : String(bkCell(r, bkSort.k)).toLowerCase();
     rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * bkSort.dir; });
     const th = (k, l, cls = '') => `<th data-sk="${k}" class="${cls} ${bkSort.k === k ? 'on' : ''}">${l}<i>${bkSort.k === k ? (bkSort.dir > 0 ? '↑' : '↓') : ''}</i></th>`;
     const cell = (r, k) => k === 'kind' ? `<span class="bkt-type k-${kindOf(r)}">${esc(kindLabel(r))}</span>` : k === 'client' ? `<b>${esc(bkCell(r, k)) || '<span class="muted">—</span>'}</b>${bTag(r)}` : esc(bkCell(r, k));
@@ -12985,7 +13049,7 @@ async function bkTable() {
     if (t.dataset.bkk) { t.checked ? BK.kinds.add(t.dataset.bkk) : BK.kinds.delete(t.dataset.bkk); await remember(); }
     if (t.dataset.bc) { t.checked ? cols.add(t.dataset.bc) : cols.delete(t.dataset.bc); await remember(); }
     both(); };
-  F.onclick = async (e) => { const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
+  F.onclick = async (e) => { if (await TRules.click(e, 'bk', BK_RULES())) return both(); const dd = e.target.closest('[data-dd]')?.dataset.dd; if (dd) { open = open === dd ? null : dd; return filters(); }
     const bs = e.target.closest('[data-bs]')?.dataset.bs; if (bs) { BK.status = bs; return both(); }
     if (e.target.closest('#bkt-unimp')) { const gone = rows.filter(r => r.src_uid); if (!gone.length) return toast('Nothing imported is shown.');
       if (!await ask(`Delete ${gone.length} imported booking${gone.length > 1 ? 's' : ''} shown here? Your own bookings are not touched.`)) return;
