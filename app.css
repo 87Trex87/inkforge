@@ -3319,7 +3319,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tr-chip button { border: 0; background: none; color: var(--ink2); font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .tr-chip button:hover { background: var(--bg3); color: var(--ink); }
 .tr-add { color: var(--teal); }
-:root { --app-build: 661; }
+:root { --app-build: 662; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

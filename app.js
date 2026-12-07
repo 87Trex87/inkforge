@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 661;
+const APP_BUILD = 662;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -14012,6 +14012,9 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 662, when: '2026-12-08T14:00', added: [
+    'Settings › Profile has a Country: picking one fills in the country code and currency symbol at once (South Africa: +27 and R), and amounts are written that country’s way (R1 234.50, £1,234.50). It’s in the welcome steps too. Your till’s VAT is left as it is.'
+  ], test: 'Settings › Profile › Country → South Africa, then check a quote or till total reads R1 234.50.' },
   { build: 661, when: '2026-12-08T12:00', added: [
     'Tables: + Filter on the contacts, bookings, quotes, stock, rules and stats tables. Pick any column and a rule (contains, is, more than, before a date, is empty…), such as Phone is empty or Quote more than 500. Each rule shows as a chip, works with the table’s own filters, carries into the CSV and print, and stays until you tap its ×.'
   ], test: 'Open the contacts table, add + Filter → Phone → is empty, then remove it with its ×.' },
