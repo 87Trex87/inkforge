@@ -1716,8 +1716,8 @@ textarea.ff-i { resize: none; }
 .dz-cpop { position: fixed; z-index: 30; width: 290px; padding: 10px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
 .dz-ctxw { flex: none; display: flex; align-items: stretch; background: var(--bg2); border-bottom: 1px solid var(--line); }
 .dz-ctxw .dz-ctx { flex: 1; min-width: 0; border-bottom: 0; }
-.dz-csnap { flex: none; display: flex; align-items: center; padding: 0 8px; border-left: 1px solid var(--line); }
-.dz-csnap .dz-ib { width: 34px; height: 34px; }
+.dz-cbtns { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-left: 1px solid var(--line); } .dz-csnap { display: flex; }
+.dz-cbtns .dz-ib { width: 34px; height: 34px; }
 .dz-keys summary { cursor: pointer; font-size: 12px; color: var(--teal); } .dz-keys ul { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--ink2); } .dz-keys li { margin-bottom: 4px; }
 /* Position and size, above the Shift / Alt / Ctrl buttons */
 .dz-xf { position: absolute; left: 10px; bottom: 102px; z-index: 5; width: 164px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 4px; border-radius: 12px; background: rgba(15,18,19,.92); border: 1px solid var(--line); }
@@ -1775,7 +1775,7 @@ textarea.ff-i { resize: none; }
 @media (min-width: 701px) { .dz-ed:not([data-hide~="qs"]) .dz-stage > .dz-rail { max-height: calc(100% - 260px); } }
 .dz-ed .dz-qstrip { flex-wrap: wrap; overflow: visible; }   /* the design studio's strip wraps rather than hiding its end (and its +) off to the side */
 @media (max-width: 700px) { .dz-ed .dz-qstrip { max-width: calc(100% - 20px); } }   /* phones: the strip takes the width; the zoom box moves under it */
-.dz-ed[data-hide~="qs"] #dz-qstrip, .dz-ed[data-hide~="rail"] #dz-rail, .dz-ed[data-hide~="ctx"] .dz-ctxw, .dz-ed[data-hide~="side"] #dz-side, .dz-ed[data-hide~="zoom"] .dz-zoom { display: none !important; }
+.dz-ed[data-hide~="qs"] #dz-qstrip, .dz-ed[data-hide~="rail"] #dz-rail, .dz-ed[data-hide~="ctx"][data-hide~="rail"] .dz-ctxw, .dz-ed[data-hide~="side"] #dz-side, .dz-ed[data-hide~="zoom"] .dz-zoom { display: none !important; }
 /* The selection strip in the simulator's button style */
 .dz-ctx .dz-ib { border-radius: 9px; } .dz-ctx .dz-ib:hover:not(:disabled) { background: rgba(255,255,255,.06); } .dz-ctx .dz-ib.on { background: rgba(31,182,166,.2); color: var(--teal); }
 /* Calibrate quotes: tab pages */
@@ -2669,6 +2669,7 @@ body.dz-eyeon #dz-cv, body.dz-eyeon #reel-cv { cursor: crosshair; }
 .dz-setb p.muted { font-size: 12px; margin: 6px 2px 10px; } .dz-setseg { display: flex; } .dz-setseg button { flex: 1 1 0; min-width: 0; min-height: 40px; }
 .toggle.dz-sett { display: flex; margin: 0 0 8px; } .dz-sett > input { flex: none; } .dz-sett small { display: block; font-size: 12px; color: var(--ink2); font-weight: 400; text-transform: none; letter-spacing: 0; }
 .dz-setnav { display: flex; margin-bottom: 8px; } .dz-setnav button { flex: 1 1 0; min-height: 38px; } .dz-setgap { margin: 10px 0 0; } .dz-setgap .in { max-width: 160px; } .dz-setb .dz-keys ul { margin-top: 0; }
+.dz-ed[data-hide~="ctx"] #dz-ctx { visibility: hidden; }
 /* One place and one size for every section, at the side over a clear view, so nothing jumps and changes show behind it */
 #dz-setw { background: rgba(0,0,0,.12); } #dz-setw .dz-setc { box-sizing: border-box; width: min(420px, 100%); height: min(680px, 100%); max-height: 100%; margin: auto 0 auto auto; box-shadow: 0 12px 40px rgba(0,0,0,.6); } #dz-setw .dz-setb { flex: 1 1 auto; scrollbar-gutter: stable; } #dz-setw .dz-setnav { flex: none; }
 .dz-setgk { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; padding: 0; } .dz-setgk button { min-height: 38px; }
@@ -3355,7 +3356,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tr-chip button { border: 0; background: none; color: var(--ink2); font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .tr-chip button:hover { background: var(--bg3); color: var(--ink); }
 .tr-add { color: var(--teal); }
-:root { --app-build: 668; }
+:root { --app-build: 669; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

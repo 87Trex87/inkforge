@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 668;
+const APP_BUILD = 669;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -14125,6 +14125,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 669, when: '2026-12-21T20:17', added: [
+    'Design studio and Sketchpad: the layers, grid and settings buttons moved from the tool strip to the top right, beside the snapping button.',
+    'Hiding the selection strip now leaves those four buttons showing. Hide Tools as well, or use Focus, to clear the whole row.'
+  ], test: 'Open a sketch and try the four buttons at the top right: layers, grid, snapping and settings.' },
   { build: 668, when: '2026-12-21T19:59', added: [
     'Design studio and Sketchpad: the Settings window now stays in one place and keeps the same size on every tab, instead of jumping around.'
   ], test: 'Open the gear and tap through all five tabs. The window shouldn’t move or change size.' },
