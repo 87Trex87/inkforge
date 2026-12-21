@@ -2795,6 +2795,7 @@ DZ.edit = async (id) => {
           ${dzIB('data-rail="layers"', 'layers', 'Layers')}
           ${dzIB('data-rail="doc"', 'page', 'Page: theme, background, sides and details')}
           ${dzIB('data-rail="refs" hidden', '<rect x="3" y="6" width="13" height="11" rx="1.5"/><path d="M8 3h13v11"/><circle cx="7.5" cy="10" r="1.5"/><path d="M16 15l-4-4-6 6"/>', 'Reference pictures: float over the design to follow, never printed')}
+          ${dzIB('data-rail="settings"', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 'Settings: stylus and touch')}
           <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,image/*" hidden id="dz-file"></div>
         <div class="dz-pop" id="dz-pop" hidden></div>
         <div class="dz-page ${doc.kind === 'note' ? 'is-note' : ''}" id="dz-page"><canvas id="dz-cv"></canvas><canvas id="dz-gridcv" hidden></canvas><div id="dz-vps"></div>${doc.kind === 'note' ? '<div class="dz-nguide" aria-hidden="true"><i class="s"><b>Top strip (on hover or tap)</b></i><i class="b"></i><i class="f"><b>Scrolls below this line</b></i></div>' : ''}<div id="dz-folds"></div><div id="dz-multi"></div><canvas id="dz-cutcv"></canvas><canvas id="dz-nodecv"></canvas><canvas id="dz-contcv"></canvas><canvas id="dz-pencv"></canvas><div id="dz-sel" hidden>
@@ -3462,6 +3463,7 @@ DZ.edit = async (id) => {
   let nodeArm = false, itemTap = null;
   const canNodes = (l) => l?.t === 'shape' && l.shape !== 'line' && !l.qr;
   const railAct = (a, btn) => {
+    if (a === 'settings') { closePop(); return spWin(); }
     nodeArm = false;
     // Every tool on the rail leaves the pen, pencil and other edit modes first, so they can be switched straight away.
     if (a !== 'select' && a !== 'close' && toolOn()) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); }
@@ -3939,7 +3941,6 @@ DZ.edit = async (id) => {
   };
   const rp = (p) => [(p.x - cut.R.x) * cut.sc, (p.y - cut.R.y) * cut.sc];
   const cutDown = (e) => {
-    if (Settings.get('dz_pen', 'any') === 'pen' && e.pointerType === 'touch') return;   // stylus only: fingers move the view
     e.dzHit = true; e.preventDefault(); page.setPointerCapture(e.pointerId);
     const p = toPage(e);
     if (copt.moving) { cutDrag = { move: true, p0: p, m0: (() => { const c = blank(cut.mask.width, cut.mask.height); c.getContext('2d').drawImage(cut.mask, 0, 0); return c; })() }; return; }
@@ -4022,7 +4023,7 @@ DZ.edit = async (id) => {
     toast({ del: 'Deleted the selected area.', crop: 'Kept only the selected area.', copy: 'Copied to a new layer.', iso: 'Split into two layers.', lift: 'Cut out: drag it to move.' }[a] + ' Undo brings it back.');
   };
   const cutPanel = (l) => {
-    const pen = Settings.get('dz_pen', 'any'), T = copt.tool;
+    const T = copt.tool;
     return `<div class="dz-lh"><b>Select an area</b><button class="btn small primary" data-cut="done">Done</button></div>
       <div class="seg dz-ctools">${[['box', 'Box', 'selbox'], ['ellipse', 'Ellipse', 'selell'], ['lasso', 'Lasso', 'sellasso'], ['pen', 'Pen', 'selpen'], ['color', 'Colour', 'selcol']].map(([t, n, ic]) => `<button data-ctool="${t}" class="tt-icb ${T === t ? 'on' : ''}" aria-label="${n}"><svg viewBox="0 0 24 24">${DZ_UI[ic]}</svg><span>${n}</span></button>`).join('')}</div>
       <div class="seg" style="margin:6px 0">${[['new', 'New'], ['add', 'Add'], ['sub', 'Take away']].map(([m, n]) => `<button data-cmode="${m}" class="${copt.mode === m ? 'on' : ''}" style="flex:1">${n}</button>`).join('')}</div>
@@ -4036,9 +4037,7 @@ DZ.edit = async (id) => {
       <div class="dz-combine"><button class="btn small" data-cut="lift" ${cut.any ? '' : 'disabled'}>Cut out and move</button><button class="btn small" data-cut="iso" ${cut.any ? '' : 'disabled'}>Split into two layers</button>
         <button class="btn small" data-cut="copy" ${cut.any ? '' : 'disabled'}>Copy to new layer</button><button class="btn small" data-cut="crop" ${cut.any ? '' : 'disabled'}>Keep only this</button>
         <button class="btn small danger" data-cut="del" ${cut.any ? '' : 'disabled'}>Delete area</button></div>
-      ${l.t !== 'image' ? '<p class="muted" style="font-size:11px;margin:8px 0 0">This item becomes a picture once you change it.</p>' : ''}
-      ${fsec('Pen', `<div class="seg">${[['any', 'Finger or stylus'], ['pen', 'Stylus only']].map(([v, n]) => `<button data-pen="${v}" class="${pen === v ? 'on' : ''}" style="flex:1">${n}</button>`).join('')}</div>
-        <p class="muted" style="font-size:11px;margin:6px 0 0">Stylus only: draw with the pen; fingers move and zoom the view.</p>`, { fold: pen === 'any' })}`;
+      ${l.t !== 'image' ? '<p class="muted" style="font-size:11px;margin:8px 0 0">This item becomes a picture once you change it.</p>' : ''}`;
   };
   /* ---------- Node tool ----------
      Edits a shape's outline: drag a node (its handles come with it) or a handle; tap the outline to add a node,
@@ -4722,7 +4721,6 @@ DZ.edit = async (id) => {
     for (let i = N.length - 1; i >= 0; i--) if (sNear(N[i], p) < PEN_CLOSE) return { i, side: null };
     return null; };
   const penDown = (e, forCut) => {
-    if (forCut && Settings.get('dz_pen', 'any') === 'pen' && e.pointerType === 'touch') return;
     e.dzHit = true; e.preventDefault(); page.setPointerCapture(e.pointerId);
     let p = toPage(e);
     if (!pen) {
@@ -4953,7 +4951,6 @@ DZ.edit = async (id) => {
   const startPencil = () => { endCrop(); endCut(); endNodes(); endCont(); endPen(); pclOn = true; sel = null; picks = new Set(); picking = false; placeSel(); drawSide(); drawPen(); };
   function endPencil() { if (!pclOn) return; if (qs) qsDone(true); pclOn = false; if (stroke) clearTimeout(stroke.ht); stroke = null; drawPen(); }
   const pclDown = (e) => {
-    if (Settings.get('dz_pen', 'any') === 'pen' && e.pointerType === 'touch') return;   // stylus only: fingers move the view
     e.dzHit = true; e.preventDefault(); page.setPointerCapture(e.pointerId);
     if (qs) qsDone(true);
     const p = toPage(e); stroke = { pts: [p], lp: p }; drawPen();
@@ -5256,6 +5253,92 @@ DZ.edit = async (id) => {
     b.hidden = !(touchy && (nodes || penOn || pclOn || cut || cont || layer() || many()));
     b.querySelectorAll('[data-mod]').forEach(x => x.classList.toggle('on', !!dock[x.dataset.mod]));
   };
+  /* ---------- Stylus and touch ----------
+     One place for how the pen and fingers behave, set in the Settings window (spWin). What a finger does is kept in the
+     two older settings: dz_finger_view = 1 (only moves the canvas) and dz_pen = pen (picks and moves things, never draws). */
+  const SP = (() => { const o = { palm: true, side: 'erase', press: 'pen', feel: 0, hold: true, ms: 480, taps: true, three: true, turn: true }; try { return { ...o, ...JSON.parse(Settings.get('dz_stylus', '{}')) }; } catch { return o; } })();
+  const spKeep = () => Settings.set('dz_stylus', JSON.stringify(SP));
+  let skApi = null;   /* the sketch brushes' side of it, set where they are */
+  let penDn = false, penUp = -1e9; const palms = new Set();
+  const spBarrel = (e) => e.pointerType === 'pen' && (e.button === 2 || (e.buttons & 2) > 0);
+  const spRub = (e) => e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) > 0 || (SP.side === 'erase' && spBarrel(e)));   /* the eraser end always rubs out */
+  /* Pressure for a brush, 0 to 1. A pen's own, bent by Pressure feel; otherwise from speed (slower is thicker), or even. */
+  const spPress = (e, q, b) => { if (SP.press === 'even') return 0.7;
+    const v = q ? Math.hypot(e.clientX - q.sx, e.clientY - q.sy) / Math.max(1, e.timeStamp - q.st) : 0;   /* screen px per ms */
+    const real = SP.press === 'pen' && e.pointerType === 'pen' && e.pressure > 0 ? Math.pow(e.pressure, Math.pow(2, SP.feel / 35)) : null;
+    return real != null ? (b === 'manga' ? real * (1 - Math.min(0.35, v * 0.12)) : real) : Math.max(0.3, Math.min(1, 1.05 - v * 0.45)); };
+  const SP_UI = '.sk-sted, .sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf, .dz-side, .dz-qs, .dz-notebar, .dz-nmenu';
+  /* First in line: a hand resting on the screen is left out while the pen is down and just after, and one already down
+     when the pen lands is let go of (whatever it had started is put back). Then the pen's side button. */
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest(SP_UI)) return;
+    if (e.pointerType === 'touch' && SP.palm && (penDn || performance.now() - penUp < 250)) {
+      if (busy() && Math.max(e.width || 0, e.height || 0) < 34) return;   /* a fingertip while a design tool is in use: still Shift or Ctrl */
+      palms.add(e.pointerId); e.stopImmediatePropagation(); return e.preventDefault(); }
+    if (e.pointerType !== 'pen') return;
+    penDn = true;
+    if (SP.palm && pts.size) { for (const id of [...pts.keys()]) { palms.add(id); pts.delete(id); }
+      if (pinch) { cancelAnimationFrame(pinch.raf); pinch = null; crispLater(); }
+      if (bg) { clearTimeout(bg.ht); cancelAnimationFrame(bg.raf); vx = bg.vx; vy = bg.vy; bg = null; fit(false); } marq = null; marqDraw();
+      if (drag) { const l = layer(); if (l) Object.assign(l, drag.l0); drag = null; guides(false, false); redraw(); } skApi?.drop(); }
+    if (spBarrel(e) && (SP.side === 'pan' || SP.side === 'undo')) { e.stopImmediatePropagation(); e.preventDefault();
+      if (SP.side === 'undo') return undo(-1);
+      try { stage.setPointerCapture(e.pointerId); } catch {} bg = { x: e.clientX, y: e.clientY, vx, vy, moved: true }; }
+  }, true);
+  stage.addEventListener('pointermove', (e) => { if (palms.has(e.pointerId)) e.stopImmediatePropagation(); }, true);
+  for (const ev of ['pointerup', 'pointercancel']) stage.addEventListener(ev, (e) => { if (e.pointerType === 'pen') { penDn = false; penUp = performance.now(); } if (palms.delete(e.pointerId)) e.stopImmediatePropagation(); }, true);
+  stage.addEventListener('contextmenu', (e) => { if (performance.now() - penUp < 800 || penDn) e.preventDefault(); });   /* the side button's right-click menu */
+  /* The Settings window: a list of sections, so more can move in here. Changes apply straight away. */
+  const spFinger = () => fView ? 'move' : fPen ? 'pick' : 'draw';
+  const spWin = () => { document.getElementById('dz-setw')?.remove();
+    const o = document.createElement('div'); o.className = 'ask-dlg'; o.id = 'dz-setw'; document.body.appendChild(o);
+    const seg = (k, v, L) => `<div class="seg dz-setseg">${L.map(([x, n]) => `<button data-sps="${k}" data-v="${x}" class="${v === x ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+    const tog = (k, v, n, d) => `<label class="toggle dz-sett"><input type="checkbox" data-spt="${k}" ${v ? 'checked' : ''}><span>${n}<small>${d}</small></span></label>`;
+    const sl = (k, n, min, max, st, v, f) => `<label class="dz-sl"><span>${n}<b>${f(v)}</b></span><input type="range" min="${min}" max="${max}" step="${st}" value="${v}" data-spr="${k}"></label>`;
+    const feel = (v) => v < 0 ? 'Softer ' + -v : v > 0 ? 'Firmer ' + v : 'Normal', ms = (v) => v + ' ms', num = (v) => String(v);
+    const FM = { lazy: num, smooth: num, feel, ms, pms: ms, plazy: (v) => v + '%', psmooth: (v) => v + ' px' };
+    const SAY = { draw: 'Fingers draw and edit, like the pen. Two fingers move and zoom.', pick: 'Fingers pick and move things, but never draw: with a drawing tool on, a finger moves the canvas.', move: 'Fingers only move the canvas, and two zoom it. The pen or mouse does everything else.' };
+    const SIDE = { erase: 'Hold the side button and draw to rub out in the sketchpad.', pan: 'Hold the side button and drag to move the canvas.', undo: 'Hold the side button and tap to undo.', none: 'The side button does nothing special.' };
+    const PR = { pen: 'Press harder for a thicker line. A finger or mouse goes by speed.', speed: 'Slower is thicker, faster is thinner, whatever you draw with.', even: 'Every line stays the same thickness.' };
+    const stylus = () => `<h3>Fingers</h3>${seg('finger', spFinger(), [['draw', 'Draw'], ['pick', 'Pick only'], ['move', 'Move canvas']])}<p class="muted">${SAY[spFinger()]}</p>
+      ${tog('palm', SP.palm, 'Ignore my hand while the pen is down', 'A palm resting on the screen won’t move the canvas or spoil your line.')}
+      <h3>Pen side button</h3>${seg('side', SP.side, [['erase', 'Rub out'], ['pan', 'Move canvas'], ['undo', 'Undo'], ['none', 'Off']])}<p class="muted">${SIDE[SP.side]} A pen with an eraser end always rubs out with it. Apple Pencil has no side button.</p>
+      <h3>Line thickness <small>sketchpad brushes</small></h3>${seg('press', SP.press, [['pen', 'Pressure'], ['speed', 'Speed'], ['even', 'Even']])}<p class="muted">${PR[SP.press]}</p>
+      ${SP.press === 'pen' ? sl('feel', 'Pressure feel', -50, 50, 5, SP.feel, feel) : ''}
+      <canvas class="dz-setpad" width="1000" height="220" aria-label="Try it here"></canvas><p class="muted" data-sppad>Try it: draw in the box.</p>
+      <h3>Steady lines <small>${SKT ? 'sketchpad brushes' : 'pencil'}</small></h3>
+      ${SKT ? sl('lazy', 'Lazy (the line follows on a string)', 0, 100, 1, skApi.b.lazy, num) + sl('smooth', 'Smoothness', 0, 100, 1, skApi.b.smooth, num)
+        + tog('hold', SP.hold, 'Hold still to straighten', 'Stop at the end of a stroke and it snaps to a line, arc, ellipse or box.') + (SP.hold ? sl('ms', 'Hold time', 150, 1500, 10, SP.ms, ms) : '')
+        : sl('plazy', 'Steady', 0, 100, 1, pcl.lazy, FM.plazy) + sl('psmooth', 'Smoothing', 1, 40, 0.5, pcl.smooth, FM.psmooth)
+        + tog('phold', pcl.hold, 'Hold to snap', 'Stop at the end of a stroke and it snaps to a shape.') + (pcl.hold ? sl('pms', 'Hold time', 150, 1500, 10, pcl.ms, ms) : '')}
+      <h3>Touch gestures <small>sketchpad</small></h3>
+      ${tog('taps', SP.taps, 'Tap to undo and redo', 'Two fingers undo, three redo.')}${tog('three', SP.three, 'Three-finger size and opacity', 'Slide up or down for size, left or right for opacity.')}${tog('turn', SP.turn, 'Two fingers turn the page', 'Off: two fingers only move and zoom it.')}`;
+    const SETS = [['stylus', 'Stylus and touch', stylus]]; let at = 'stylus';
+    const draw = () => { const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
+      o.innerHTML = `<div class="card dz-setc" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1"><div class="pm-head"><b>Settings</b>${dzIB('data-spx', 'close', 'Close')}</div>
+        ${SETS.length > 1 ? `<div class="seg dz-setnav">${SETS.map(s => `<button data-spn="${s[0]}" class="${at === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` : `<div class="lbl">${S0[1]}</div>`}<div class="dz-setb">${S0[2]()}</div></div>`;
+      o.querySelector('.dz-setb').scrollTop = was; pad(); };
+    /* The box to try it in: drawn exactly as the pen brush would, with what the pen is sending underneath. */
+    const pad = () => { const c = o.querySelector('.dz-setpad'); if (!c) return; const x = c.getContext('2d'), say = o.querySelector('[data-sppad]'); let P = null, q = null;
+      const put = (e) => { const r = c.getBoundingClientRect(), p = spPress(e, q, 'pen'); P.push([(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height, p]); q = { sx: e.clientX, sy: e.clientY, st: e.timeStamp };
+        const w = { pen: 'Pen', touch: 'Finger', mouse: 'Mouse' }[e.pointerType] || 'Pen'; say.textContent = `${w}${e.pointerType === 'pen' ? ` · pressing ${Math.round(e.pressure * 100)}%` : ''} · thickness ${Math.round(p * 100)}%${spBarrel(e) ? ' · side button' : ''}${e.buttons & 32 ? ' · eraser end' : ''}`; };
+      c.onpointerdown = (e) => { e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} P = []; q = null; x.clearRect(0, 0, c.width, c.height); put(e); };
+      c.onpointermove = (e) => { if (!P) return; for (const ce of e.getCoalescedEvents?.() || [e]) put(ce); x.clearRect(0, 0, c.width, c.height); dzInkPaint(x, { b: 'pen', c: '#1fb5a8', s: 26 }, P); };
+      c.onpointerup = c.onpointercancel = () => { P = null; }; c.oncontextmenu = (e) => e.preventDefault(); };
+    const shut = () => { o.remove(); removeEventListener('hashchange', shut); skApi?.redraw(); if (pclOn) drawSide(); };
+    addEventListener('hashchange', shut);
+    o.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); shut(); } });
+    o.onclick = (e) => { if (e.target === o || e.target.closest('[data-spx]')) return shut();
+      const n = e.target.closest('[data-spn]'); if (n) { at = n.dataset.spn; return draw(); }
+      const b = e.target.closest('[data-sps]'); if (!b) return; const k2 = b.dataset.sps, v = b.dataset.v;
+      if (k2 === 'finger') { fView = v === 'move'; fPen = v === 'pick'; Settings.set('dz_finger_view', fView ? '1' : ''); Settings.set('dz_pen', fPen ? 'pen' : 'any'); } else { SP[k2] = v; spKeep(); }
+      draw(); };
+    o.oninput = (e) => { const t = e.target, r = t.dataset.spr; if (!r) return; const v = +t.value; t.closest('label').querySelector('b').textContent = FM[r](v);
+      if (r === 'lazy' || r === 'smooth') skApi.b[r] = v; else if (r[0] === 'p') pcl[{ plazy: 'lazy', psmooth: 'smooth', pms: 'ms' }[r]] = v; else SP[r] = v; };
+    o.onchange = (e) => { const t = e.target.dataset.spt, r = e.target.dataset.spr;
+      if (r) return r === 'lazy' || r === 'smooth' ? skApi.keep() : r[0] === 'p' ? savePcl() : spKeep();
+      if (!t) return; if (t === 'phold') { pcl.hold = e.target.checked; savePcl(); } else { SP[t] = e.target.checked; spKeep(); } draw(); };
+    draw(); o.querySelector('.dz-setc').focus({ preventScroll: true }); };
   stage.addEventListener('pointerdown', (e) => {
     if (e.target.closest('[data-rf]') || refG) return;   // a reference picture's own gesture, not a pan or pinch of the design
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -5269,7 +5352,7 @@ DZ.edit = async (id) => {
   }, true);
   /* ---------- Sketch: brushes ----------
      A bar along the bottom: select, the six brushes, the eraser, size, and colours. With a brush on, a press
-     draws (a finger too, unless Fingers only move and zoom is on); a second finger turns it into a pinch and the
+     draws (a finger too, unless Settings says fingers don't draw); a second finger turns it into a pinch and the
      stroke is dropped. Hold still at the end of a stroke to snap it to a line, arc, ellipse or box. */
   if (SKT) {
     const SKC = ['#111111', '#ffffff', '#7a7a7a', '#e23b3b', '#f28c28', '#f5c518', '#2bb673', '#1fb5a8', '#2f6fe4', '#8e44ad', '#ff6fb5', '#8b5a2b'];
@@ -5330,7 +5413,7 @@ DZ.edit = async (id) => {
         <label class="sk-sl"><span>${SKB.tool === 'text' ? 'Text size' : SKB.tool === 'shape' ? 'Line width' : 'Size'}</span><input type="range" min="1" max="${sizeMax()}" step="1" value="${sizeOf()}" data-sks><b>${sizeOf()}</b></label>
         ${SKB.tool === 'brush' || SKB.tool === 'erase' || !SKB.tool ? `<label class="sk-sl"><span>${SKB.tool === 'erase' ? 'Strength' : 'Opacity'}</span><input type="range" min="5" max="100" step="1" value="${opOf()}" data-sko><b>${opOf()}%</b></label>` : ''}
         ${SKB.tool === 'brush' && edges().px ? qRow() : ''}
-        <p class="sk-pop-n">On a touch screen: three fingers up or down for size, left or right for ${SKB.tool === 'erase' ? 'strength' : 'opacity'}.</p>`;
+        ${SP.three ? `<p class="sk-pop-n">On a touch screen: three fingers up or down for size, left or right for ${SKB.tool === 'erase' ? 'strength' : 'opacity'}.</p>` : ''}`;
       else if (SKB.pop === 'sten') { const o = doc.layers.find(l => l.id === doc.sten?.org); pop.innerHTML = `<div class="sk-pop-h">Stencil</div>${qRow()}
         ${o ? `<label class="sk-sl" data-tip="The picture the stencil was made from, behind it. It never prints or saves."><span>Original</span><input type="range" min="0" max="100" step="5" value="${o.hide ? 0 : Math.round((o.op ?? 1) * 100)}" data-skorg><b>${o.hide ? 0 : Math.round((o.op ?? 1) * 100)}%</b></label>` : ''}
         <button class="btn small" data-sked>Edit stencil</button>
@@ -5398,9 +5481,7 @@ DZ.edit = async (id) => {
       lx.save(); lx.globalAlpha = opOf() / 100; dzInkPaint(lx, { b: SKB.b, c: SKB.c, s: sizeOf(), ...edges() }, S.snap ? S.snap.pts : S.pts); lx.restore();
       if (SKB.lazy && S.raw && S.lz && !S.snap) { lx.save(); lx.strokeStyle = 'rgba(31,181,168,.8)'; lx.lineWidth = 1.5 / k; lx.setLineDash([4 / k, 4 / k]); lx.beginPath(); lx.moveTo(S.lz.x, S.lz.y); lx.lineTo(S.raw.x, S.raw.y); lx.stroke();
         lx.setLineDash([]); lx.beginPath(); lx.arc(S.raw.x, S.raw.y, SKB.lazy * 0.6 / k, 0, Math.PI * 2); lx.globalAlpha = 0.35; lx.stroke(); lx.restore(); } };
-    const pressOf = (e, q) => { const v = q ? Math.hypot(e.clientX - q.sx, e.clientY - q.sy) / Math.max(1, e.timeStamp - q.st) : 0;   /* screen px per ms */
-      const real = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : null, sp = Math.max(0.3, Math.min(1, 1.05 - v * 0.45));
-      return real != null ? (SKB.b === 'manga' ? real * (1 - Math.min(0.35, v * 0.12)) : real) : sp; };
+    const pressOf = (e, q) => spPress(e, q, SKB.b);
     /* Lazy: the ink follows the pen on a string (up to 60 screen px), so it only moves once the pen pulls it.
        Smoothness: each new point eases toward where the pen is, evening out small wobbles. Brushes only. */
     const addPt = (e) => { let p = pgPt(e.clientX, e.clientY); const last = S.pts.at(-1), q = S.q, br = S.mode === 'brush';
@@ -5423,16 +5504,17 @@ DZ.edit = async (id) => {
       return { shape: SKB.sh, x: x0, y: y0, w, h }; };
     /* inside a drawn loop (page points) */
     const inLoop = (L, x, y) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const [xi, yi] = L[i], [xj, yj] = L[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
-    const holdCheck = () => { clearTimeout(S.ht); S.ht = setTimeout(() => { if (!S || S.erase || S.snap || S.mode !== 'brush') return; const sn = dzInkSnap(S.pts); if (sn) { if (sn.kind === 'line' && gSnap()) { sn.pts[0] = skGrid(sn.pts[0]); const pp = perspPt({ x: sn.pts[0][0], y: sn.pts[0][1] }, gridPt({ x: sn.pts[1][0], y: sn.pts[1][1] })); sn.pts[1] = [pp.x, pp.y, sn.pts[1][2]]; } S.snap = sn; navigator.vibrate?.(12); drawLive(); } }, 480); };
+    const holdCheck = () => { clearTimeout(S.ht); if (!SP.hold) return; S.ht = setTimeout(() => { if (!S || S.erase || S.snap || S.mode !== 'brush') return; const sn = dzInkSnap(S.pts); if (sn) { if (sn.kind === 'line' && gSnap()) { sn.pts[0] = skGrid(sn.pts[0]); const pp = perspPt({ x: sn.pts[0][0], y: sn.pts[0][1] }, gridPt({ x: sn.pts[1][0], y: sn.pts[1][1] })); sn.pts[1] = [pp.x, pp.y, sn.pts[1][2]]; } S.snap = sn; navigator.vibrate?.(12); drawLive(); } }, SP.ms); };
     /* Finger gestures (touch only), like painting apps: three fingers up or down change the size, left or right the
        opacity, of the brush (or eraser); a quick two-finger tap undoes, a three-finger tap redoes. */
     { const T = new Map(); let tap = null, G = null, hudT = 0;
       const hud = document.createElement('div'); hud.className = 'sk-hud'; hud.hidden = true; stage.appendChild(hud);
       const say = (s0, stay) => { hud.textContent = s0; hud.hidden = false; clearTimeout(hudT); if (!stay) hudT = setTimeout(() => { hud.hidden = true; }, 700); };
+      skApi = { b: SKB, keep: keepB, tool: () => !!SKB.tool, redraw: () => drawBar(), drop: () => { T.clear(); tap = G = null; hud.hidden = true; if (S) { clearTimeout(S.ht); S = null; drawLive(); } } };
       const cen = () => { let x = 0, y = 0; for (const p of T.values()) { x += p.x; y += p.y; } return { x: x / T.size, y: y / T.size }; };
       stage.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch' || e.target.closest('.sk-rail, .sk-pop, .dz-rail')) return; T.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (T.size === 1) tap = { t0: e.timeStamp, max: 1, moved: false, at: new Map() }; if (tap) { tap.max = Math.max(tap.max, T.size); tap.at.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
-        if (T.size === 3) { if (S) { clearTimeout(S.ht); S = null; drawLive(); } G = { c0: cen(), axis: null, s0: sizeOf(), o0: opOf() }; }
+        if (T.size === 3) { if (S) { clearTimeout(S.ht); S = null; drawLive(); } if (SP.three) G = { c0: cen(), axis: null, s0: sizeOf(), o0: opOf() }; }
         if (T.size >= 3) e.stopImmediatePropagation(); }, true);
       stage.addEventListener('pointermove', (e) => { if (!T.has(e.pointerId)) return; T.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const a0 = tap?.at.get(e.pointerId); if (a0 && Math.hypot(e.clientX - a0.x, e.clientY - a0.y) > 12) tap.moved = true;
@@ -5444,16 +5526,17 @@ DZ.edit = async (id) => {
         const g = G, t = tap; G = null; tap = null;
         if (g?.axis) { hudT = setTimeout(() => { hud.hidden = true; }, 600); keepB(); return drawBar(); }
         hud.hidden = true;
-        if (t && !t.moved && e.timeStamp - t.t0 < 320 && e.type === 'pointerup') { if (t.max === 2) { undo(-1); say('Undo'); } else if (t.max === 3) { undo(1); say('Redo'); } } };
+        if (SP.taps && t && !t.moved && e.timeStamp - t.t0 < 320 && e.type === 'pointerup') { if (t.max === 2) { undo(-1); say('Undo'); } else if (t.max === 3) { undo(1); say('Redo'); } } };
       stage.addEventListener('pointerup', up, true); stage.addEventListener('pointercancel', up, true); }
     stage.addEventListener('pointerdown', (e) => {
       if (SKB.pop && !e.target.closest('.sk-pop, .sk-rail')) { SKB.pop = null; drawBar(); }
-      if (!SKB.tool || e.button > 0 || e.target.closest('.sk-sted, .sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf')) return;
+      const rub = spRub(e);
+      if ((!rub && (!SKB.tool || (e.button > 0 && !spBarrel(e)))) || e.target.closest('.sk-sted, .sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf')) return;
       if (pts.size >= 2) { if (S) { S = null; drawLive(); } return; }   /* a second finger: pinch, not ink */
       if (fingerOnly(e)) return;
-      if (SKB.tool === 'brush' && skShut()) { e.stopImmediatePropagation(); return e.preventDefault(); }
+      if (!rub && SKB.tool === 'brush' && skShut()) { e.stopImmediatePropagation(); return e.preventDefault(); }
       e.stopImmediatePropagation(); e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
-      S = { id: e.pointerId, pts: [], mode: SKB.tool, erase: SKB.tool === 'erase', sq: e.shiftKey, hx: e.clientX, hy: e.clientY }; addPt(e); drawLive(); if (S.mode === 'brush') holdCheck(); }, true);
+      S = { id: e.pointerId, pts: [], mode: rub ? 'erase' : SKB.tool, erase: rub || SKB.tool === 'erase', sq: e.shiftKey, hx: e.clientX, hy: e.clientY }; addPt(e); drawLive(); if (S.mode === 'brush') holdCheck(); }, true);
     stage.addEventListener('pointermove', (e) => { if (!S || e.pointerId !== S.id) return; if (pts.size >= 2) { clearTimeout(S.ht); S = null; return drawLive(); }
       e.stopImmediatePropagation();
       if (S.mode === 'shape' || S.mode === 'text' || S.mode === 'mm' || S.mode === 'ifn') { const p = pgPt(e.clientX, e.clientY); S.pts[1] = [p.x, p.y, 0.8]; S.sq = e.shiftKey; return drawLive(); }
@@ -5661,7 +5744,7 @@ DZ.edit = async (id) => {
       if (!pinch.raf) pinch.raf = requestAnimationFrame(() => { const p = pinch; if (!p) return; p.raf = 0; if (pts.size < 2) return;
         const [a, b] = [...pts.values()], r = stage.getBoundingClientRect(), mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
         vx = p.vx + mx - p.mx; vy = p.vy + my - p.my; z = p.z;   // two-finger pan from where it started
-        if (SK) { let g = p.r0 + (Math.atan2(b.y - a.y, b.x - a.x) - p.a0) * 180 / Math.PI; g = ((g + 540) % 360) - 180; vrot = Math.abs(g) < 4 ? 0 : g; }   /* a sketch turns too; it catches straight */
+        if (SK && SP.turn) { let g = p.r0 + (Math.atan2(b.y - a.y, b.x - a.x) - p.a0) * 180 / Math.PI; g = ((g + 540) % 360) - 180; vrot = Math.abs(g) < 4 ? 0 : g; }   /* a sketch turns too; it catches straight */
         k = fitK * z; zoomTo(p.z * Math.hypot(a.x - b.x, a.y - b.y) / p.d, mx, my); });   /* the scale from where the pinch began: zoomTo lays the page out once */
       return;
     }
@@ -6244,7 +6327,6 @@ DZ.edit = async (id) => {
     if (d('tframe') && l?.t === 'text') { const on = d('tframe') === '1'; if (on === !!l.frame) return; l.frame = on; if (on) { l.arc = 0; l.h = Math.max(l.h || 0, l.size * 3); if (l.ps == null) l.ps = Math.round(l.size * 0.6); } else if (l.al === 'justify') l.al = 'left'; await redraw(); changed(true); return drawSide(); }
     if (d('ctool')) { copt.tool = d('ctool'); saveCopt(); return drawSide(); }
     if (d('cmode')) { copt.mode = d('cmode'); saveCopt(); return drawSide(); }
-    if (d('pen')) { await Settings.set('dz_pen', d('pen')); return drawSide(); }
     if (d('cut')) return cutOp(d('cut'));
     if (d('nop')) return nodeOp(d('nop'));
     if (d('fm')) {
@@ -6287,11 +6369,11 @@ DZ.edit = async (id) => {
   /* Fingers only move and zoom (dz_finger_view): a finger never picks, moves or draws; it pans, and two pinch. The
      stylus (and the mouse) does the editing. Off: fingers edit as before. */
   let fView = Settings.get('dz_finger_view', '') === '1';
-  const fingerOnly = (e) => fView && e.pointerType === 'touch';
+  let fPen = Settings.get('dz_pen', 'any') === 'pen';   /* fingers pick and move, but never draw */
+  const fingerOnly = (e) => e.pointerType === 'touch' && (fView || (fPen && !!(pclOn || penOn || cut || skApi?.tool())));
   const drawSnap = () => { const b = $('#dz-csnap'); if (!b) return; const ck = (key, n, tip) => `<label class="toggle" style="display:flex;margin-bottom:6px" data-tip="${tip}"><input type="checkbox" data-sn="${key}" ${snapO[key] ? 'checked' : ''}><span>${n}</span></label>`;
     b.innerHTML = `<button class="dz-ib ${snapO.on ? 'on' : ''}" data-snapb data-tip="Snapping" aria-label="Snapping"><svg viewBox="0 0 24 24"><path d="M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4"/></svg></button>`
       + (snapPop ? `<div class="dz-cpop dz-snappop" style="right:8px;left:auto;top:${b.getBoundingClientRect().bottom + 6}px">
-        <label class="toggle" style="display:flex;margin-bottom:8px" data-tip="On: only the stylus (or mouse) picks and moves things. Fingers move the page and pinch to zoom."><input type="checkbox" data-fview ${fView ? 'checked' : ''}><span>Fingers only move and zoom</span></label>
         ${ck('on', 'Snapping on', 'Hold Alt to ignore it for one move')}
         <div class="lbl">Snap to</div>${ck('page', 'Page edges and centre', 'The sides and middle of the page')}${ck('edges', 'Edges of other items', 'Edges line up with edges')}${ck('mids', 'Centres of other items', 'Middles line up with middles')}
         <label class="dz-sl"><span>Snap distance<b>${snapO.dist}</b></span><input type="range" min="3" max="30" step="1" value="${snapO.dist}" data-snv="dist"></label>
@@ -6300,7 +6382,7 @@ DZ.edit = async (id) => {
   drawSnap();
   const snapSave = () => Settings.set('dz_snap', JSON.stringify(snapO));
   $('#dz-csnap').addEventListener('click', (e) => { if (e.target.closest('[data-snapb]')) { snapPop = !snapPop; drawSnap(); } });
-  $('#dz-csnap').addEventListener('input', (e) => { const t2 = e.target; if (t2.hasAttribute('data-fview')) { fView = t2.checked; Settings.set('dz_finger_view', fView ? '1' : ''); toast(fView ? 'Fingers now move and zoom the page. Use the stylus to edit.' : 'Fingers edit again.', 2200); return; }
+  $('#dz-csnap').addEventListener('input', (e) => { const t2 = e.target;
     if (t2.dataset.sn) { snapO[t2.dataset.sn] = t2.checked; snapSave(); if (t2.dataset.sn === 'on') $('#dz-csnap [data-snapb]').classList.toggle('on', t2.checked); }
     if (t2.dataset.snv) { snapO.dist = +t2.value; t2.closest('label').querySelector('b').textContent = t2.value; snapSave(); }
     if (t2.hasAttribute('data-sng')) { const v = dzFromU(doc, +t2.value); snapO.gap = v > 0 ? v : 0; snapSave(); } });

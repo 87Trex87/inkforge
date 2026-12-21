@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 665;
+const APP_BUILD = 666;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -4116,7 +4116,7 @@ const SETX_GROUPS = [
   ['counts', 'Stock count order', 'The order your tattoo and piercing stock takes walk through.', ['inv_order', 'pc_inv_order']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts, table filters and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size', 'trules']],
-  ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
+  ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, stylus and touch, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'dz_stylus', 'dz_finger_view', 'dz_pen', 'dz_pencil', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
   ['sim', 'Tattoo simulator', 'Feel and look sliders, skin, body area, challenge skin, ink palettes, the marker and panels. Not pressure, tilt or tune-in.', ['tt_feel', 'tt_thin', 'tt_tex', 'tt_skin', 'tt_area', 'tt_chskin', 'tt_pals', 'tt_mk', 'tt_magflip', 'tt_panels', 'tt_cheat_prefs']],
   ['tags', 'NFC tags and QR codes', 'The tag password, workspace-only tags and asking before a tag opens.', ['tag_pw', 'tag_wsonly', 'tag_ask', 'tag_ws']],
   ['dev', 'Dev controls', 'Whether they\u2019re unlocked and on, and every dev slider.', ['tt_devseen', 'tt_devmode', 'tt_dev']]];
@@ -14125,6 +14125,13 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 666, when: '2026-12-21T14:32', added: [
+    'Design studio and Sketchpad: a gear in the tools opens a new Settings window, starting with stylus and touch. More settings will move in here.',
+    'Fingers can draw, only pick and move things, or only move the canvas. This was in the magnet menu and in Select an area; it’s now only in Settings.',
+    'Your hand resting on the screen no longer spoils a line while the pen is down.',
+    'Choose what the pen’s side button does (rub out, move the canvas, undo or nothing), and whether line thickness follows pressure, speed or stays even, with a box to try it in.',
+    'Steady lines, hold to straighten and the sketchpad’s touch gestures can be set there too.'
+  ], test: 'Open the gear in a sketch, set Fingers to Move canvas, then draw with your pen while your hand rests on the screen. Hold the pen’s side button in the try-it box to see if it’s picked up.' },
   { build: 665, when: '2026-12-21T13:58', added: [
     'Design studio and Sketchpad: Layers has Add, Clear and Delete buttons at the top. Add makes an empty layer, Clear empties one but keeps it, and Delete removes it. Undo brings anything back.',
     'A pencil icon marks the layer you’re working on, and new things go in it. Tap another layer to switch to it.',
