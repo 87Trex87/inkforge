@@ -5329,7 +5329,7 @@ DZ.edit = async (id) => {
       <h3>For posts and stories${so ? ' <small>(this design)</small>' : ''}</h3>${seg('dz_unit_post', Settings.get('dz_unit_post', 'px'), L)}
       <p class="muted">Used for positions, sizes, gaps and the grid. Changing it only changes the numbers you see: nothing in a design moves or changes size. The unit beside X, Y, W and H is the same setting.</p>`; };
     const SETS = [['stylus', 'Stylus', stylus], ['snap', 'Snapping', snapping], ['grid', 'Grid', () => gridSec(sl)], ['panels', 'Panels', panels], ['units', 'Units', units]]; let at = SETS.some(s => s[0] === spAt) ? spAt : 'stylus';
-    const draw = () => { o.dataset.at = at; const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
+    const draw = () => { const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
       o.innerHTML = `<div class="card dz-setc" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1"><div class="pm-head"><b>Settings</b>${dzIB('data-spx', 'close', 'Close')}</div>
         ${SETS.length > 1 ? `<div class="seg dz-setnav">${SETS.map(s => `<button data-spn="${s[0]}" class="${at === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` : `<div class="lbl">${S0[1]}</div>`}<div class="dz-setb">${S0[2]()}</div></div>`;
       o.querySelector('.dz-setb').scrollTop = was; pad(); };
