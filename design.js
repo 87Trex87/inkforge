@@ -2766,7 +2766,7 @@ DZ.edit = async (id) => {
       <input class="dz-name" id="dz-name" value="${esc(name)}" aria-label="Design name">
       <span class="dz-tsp"></span>
       <button class="dz-ib" id="dz-hide" data-tip="Focus: hide all the panels" aria-label="Focus"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/></svg></button>
-      <button class="dz-ib" id="dz-panels" data-tip="Panels: show or hide each one" aria-label="Panels"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 9h6"/></svg></button>
+      <button class="dz-ib" id="dz-panels" data-tip="Panels: choose which ones show (opens Settings)" aria-label="Panels"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 9h6"/></svg></button>
       <button class="dz-ib" id="dz-undo" aria-label="Undo" data-tip="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
       <button class="dz-ib" id="dz-redo" aria-label="Redo" data-tip="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
       <button class="dz-ib ${DZ_CLIP?.layers.length ? '' : 'dim'}" id="dz-paste" aria-label="Paste" data-tip="Paste: on this page, in place, on another page or on the master"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4"/><path d="M9 11h6M9 15h4"/></svg></button>
@@ -2790,12 +2790,12 @@ DZ.edit = async (id) => {
           ${(doc.kind === 'sketch' || doc.kind === 'note') ? '' : dzIB('data-rail="shape"', 'shape', 'Shape') + dzIB('data-add="pen"', 'pen', 'Pen (P)') + dzIB('data-add="pencil"', 'pencil', 'Pencil (N)')}
           ${doc.chal ? dzIB('data-rail="chal"', '<path d="M6 3h12v5a6 6 0 0 1-12 0z"/><path d="M12 14v4M8 21h8"/><path d="M9.5 7.5l1.6 1.6 3.4-3.4"/>', 'Challenge: instructions, palette, and play it in the simulator') : ''}
           ${doc.pat ? dzIB('data-rail="pattern"', '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1" stroke-dasharray="2 1.5"/><rect x="3" y="13" width="8" height="8" rx="1" stroke-dasharray="2 1.5"/><rect x="13" y="13" width="8" height="8" rx="1" stroke-dasharray="2 1.5"/><circle cx="7" cy="7" r="1.6"/>', 'Pattern: cell size, neighbours, fit, and save the tile') : ''}
-          ${dzIB('data-rail="grid"', '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 'Grid and perspective, with snapping')}
+          ${dzIB('data-rail="grid"', '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 'Grid on or off (right-click or hold for its settings)')}
           <i class="sep"></i>
           ${dzIB('data-rail="layers"', 'layers', 'Layers')}
           ${dzIB('data-rail="doc"', 'page', 'Page: theme, background, sides and details')}
           ${dzIB('data-rail="refs" hidden', '<rect x="3" y="6" width="13" height="11" rx="1.5"/><path d="M8 3h13v11"/><circle cx="7.5" cy="10" r="1.5"/><path d="M16 15l-4-4-6 6"/>', 'Reference pictures: float over the design to follow, never printed')}
-          ${dzIB('data-rail="settings"', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 'Settings: stylus and touch')}
+          ${dzIB('data-rail="settings"', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 'Settings: stylus, snapping, grid, panels and units')}
           <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,image/*" hidden id="dz-file"></div>
         <div class="dz-pop" id="dz-pop" hidden></div>
         <div class="dz-page ${doc.kind === 'note' ? 'is-note' : ''}" id="dz-page"><canvas id="dz-cv"></canvas><canvas id="dz-gridcv" hidden></canvas><div id="dz-vps"></div>${doc.kind === 'note' ? '<div class="dz-nguide" aria-hidden="true"><i class="s"><b>Top strip (on hover or tap)</b></i><i class="b"></i><i class="f"><b>Scrolls below this line</b></i></div>' : ''}<div id="dz-folds"></div><div id="dz-multi"></div><canvas id="dz-cutcv"></canvas><canvas id="dz-nodecv"></canvas><canvas id="dz-contcv"></canvas><canvas id="dz-pencv"></canvas><div id="dz-sel" hidden>
@@ -3464,6 +3464,7 @@ DZ.edit = async (id) => {
   const canNodes = (l) => l?.t === 'shape' && l.shape !== 'line' && !l.qr;
   const railAct = (a, btn) => {
     if (a === 'settings') { closePop(); return spWin(); }
+    if (a === 'grid') { closePop(); gridSet(G => { G.on = !G.on; }); return toast(doc.grid.on ? 'Grid on. Its type and size are in Settings, the gear in the tools.' : 'Grid off.', 2200); }
     nodeArm = false;
     // Every tool on the rail leaves the pen, pencil and other edit modes first, so they can be switched straight away.
     if (a !== 'select' && a !== 'close' && toolOn()) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); }
@@ -3472,8 +3473,6 @@ DZ.edit = async (id) => {
       const y = btn.getBoundingClientRect().top - stage.getBoundingClientRect().top; p0.style.top = Math.max(8, Math.min(y - 6, stage.clientHeight - p0.offsetHeight - 8)) + 'px'; return; }
     if (a === 'note') { const nb = $('#dz-notebar'); if (!nb) return; if (!nb.hidden) return closePop(); closePop(); nb.hidden = false; btn?.classList.add('open');
       const y = btn.getBoundingClientRect().top - stage.getBoundingClientRect().top; nb.style.top = Math.max(8, Math.min(y - 6, stage.clientHeight - nb.offsetHeight - 8)) + 'px'; return; }
-    if (a === 'grid') { const p0 = pop(); if (!p0.hidden && btn?.classList.contains('open')) return closePop(); closePop(); p0.innerHTML = gridMenu(); p0.hidden = false; btn?.classList.add('open'); p0.classList.add('dz-gpop');
-      const y = btn.getBoundingClientRect().top - stage.getBoundingClientRect().top; p0.style.top = Math.max(8, Math.min(y - 6, stage.clientHeight - p0.offsetHeight - 8)) + 'px'; return; }
     if (a === 'nodes') { closePop(); if (many()) { const M = picked().filter(x => canNodes(x) && !x.lock); if (M.length) return startNodes(M[0], M.slice(1)); } const l = layer(); if (canNodes(l)) return startNodes(l); nodeArm = true; drawRail(); return toast('Tap a shape to edit its nodes.', 2000); }
     if (a === 'select') { closePop(); endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); tab = 'edit'; return select(null); }
     if (a === 'refs') { closePop(); tab = tab === 'refs' ? 'edit' : 'refs'; return drawSide(); }
@@ -4880,7 +4879,6 @@ DZ.edit = async (id) => {
       <div class="lbl">Mode <span class="muted" style="text-transform:none;letter-spacing:0">(Tab switches)</span></div>
       <div class="seg" style="margin-bottom:8px">${[['pen', 'Pen: click or drag'], ['poly', 'Polygon: straight lines']].map(([v, nm]) => `<button data-pact="m-${v}" class="${(popt.poly ? 'poly' : 'pen') === v ? 'on' : ''}" style="flex:1;font-size:11px">${nm}</button>`).join('')}</div>
       <label class="toggle" style="display:inline-flex;margin:0 0 6px"><input type="checkbox" data-pjoin ${popt.join ? 'checked' : ''}><span>Join open ends: start on a path's end to carry it on, click one to join it. Off: a new stroke on top</span></label>
-      <label class="toggle" style="display:inline-flex;margin:0 0 8px"><input type="checkbox" data-posnap ${popt.osnap === false ? '' : 'checked'}><span>Snap to shapes: their nodes, then their outlines</span></label>
       <p class="muted" style="font-size:11px;margin:0">Shift: 45° steps (the preview follows). Alt: no snapping; while dragging, a sharp turn. Space while dragging: move the point. Hold Ctrl: drag a point or handle of the path to adjust it.
         Click the last point: the next part starts straight. With Join open ends on, click another open path's end to join them. Backspace or Ctrl Z: undo a point. Enter: leave it open. Esc: throw the path away. Finished paths can be reshaped with Edit nodes.</p>
       ${symUI()}${touchHelp()}`;
@@ -5207,6 +5205,7 @@ DZ.edit = async (id) => {
   // Snapping: edges and centres line up with the page and with every other item on the page (the master page's too),
   // while moving, resizing, placing pen points and dragging nodes. Hold Alt for none. Options are in the strip's magnet.
   const snapO = (() => { try { return { on: true, page: true, edges: true, mids: true, dist: 10, gap: 0, ...JSON.parse(Settings.get('dz_snap', '{}')) }; } catch { return { on: true, page: true, edges: true, mids: true, dist: 10, gap: 0 }; } })();
+  const snapSave = () => Settings.set('dz_snap', JSON.stringify(snapO));
   const snapTargets = (ids) => { const tx = [], ty = [], G = snapO.gap || 0;
     const gs = gridSteps(); if (gs) { tx.grid = gs.x; ty.grid = gs.y; tx.go = doc.grid?.ox || 0; ty.go = doc.grid?.oy || 0; }
     if (!snapO.on) return { tx, ty };
@@ -5290,13 +5289,14 @@ DZ.edit = async (id) => {
   stage.addEventListener('contextmenu', (e) => { if (performance.now() - penUp < 800 || penDn) e.preventDefault(); });   /* the side button's right-click menu */
   /* The Settings window: a list of sections, so more can move in here. Changes apply straight away. */
   const spFinger = () => fView ? 'move' : fPen ? 'pick' : 'draw';
-  const spWin = () => { document.getElementById('dz-setw')?.remove();
+  let spAt = 'stylus';   /* the section last looked at */
+  const spWin = (go) => { if (go) spAt = go; document.getElementById('dz-setw')?.remove();
     const o = document.createElement('div'); o.className = 'ask-dlg'; o.id = 'dz-setw'; document.body.appendChild(o);
     const seg = (k, v, L) => `<div class="seg dz-setseg">${L.map(([x, n]) => `<button data-sps="${k}" data-v="${x}" class="${v === x ? 'on' : ''}">${n}</button>`).join('')}</div>`;
     const tog = (k, v, n, d) => `<label class="toggle dz-sett"><input type="checkbox" data-spt="${k}" ${v ? 'checked' : ''}><span>${n}<small>${d}</small></span></label>`;
     const sl = (k, n, min, max, st, v, f) => `<label class="dz-sl"><span>${n}<b>${f(v)}</b></span><input type="range" min="${min}" max="${max}" step="${st}" value="${v}" data-spr="${k}"></label>`;
     const feel = (v) => v < 0 ? 'Softer ' + -v : v > 0 ? 'Firmer ' + v : 'Normal', ms = (v) => v + ' ms', num = (v) => String(v);
-    const FM = { lazy: num, smooth: num, feel, ms, pms: ms, plazy: (v) => v + '%', psmooth: (v) => v + ' px' };
+    const FM = { sdist: num, lazy: num, smooth: num, feel, ms, pms: ms, plazy: (v) => v + '%', psmooth: (v) => v + ' px' };
     const SAY = { draw: 'Fingers draw and edit, like the pen. Two fingers move and zoom.', pick: 'Fingers pick and move things, but never draw: with a drawing tool on, a finger moves the canvas.', move: 'Fingers only move the canvas, and two zoom it. The pen or mouse does everything else.' };
     const SIDE = { erase: 'Hold the side button and draw to rub out in the sketchpad.', pan: 'Hold the side button and drag to move the canvas.', undo: 'Hold the side button and tap to undo.', none: 'The side button does nothing special.' };
     const PR = { pen: 'Press harder for a thicker line. A finger or mouse goes by speed.', speed: 'Slower is thicker, faster is thinner, whatever you draw with.', even: 'Every line stays the same thickness.' };
@@ -5313,8 +5313,23 @@ DZ.edit = async (id) => {
         + tog('phold', pcl.hold, 'Hold to snap', 'Stop at the end of a stroke and it snaps to a shape.') + (pcl.hold ? sl('pms', 'Hold time', 150, 1500, 10, pcl.ms, ms) : '')}
       <h3>Touch gestures <small>sketchpad</small></h3>
       ${tog('taps', SP.taps, 'Tap to undo and redo', 'Two fingers undo, three redo.')}${tog('three', SP.three, 'Three-finger size and opacity', 'Slide up or down for size, left or right for opacity.')}${tog('turn', SP.turn, 'Two fingers turn the page', 'Off: two fingers only move and zoom it.')}`;
-    const SETS = [['stylus', 'Stylus and touch', stylus]]; let at = 'stylus';
-    const draw = () => { const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
+    const snapping = () => { const ck = (key, n, d) => `<label class="toggle dz-sett"><input type="checkbox" data-sn="${key}" ${snapO[key] ? 'checked' : ''}><span>${n}<small>${d}</small></span></label>`;
+      return `${ck('on', 'Snapping', 'Things line up as you move, resize and place them. The magnet at the top right switches it too; hold Alt to ignore it for one move.')}
+      ${snapO.on ? `<h3>Snap to</h3>${ck('page', 'The page', 'Its edges and its middle.')}${ck('edges', 'Edges of other items', 'Edges line up with edges.')}${ck('mids', 'Middles of other items', 'Middles line up with middles.')}
+      <h3>How it snaps</h3>${sl('sdist', 'Snap distance (how close before it jumps)', 3, 30, 1, snapO.dist, num)}
+      <label class="field dz-setgap"><span>Gap between items (${dzUnit(doc)})</span><input class="in" type="text" inputmode="text" data-calc min="0" step="any" value="${dzToU(doc, snapO.gap || 0)}" data-sng></label><p class="muted">Also snaps this far outside other items, so the spaces between them come out the same. 0 switches it off.</p>` : ''}
+      ${SKT ? '' : `<h3>Pen tool</h3><label class="toggle dz-sett"><input type="checkbox" data-spt="osnap" ${popt.osnap === false ? '' : 'checked'}><span>Snap to other shapes<small>Points jump to the outlines and points of shapes already there.</small></span></label>`}
+      <h3>Shift, Ctrl and Alt</h3><div class="dz-keys"><ul><li><b>Resizing:</b> the chain button beside W and H sets the proportions: corners only (side handles stretch or squash), every handle, or free. Shift swaps keep and free while dragging, Ctrl sizes from the centre, Alt is fine and doesn't snap.</li><li><b>Moving:</b> Shift goes straight across or down, Alt is fine and doesn't snap, Ctrl+Alt drags a copy.</li><li><b>Rotating:</b> Shift is 15° steps, Alt is free and fine.</li><li><b>Arrow keys:</b> Shift is a big step, Alt is one pixel.</li><li><b>Selecting:</b> Ctrl or Shift adds or removes.</li></ul></div>`; };
+    const panels = () => `<h3>Show</h3>${DPANELS.map(([k2, n, d]) => `<label class="toggle dz-sett"><input type="checkbox" data-pn="${k2}" ${dpHide.has(k2) ? '' : 'checked'}><span>${n}<small>${d}</small></span></label>`).join('')}
+      <div class="dz-setrow"><button class="btn small" data-pall="show">Show all</button><button class="btn small" data-pall="hide">Hide all</button></div><p class="muted">Focus, in the top bar, hides them all or brings them all back. The Panels button beside it opens this page, even with the tools hidden.</p>
+      <h3>Layers list</h3>${seg('lmode', lmode, [['thumb', 'Pictures'], ['list', 'List'], ['full', 'Large']])}
+      <h3>Quick strip</h3><button class="btn small" data-qsed>Choose what it shows</button>`;
+    const units = () => { const L = [['mm', 'mm'], ['cm', 'cm'], ['in', 'inches'], ['px', 'pixels']], so = !!DZ_KINDS[doc.kind].social;
+      return `<h3>For print, stencils and sketches${so ? '' : ' <small>(this design)</small>'}</h3>${seg('dz_unit', Settings.get('dz_unit', 'mm'), L)}
+      <h3>For posts and stories${so ? ' <small>(this design)</small>' : ''}</h3>${seg('dz_unit_post', Settings.get('dz_unit_post', 'px'), L)}
+      <p class="muted">Used for positions, sizes, gaps and the grid. Changing it only changes the numbers you see: nothing in a design moves or changes size. The unit beside X, Y, W and H is the same setting.</p>`; };
+    const SETS = [['stylus', 'Stylus', stylus], ['snap', 'Snapping', snapping], ['grid', 'Grid', () => gridSec(sl)], ['panels', 'Panels', panels], ['units', 'Units', units]]; let at = SETS.some(s => s[0] === spAt) ? spAt : 'stylus';
+    const draw = () => { o.dataset.at = at; const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
       o.innerHTML = `<div class="card dz-setc" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1"><div class="pm-head"><b>Settings</b>${dzIB('data-spx', 'close', 'Close')}</div>
         ${SETS.length > 1 ? `<div class="seg dz-setnav">${SETS.map(s => `<button data-spn="${s[0]}" class="${at === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` : `<div class="lbl">${S0[1]}</div>`}<div class="dz-setb">${S0[2]()}</div></div>`;
       o.querySelector('.dz-setb').scrollTop = was; pad(); };
@@ -5325,17 +5340,29 @@ DZ.edit = async (id) => {
       c.onpointerdown = (e) => { e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch {} P = []; q = null; x.clearRect(0, 0, c.width, c.height); put(e); };
       c.onpointermove = (e) => { if (!P) return; for (const ce of e.getCoalescedEvents?.() || [e]) put(ce); x.clearRect(0, 0, c.width, c.height); dzInkPaint(x, { b: 'pen', c: '#1fb5a8', s: 26 }, P); };
       c.onpointerup = c.onpointercancel = () => { P = null; }; c.oncontextmenu = (e) => e.preventDefault(); };
-    const shut = () => { o.remove(); removeEventListener('hashchange', shut); skApi?.redraw(); if (pclOn) drawSide(); };
+    const shut = () => { o.remove(); removeEventListener('hashchange', shut); skApi?.redraw(); if (pclOn || penOn) drawSide(); };
     addEventListener('hashchange', shut);
     o.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); shut(); } });
     o.onclick = (e) => { if (e.target === o || e.target.closest('[data-spx]')) return shut();
-      const n = e.target.closest('[data-spn]'); if (n) { at = n.dataset.spn; return draw(); }
+      const n = e.target.closest('[data-spn]'); if (n) { at = spAt = n.dataset.spn; draw(); o.querySelector('.dz-setb').scrollTop = 0; return; }
+      if (gridClick(e.target)) return draw();
+      const pa = e.target.closest('[data-pall]')?.dataset.pall; if (pa) { dpHide = pa === 'hide' ? new Set(DPANELS.map(([p]) => p)) : new Set(); dpApply(); return draw(); }
+      if (e.target.closest('[data-qsed]')) { shut(); return dqEdit(); }
       const b = e.target.closest('[data-sps]'); if (!b) return; const k2 = b.dataset.sps, v = b.dataset.v;
+      if (k2 === 'dz_unit' || k2 === 'dz_unit_post') { unitSet(k2, v); return draw(); }
+      if (k2 === 'lmode') { lmode = v; Settings.set('dz_lmode', v); drawSide(); return draw(); }
       if (k2 === 'finger') { fView = v === 'move'; fPen = v === 'pick'; Settings.set('dz_finger_view', fView ? '1' : ''); Settings.set('dz_pen', fPen ? 'pen' : 'any'); } else { SP[k2] = v; spKeep(); }
       draw(); };
-    o.oninput = (e) => { const t = e.target, r = t.dataset.spr; if (!r) return; const v = +t.value; t.closest('label').querySelector('b').textContent = FM[r](v);
-      if (r === 'lazy' || r === 'smooth') skApi.b[r] = v; else if (r[0] === 'p') pcl[{ plazy: 'lazy', psmooth: 'smooth', pms: 'ms' }[r]] = v; else SP[r] = v; };
-    o.onchange = (e) => { const t = e.target.dataset.spt, r = e.target.dataset.spr;
+    o.oninput = (e) => { const t = e.target, r = t.dataset.spr; if (t.hasAttribute('data-sng')) { const g = dzFromU(doc, +t.value); snapO.gap = g > 0 ? g : 0; return snapSave(); } if (!r) return;
+      if (r === 'gop') { doc.grid.op = +t.value; t.closest('label').querySelector('b').textContent = Math.round(t.value * 100) + '%'; return gridDraw(); } const v = +t.value; t.closest('label').querySelector('b').textContent = FM[r](v);
+      if (r === 'lazy' || r === 'smooth') skApi.b[r] = v; else if (r === 'sdist') snapO.dist = v; else if (r[0] === 'p') pcl[{ plazy: 'lazy', psmooth: 'smooth', pms: 'ms' }[r]] = v; else SP[r] = v; };
+    o.onchange = (e) => { const t = e.target.dataset.spt, r = e.target.dataset.spr, sn = e.target.dataset.sn;
+      if (sn) { snapO[sn] = e.target.checked; snapSave(); drawSnap(); return draw(); }
+      const pn = e.target.dataset.pn; if (pn) { if (e.target.checked) dpHide.delete(pn); else dpHide.add(pn); dpApply(); return; }
+      if (r === 'sdist') return snapSave();
+      if (r === 'gop') return gridSet(G => { G.op = +e.target.value; });
+      if (gridChange(e.target)) return draw();
+      if (t === 'osnap') { popt.osnap = e.target.checked; Settings.set('dz_pen_tool', JSON.stringify(popt)); return; }
       if (r) return r === 'lazy' || r === 'smooth' ? skApi.keep() : r[0] === 'p' ? savePcl() : spKeep();
       if (!t) return; if (t === 'phold') { pcl.hold = e.target.checked; savePcl(); } else { SP[t] = e.target.checked; spKeep(); } draw(); };
     draw(); o.querySelector('.dz-setc').focus({ preventScroll: true }); };
@@ -6365,28 +6392,16 @@ DZ.edit = async (id) => {
   /* A palette chosen or changed (in any colour choice or the swatch creator): every colour choice shows it. */
   const onPal = () => { if (!document.body.contains(stage)) return document.removeEventListener('dz-palettes', onPal); drawSide(); drawCtx(); };
   document.addEventListener('dz-palettes', onPal);
-  let snapPop = false;
   /* Fingers only move and zoom (dz_finger_view): a finger never picks, moves or draws; it pans, and two pinch. The
      stylus (and the mouse) does the editing. Off: fingers edit as before. */
   let fView = Settings.get('dz_finger_view', '') === '1';
   let fPen = Settings.get('dz_pen', 'any') === 'pen';   /* fingers pick and move, but never draw */
   const fingerOnly = (e) => e.pointerType === 'touch' && (fView || (fPen && !!(pclOn || penOn || cut || skApi?.tool())));
-  const drawSnap = () => { const b = $('#dz-csnap'); if (!b) return; const ck = (key, n, tip) => `<label class="toggle" style="display:flex;margin-bottom:6px" data-tip="${tip}"><input type="checkbox" data-sn="${key}" ${snapO[key] ? 'checked' : ''}><span>${n}</span></label>`;
-    b.innerHTML = `<button class="dz-ib ${snapO.on ? 'on' : ''}" data-snapb data-tip="Snapping" aria-label="Snapping"><svg viewBox="0 0 24 24"><path d="M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4"/></svg></button>`
-      + (snapPop ? `<div class="dz-cpop dz-snappop" style="right:8px;left:auto;top:${b.getBoundingClientRect().bottom + 6}px">
-        ${ck('on', 'Snapping on', 'Hold Alt to ignore it for one move')}
-        <div class="lbl">Snap to</div>${ck('page', 'Page edges and centre', 'The sides and middle of the page')}${ck('edges', 'Edges of other items', 'Edges line up with edges')}${ck('mids', 'Centres of other items', 'Middles line up with middles')}
-        <label class="dz-sl"><span>Snap distance<b>${snapO.dist}</b></span><input type="range" min="3" max="30" step="1" value="${snapO.dist}" data-snv="dist"></label>
-        <label class="field" style="margin-bottom:8px" data-tip="Also snap this far outside other items, so spaces between them come out the same"><span>Gap between items (${dzUnit(doc)})</span><input class="in" type="text" inputmode="text" data-calc min="0" step="any" value="${dzToU(doc, snapO.gap || 0)}" data-sng></label>
-        <details class="dz-keys"><summary>Shift, Ctrl and Alt</summary><ul><li><b>Resizing:</b> the chain button beside W and H sets the proportions: corners only (side handles stretch or squash), every handle, or free. Shift swaps keep and free while dragging, Ctrl sizes from the centre, Alt is fine and doesn't snap.</li><li><b>Moving:</b> Shift goes straight across or down, Alt is fine and doesn't snap, Ctrl+Alt drags a copy.</li><li><b>Rotating:</b> Shift is 15° steps, Alt is free and fine.</li><li><b>Arrow keys:</b> Shift is a big step, Alt is one pixel.</li><li><b>Selecting:</b> Ctrl or Shift adds or removes.</li></ul></details></div>` : ''); };
+  const drawSnap = () => { const b = $('#dz-csnap'); if (!b) return; const n = snapO.on ? 'Snapping is on: tap to switch it off' : 'Snapping is off: tap to switch it on';
+    b.innerHTML = `<button class="dz-ib ${snapO.on ? 'on' : ''}" data-snapb data-tip="${n}. Right-click or hold for its settings" aria-label="${n}" aria-pressed="${!!snapO.on}"><svg viewBox="0 0 24 24"><path d="M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4"/></svg></button>`; };
   drawSnap();
-  const snapSave = () => Settings.set('dz_snap', JSON.stringify(snapO));
-  $('#dz-csnap').addEventListener('click', (e) => { if (e.target.closest('[data-snapb]')) { snapPop = !snapPop; drawSnap(); } });
-  $('#dz-csnap').addEventListener('input', (e) => { const t2 = e.target;
-    if (t2.dataset.sn) { snapO[t2.dataset.sn] = t2.checked; snapSave(); if (t2.dataset.sn === 'on') $('#dz-csnap [data-snapb]').classList.toggle('on', t2.checked); }
-    if (t2.dataset.snv) { snapO.dist = +t2.value; t2.closest('label').querySelector('b').textContent = t2.value; snapSave(); }
-    if (t2.hasAttribute('data-sng')) { const v = dzFromU(doc, +t2.value); snapO.gap = v > 0 ? v : 0; snapSave(); } });
-  stage.addEventListener('pointerdown', () => { if (snapPop) { snapPop = false; drawSnap(); } }, true);
+  $('#dz-csnap').addEventListener('click', (e) => { if (!e.target.closest('[data-snapb]')) return; snapO.on = !snapO.on; snapSave(); drawSnap(); toast(`Snapping ${snapO.on ? 'on' : 'off'}. What it snaps to is in Settings, the gear in the tools.`, 2200); });
+  $('#dz-csnap').addEventListener('contextmenu', (e) => { e.preventDefault(); spWin('snap'); });
   const xfB = $('#dz-xf');
   // The link can be toggled in the middle of typing a width or height: the box keeps focus, and the value typed so far
   // is applied again from the size it started at, under the new setting.
@@ -6624,7 +6639,6 @@ DZ.edit = async (id) => {
     const t = e.target, l = layer();
     if (t.hasAttribute('data-contkeep')) { copt2.keep = t.checked; saveC2(); return; }
     if (t.hasAttribute('data-pjoin')) { popt.join = t.checked; Settings.set('dz_pen_tool', JSON.stringify(popt)); return; }
-    if (t.hasAttribute('data-posnap')) { popt.osnap = t.checked; Settings.set('dz_pen_tool', JSON.stringify(popt)); return; }
     if (t.hasAttribute('data-holdon')) { pcl.hold = t.checked; savePcl(); return drawSide(); }
     if (t.hasAttribute('data-pclclose')) { pcl.close = t.checked; savePcl(); return; }
     if (t.dataset.cpick) return drawSide();
@@ -6651,7 +6665,7 @@ DZ.edit = async (id) => {
     }
     if (t.hasAttribute('data-fit') && l) { l.fit = t.checked ? 1 : 0; return changed(true); }
     if (t.dataset.k === 'arc') return drawSide();
-    if (t.hasAttribute('data-unit')) { await Settings.set(DZ_KINDS[doc.kind].social ? 'dz_unit_post' : 'dz_unit', t.value); return drawSide(); }
+    if (t.hasAttribute('data-unit')) { return unitSet(DZ_KINDS[doc.kind].social ? 'dz_unit_post' : 'dz_unit', t.value); }
     if (t.dataset.dim) { changed(true); return; }
     if (t.hasAttribute('data-sfix') && l) { if (t.checked) delete l.sfix; else l.sfix = true; return changed(true); }
     if (t.hasAttribute('data-cover') && l) { l.cover = t.checked ? 1 : 0; changed(true); return drawSide(); }
@@ -7197,7 +7211,12 @@ DZ.edit = async (id) => {
      isometric, a pen line close to a grid direction (towards a vanishing point, upright, level) runs exactly along it. */
   const GRID_KINDS = [['square', 'Square'], ['iso', 'Isometric'], ['p1', '1-point'], ['p2', '2-point'], ['p3', '3-point'], ['radial', 'Radial']];
   const gSnap = () => !!(doc.grid?.on && doc.grid.snap !== false);
-  const gStep = () => Math.max(2, (+doc.grid?.size || 10) * dzPer(doc));
+  /* The grid's size stays in the unit it was typed in (grid.u), so a change of unit never changes the grid itself. */
+  const gUnitPx = (u) => u === 'px' ? 1 : DZ_UNITS[u][0] * (doc.dpi || 300) / 300, gU = (G) => DZ_UNITS[G?.u] ? G.u : dzUnit(doc);
+  const gStep = () => Math.max(2, (+doc.grid?.size || 10) * gUnitPx(gU(doc.grid)));
+  const gShown = (G) => +((+G.size || 10) * gUnitPx(gU(G)) / dzPer(doc)).toFixed(3);
+  /* The unit measurements are shown in; an older grid without its unit is given the one it had until now. */
+  const unitSet = (key, v) => { if (!DZ_UNITS[v]) return; if (doc.grid && !doc.grid.u) { doc.grid.u = dzUnit(doc); changed(true); } Settings.set(key, v); drawSide(); gridDraw(); };
   const gVps = () => { const G = doc.grid, W = doc.w, H = doc.h; G.vp ||= [{ x: W / 2, y: H * 0.4 }, { x: W * 0.06, y: H * 0.4 }, { x: W * 0.94, y: H * 0.4 }, { x: W / 2, y: H * 0.96 }];
     return G.type === 'p1' || G.type === 'radial' ? [G.vp[0]] : G.type === 'p2' ? [G.vp[1], G.vp[2]] : G.type === 'p3' ? [G.vp[1], G.vp[2], G.vp[3]] : []; };
   const gIdx = () => { const T = doc.grid?.type; return T === 'p1' || T === 'radial' ? [0] : T === 'p2' ? [1, 2] : T === 'p3' ? [1, 2, 3] : []; };
@@ -7242,27 +7261,27 @@ DZ.edit = async (id) => {
     if (T === 'p1' || T === 'p2') { x.strokeStyle = `rgba(255,111,97,${Math.min(1, op + 0.3)})`; x.lineWidth = 1.5 / s; x.beginPath(); line({ x: -W, y: vps[0].y }, { x: W * 2, y: vps[0].y }); x.stroke(); }   // horizon
     if (vb && moving) { vb.querySelectorAll('[data-vp]').forEach(h => { const v = G.vp[+h.dataset.vp]; h.style.left = v.x * k + 'px'; h.style.top = v.y * k + 'px'; }); return; }
     if (vb) vb.innerHTML = G.lock ? '' : gIdx().map(i => `<i class="dz-vp" data-vp="${i}" style="left:${G.vp[i].x * k}px;top:${G.vp[i].y * k}px" data-tip="Drag the vanishing point"></i>`).join(''); }
-  const gridMenu = () => { const G = doc.grid || {}, u = dzUnit(doc);
-    return `<div class="gh">Grid</div><div class="dz-gk">${[['off', 'Off'], ...GRID_KINDS].map(([v, n]) => `<button class="${(G.on ? G.type || 'square' : 'off') === v ? 'on' : ''}" data-gk="${v}">${n}</button>`).join('')}</div>
-      <label class="dz-gsz"><span>Size</span><input class="in" type="number" min="0.1" step="any" data-gsize value="${+G.size || 10}"><em>${esc(u)}</em></label>
-      <label class="dz-gsz"><span>Opacity</span><input type="range" min="0.05" max="1" step="0.05" data-gop value="${G.op ?? 0.45}" style="flex:1"><b data-gopv>${Math.round((G.op ?? 0.45) * 100)}%</b></label>
-      ${G.on && G.type === 'iso' ? `<div class="gh" style="margin-top:4px">New shapes go on</div><div class="dz-gk">${[['', 'Flat'], ...ISO_PL].map(([v, n]) => `<button class="${(G.plane || '') === v ? 'on' : ''}" data-gplane="${v}">${n}</button>`).join('')}</div>` : ''}
-      <label class="toggle" style="display:flex;margin:4px 6px;border:0;min-height:30px;padding:0" data-tip="Edges, centres, pen points and nodes snap to the grid's lines; in perspective, pen lines near a grid direction run along it. Hold Alt for none."><input type="checkbox" data-gsnap ${G.snap === false ? '' : 'checked'}><span>Snap to the grid</span></label>
-      ${['p1', 'p2', 'p3', 'radial'].includes(G.type) && G.on ? `<label class="toggle" style="display:flex;margin:0 6px 4px;border:0;min-height:30px;padding:0" data-tip="Keeps the vanishing points where they are and hides their handles"><input type="checkbox" data-glock ${G.lock ? 'checked' : ''}><span>Lock the grid in place</span></label>
-        ${G.lock ? '' : '<button class="btn small" data-greset style="margin:2px 6px 6px">Reset vanishing points</button>'}` : ''}
-      <p class="muted" style="font-size:11px;margin:2px 6px 6px">Only on screen: never printed or exported.</p>`; };
-  const gridSet = (fn) => { doc.grid ||= { on: false, type: 'square', size: 10, snap: true }; fn(doc.grid); changed(true); gridDraw(); drawRail(); const p0 = pop(); if (!p0.hidden && p0.classList.contains('dz-gpop')) p0.innerHTML = gridMenu(); };
-  $('#dz-pop').addEventListener('click', (e) => { if (!$('#dz-pop').classList.contains('dz-gpop')) return; const t = e.target;
-    const kk = t.closest('[data-gk]')?.dataset.gk; if (kk) return gridSet(G => { if (kk === 'off') G.on = false; else { G.on = true; G.type = kk; } });
-    if (t.closest('[data-greset]')) return gridSet(G => { delete G.vp; });
-    const gp = t.closest('[data-gplane]'); if (gp) return gridSet(G => { if (gp.dataset.gplane) G.plane = gp.dataset.gplane; else delete G.plane; }); });
-  $('#dz-pop').addEventListener('input', (e) => { if (!$('#dz-pop').classList.contains('dz-gpop') || !e.target.matches('[data-gop]')) return;   /* live while sliding; kept on release */
-    doc.grid.op = +e.target.value; const b = $('#dz-pop [data-gopv]'); if (b) b.textContent = Math.round(doc.grid.op * 100) + '%'; gridDraw(); });
-  $('#dz-pop').addEventListener('change', (e) => { if (!$('#dz-pop').classList.contains('dz-gpop')) return;
-    if (e.target.matches('[data-gsize]')) { const v = +e.target.value; if (v > 0) gridSet(G => { G.size = v; }); }
-    if (e.target.matches('[data-gsnap]')) gridSet(G => { G.snap = e.target.checked; });
-    if (e.target.matches('[data-gop]')) gridSet(G => { G.op = +e.target.value; });
-    if (e.target.matches('[data-glock]')) gridSet(G => { G.lock = e.target.checked; }); });
+  /* Every design keeps its own grid; the one last set up (dz_grid) is what a design without one starts from. */
+  const gridLast = () => { let D = {}; try { D = JSON.parse(Settings.get('dz_grid', '{}')) || {}; } catch {} return { type: D.type || 'square', ...(D.size > 0 && DZ_UNITS[D.u] && (D.u === 'px') === (dzUnit(doc) === 'px') ? { size: D.size, u: D.u } : { size: 10, u: dzUnit(doc) }), snap: D.snap !== false, ...(D.op ? { op: D.op } : {}) }; };
+  const gridSet = (fn) => { doc.grid ||= { on: false, ...gridLast() }; fn(doc.grid); const G = doc.grid; Settings.set('dz_grid', JSON.stringify({ type: G.type || 'square', size: +G.size || 10, u: gU(G), snap: G.snap !== false, op: G.op })); changed(true); gridDraw(); drawRail(); };
+  /* The Grid section of the Settings window. */
+  const gridSec = (sl) => { const G = doc.grid || { on: false, ...gridLast() }, u = dzUnit(doc), T = G.type || 'square', vp = ['p1', 'p2', 'p3', 'radial'].includes(T);
+    const tog = (a, v, n, d) => `<label class="toggle dz-sett"><input type="checkbox" ${a} ${v ? 'checked' : ''}><span>${n}<small>${d}</small></span></label>`;
+    return `${tog('data-gon', G.on, 'Grid', 'Only on screen: never printed or exported. The grid button in the tools switches it too. Each design keeps its own.')}
+      ${G.on ? `<h3>Type</h3><div class="dz-gk dz-setgk">${GRID_KINDS.map(([v, n]) => `<button class="${T === v ? 'on' : ''}" data-gk="${v}">${n}</button>`).join('')}</div>
+      ${T === 'iso' ? `<h3>New shapes go on</h3><div class="dz-gk dz-setgk">${[['', 'Flat'], ...ISO_PL].map(([v, n]) => `<button class="${(G.plane || '') === v ? 'on' : ''}" data-gplane="${v}">${n}</button>`).join('')}</div>` : ''}
+      <h3>Look</h3><label class="field dz-setgap"><span>Size (${esc(u)})</span><input class="in" type="text" inputmode="text" data-calc min="0.1" step="any" data-gsize value="${gShown(G)}"></label>
+      ${sl('gop', 'Opacity', 0.05, 1, 0.05, G.op ?? 0.45, v => Math.round(v * 100) + '%')}
+      ${vp ? `<h3>Vanishing points</h3>${tog('data-glock', G.lock, 'Lock the grid in place', 'Keeps the points where they are and hides their handles.')}${G.lock ? '' : '<button class="btn small" data-greset>Reset the points</button>'}` : ''}
+      <h3>Snapping</h3>${tog('data-gsnap', G.snap !== false, 'Snap to the grid', 'Edges, middles, brushes and pen points land on its lines, and lines follow its directions. Hold Alt to ignore it for one move. This works with the magnet off too.')}` : ''}`; };
+  const gridClick = (t) => { const kk = t.closest('[data-gk]')?.dataset.gk; if (kk) { gridSet(G => { G.type = kk; }); return true; }
+    if (t.closest('[data-greset]')) { gridSet(G => { delete G.vp; }); return true; }
+    const gp = t.closest('[data-gplane]'); if (gp) { gridSet(G => { if (gp.dataset.gplane) G.plane = gp.dataset.gplane; else delete G.plane; }); return true; } return false; };
+  const gridChange = (t) => { if (t.matches('[data-gon]')) gridSet(G => { G.on = t.checked; });
+    else if (t.matches('[data-gsize]')) { const v = +t.value; if (v > 0) gridSet(G => { G.size = v; G.u = dzUnit(doc); }); }
+    else if (t.matches('[data-gsnap]')) gridSet(G => { G.snap = t.checked; });
+    else if (t.matches('[data-glock]')) gridSet(G => { G.lock = t.checked; }); else return false; return true; };
+  $('#dz-rail').addEventListener('contextmenu', (e) => { const b = e.target.closest('[data-rail="grid"]'); if (b) { e.preventDefault(); spWin('grid'); } });
   // Dragging a vanishing point (two-point keeps both on one horizon).
   $('#dz-vps').addEventListener('pointerdown', (e) => { const h = e.target.closest('[data-vp]'); if (!h || doc.grid?.lock) return; e.stopPropagation(); e.preventDefault(); const i = +h.dataset.vp;
     try { h.setPointerCapture(e.pointerId); } catch {}
@@ -7272,8 +7291,8 @@ DZ.edit = async (id) => {
   /* ---------- Isometric planes (as in Affinity Designer's isometric tools) ----------
      A shape is put on the top, front or side plane of the isometric grid by baking its rotation and flips into its
      outline and then skewing that outline onto the plane (l.isoP remembers which). On a plane it can be turned and
-     flipped within the plane, moved to another plane, or put back flat; with "New shapes go on" set in the grid
-     menu, new shapes start on that plane. Shapes only: text and pictures can't be skewed. */
+     flipped within the plane, moved to another plane, or put back flat; with "New shapes go on" set in the grid's
+     settings, new shapes start on that plane. Shapes only: text and pictures can't be skewed. */
   const ISO_PL = [['top', 'Top'], ['front', 'Front'], ['side', 'Side']];
   const IC = Math.cos(Math.PI / 6), IS = 0.5;
   const ISO_M = { top: [IC, -IC, IS, IS], front: [IC, 0, IS, 1], side: [IC, 0, -IS, 1] };   // [a, b, c, d]: x' = a x + b y, y' = c x + d y
@@ -7475,7 +7494,7 @@ DZ.edit = async (id) => {
      and favourite fonts (up to 5). Kept for every design (setting dz_strip). */
   const DQ_SVG = { undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>', redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>' };
   const DQ_TOOLS = [['select', 'select', 'Select and move'], ['text', 'text', 'Text'], ['image', 'picture', 'Picture'], ['shape', 'shape', 'Shape'], ['pen', 'pen', 'Pen'], ['pencil', 'pencil', 'Pencil'],
-    ['layers', 'layers', 'Layers'], ['doc', 'page', 'Page: theme, background and sides'], ['refs', '<rect x="3" y="6" width="13" height="11" rx="1.5"/><path d="M8 3h13v11"/><circle cx="7.5" cy="10" r="1.5"/><path d="M16 15l-4-4-6 6"/>', 'Reference pictures'], ['undo', DQ_SVG.undo, 'Undo'], ['redo', DQ_SVG.redo, 'Redo'], ['fit', DQ_SVG.fit, 'Show the whole design'], ['export', 'export', 'Export'], ['grid', '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 'Grid and perspective']];
+    ['layers', 'layers', 'Layers'], ['doc', 'page', 'Page: theme, background and sides'], ['refs', '<rect x="3" y="6" width="13" height="11" rx="1.5"/><path d="M8 3h13v11"/><circle cx="7.5" cy="10" r="1.5"/><path d="M16 15l-4-4-6 6"/>', 'Reference pictures'], ['undo', DQ_SVG.undo, 'Undo'], ['redo', DQ_SVG.redo, 'Redo'], ['fit', DQ_SVG.fit, 'Show the whole design'], ['export', 'export', 'Export'], ['grid', '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>', 'Grid on or off (right-click or hold for its settings)']];
   const DQ_ACTS = [['dup', 'copy', 'Duplicate'], ['del', 'del', 'Delete'], ['up', 'fwd', 'Bring forward'], ['down', 'back', 'Send back'], ['fx', 'fx', 'Flip left to right'], ['fy', 'fy', 'Flip upside down'],
     ['lock', 'lock', 'Lock or unlock'], ['crop', 'crop', 'Crop'], ['cut', 'area', 'Select area'], ['nodes', 'nodes', 'Edit nodes'], ['flatten1', 'flatten', 'Flatten into a picture'], ['bend', '<path d="M3 16c4-8 14-8 18 0"/><path d="M6 19c3-5 9-5 12 0"/>', 'Bend into an arc'], ['adjc', '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 4a8 8 0 0 1 0 16"/>', 'Adjust colour (pictures)'],
     ...AL.map(([a, tp, ic]) => ['al:' + a, ic, 'Align: ' + tp]), ...['add', 'subtract', 'intersect', 'contour'].map(v => ['bool:' + v, DZ_BOOL_ICON[v], { add: 'Add: weld into one outline', subtract: 'Subtract', intersect: 'Intersect', contour: 'Contour' }[v]])];
@@ -7548,18 +7567,13 @@ DZ.edit = async (id) => {
     draw(); document.body.appendChild(o); };
   /* ---------- Panels: hide or show each one, or all at once (Focus), as in the simulator ----------
      Kept in the setting dz_panels (a list of hidden panel names). */
-  const DPANELS = [['qs', 'Quick strip'], ['rail', 'Tools'], ['ctx', 'Selection strip'], ['side', 'Side panel'], ['zoom', 'Zoom'], ['refs', 'Reference pictures']];
+  const DPANELS = [['qs', 'Quick strip', 'Your favourites, across the top of the page.'], ['rail', 'Tools', 'The tool buttons, with the gear for Settings.'],
+    ['ctx', 'Selection strip', 'What you can do with what\'s selected, under the top bar.'], ['side', 'Side panel', 'The tool\'s options, layers and page.'], ['zoom', 'Zoom', 'The zoom buttons.'], ['refs', 'Reference pictures', 'Pictures pinned beside your work.']];
   let dpHide = (() => { try { return new Set(JSON.parse(Settings.get('dz_panels', '[]'))); } catch { return new Set(); } })();
   const dpApply = () => { const ed = $('.dz-ed'); if (!ed) return; ed.dataset.hide = [...dpHide].join(' '); Settings.set('dz_panels', JSON.stringify([...dpHide]));
     const f = $('#dz-hide'), all = DPANELS.every(([k2]) => dpHide.has(k2)); if (f) { f.classList.toggle('on', all); f.dataset.tip = all ? 'Show all the panels' : 'Focus: hide all the panels'; } };
   $('#dz-hide').onclick = () => { const all = DPANELS.every(([k2]) => dpHide.has(k2)); dpHide = all ? new Set() : new Set(DPANELS.map(([k2]) => k2)); closePop(); dpApply(); };
-  $('#dz-panels').onclick = (e) => { e.stopPropagation(); let m = $('#dz-panm'); if (m) return m.remove(); m = document.createElement('div'); m.id = 'dz-panm'; m.className = 'tt-panm';
-    const draw = () => { m.innerHTML = `<div class="gh">Panels</div>${DPANELS.map(([k2, n]) => `<button class="tt-qrow${dpHide.has(k2) ? '' : ' on'}" data-pn="${k2}"><span>${n}</span><i class="tt-qsw"></i></button>`).join('')}
-      <div class="row" style="gap:6px;margin-top:6px"><button class="btn small" data-pall="hide" style="flex:1">Hide all</button><button class="btn small" data-pall="show" style="flex:1">Show all</button></div>`; };
-    m.onclick = (ev) => { ev.stopPropagation(); const p = ev.target.closest('[data-pn]')?.dataset.pn; if (p) { if (dpHide.has(p)) dpHide.delete(p); else dpHide.add(p); dpApply(); return draw(); }
-      const a = ev.target.closest('[data-pall]')?.dataset.pall; if (a) { dpHide = a === 'hide' ? new Set(DPANELS.map(([k2]) => k2)) : new Set(); dpApply(); draw(); } };
-    draw(); document.body.appendChild(m); const r = $('#dz-panels').getBoundingClientRect(); m.style.top = (r.bottom + 6) + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px';
-    setTimeout(() => document.addEventListener('pointerdown', function off(ev) { if (!ev.target.closest('#dz-panm, #dz-panels')) { m.remove(); document.removeEventListener('pointerdown', off, true); } }, true)); };
+  $('#dz-panels').onclick = () => { closePop(); spWin('panels'); };
   dpApply(); dqDraw();
   $('#dz-export').onclick = () => { select(null); dzExport(doc, name, id); };
   const ab = $('#dz-anim'); if (ab) ab.onclick = async () => { select(null); ab.disabled = true; try { await dzAnimate(doc, name); } catch (err) { toast('Could not animate it: ' + err.message, 4000); } finally { ab.disabled = false; } };

@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 666;
+const APP_BUILD = 667;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -4116,7 +4116,7 @@ const SETX_GROUPS = [
   ['counts', 'Stock count order', 'The order your tattoo and piercing stock takes walk through.', ['inv_order', 'pc_inv_order']],
   ['pcvouchers', 'Piercing vouchers', 'The piercing voucher program: on or off, settings, message, guide and card designs.', ['pcvou_on', 'pcvou_cfg', 'pcvou_msg', 'pcvou_guide', /^pcvou_design/]],
   ['docs', 'Receipts, briefs and printing', 'Receipt options, the tattoo brief\u2019s welcome, print layouts, table filters and portfolio picture sizes.', ['receipt_opts', 'brief_intro', 'pf_print', 'pb_print', 'bk_print', 'pf_size', 'ref_size', 'trules']],
-  ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, stylus and touch, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_paper', 'sk_brush', 'sk_pals', 'dz_stylus', 'dz_finger_view', 'dz_pen', 'dz_pencil', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
+  ['design', 'Design tools', 'Palettes and swatch panels, your fonts and templates, your dictionary, brushes, stylus and touch, snapping and grid, panels, units and paper, stencil, reel and form settings.', ['dz_palettes', 'dz_fonts', 'dz_tpls', 'dz_words', 'dz_unit', 'dz_unit_post', 'dz_panels', 'dz_lmode', 'dz_strip', 'dz_paper', 'sk_brush', 'sk_pals', 'dz_stylus', 'dz_snap', 'dz_grid', 'dz_pen_tool', 'dz_finger_view', 'dz_pen', 'dz_pencil', 'st_params', 'st_cm', 'reel_style', 'reel_templates', 'reel_snap', 'reel_to_pf', 'ff_zoom']],
   ['sim', 'Tattoo simulator', 'Feel and look sliders, skin, body area, challenge skin, ink palettes, the marker and panels. Not pressure, tilt or tune-in.', ['tt_feel', 'tt_thin', 'tt_tex', 'tt_skin', 'tt_area', 'tt_chskin', 'tt_pals', 'tt_mk', 'tt_magflip', 'tt_panels', 'tt_cheat_prefs']],
   ['tags', 'NFC tags and QR codes', 'The tag password, workspace-only tags and asking before a tag opens.', ['tag_pw', 'tag_wsonly', 'tag_ask', 'tag_ws']],
   ['dev', 'Dev controls', 'Whether they\u2019re unlocked and on, and every dev slider.', ['tt_devseen', 'tt_devmode', 'tt_dev']]];
@@ -14125,6 +14125,14 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 667, when: '2026-12-21T14:51', added: [
+    'Design studio and Sketchpad: Settings (the gear in the tools) now also has Snapping, Grid, Panels and Units, so they’re all in one place.',
+    'The magnet and grid buttons now switch snapping and the grid on or off with one tap. Right-click either one for its settings.',
+    'You can see the grid while you change it, and a new design starts with your last grid setup.',
+    'The Panels button in the top bar opens Settings, where you choose which panels show and how the layers list looks.',
+    'Changing the unit no longer changes the size of your grid, only the number you see.',
+    'Exporting your settings now includes snapping, grid, panels and the quick strip.'
+  ], test: 'Switch the grid on in a sketch and draw with your pen to see if lines follow it. Then hold a finger on the magnet or grid button to see if its settings open.' },
   { build: 666, when: '2026-12-21T14:32', added: [
     'Design studio and Sketchpad: a gear in the tools opens a new Settings window, starting with stylus and touch. More settings will move in here.',
     'Fingers can draw, only pick and move things, or only move the canvas. This was in the magnet menu and in Select an area; it’s now only in Settings.',
