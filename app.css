@@ -2670,6 +2670,15 @@ body.dz-eyeon #dz-cv, body.dz-eyeon #reel-cv { cursor: crosshair; }
 .toggle.dz-sett { display: flex; margin: 0 0 8px; } .dz-sett > input { flex: none; } .dz-sett small { display: block; font-size: 12px; color: var(--ink2); font-weight: 400; text-transform: none; letter-spacing: 0; }
 .dz-setnav { display: flex; margin-bottom: 8px; } .dz-setnav button { flex: 1 1 0; min-height: 38px; } .dz-setgap { margin: 10px 0 0; } .dz-setgap .in { max-width: 160px; } .dz-setb .dz-keys ul { margin-top: 0; }
 .dz-ed[data-hide~="ctx"] #dz-ctx { visibility: hidden; }
+.dz-side:is(.lm-list, .lm-full):not(.tt-lp) .dz-lh .dz-hb { margin-left: auto; }
+/* Layers as pictures: narrow, with its title, buttons and thumbnails given room (the simulator keeps its own) */
+.dz-body > .dz-side.lm-thumb:not(.tt-lp) { width: 140px; padding: 8px; }
+.dz-side.lm-thumb:not(.tt-lp) .dz-lhead { margin: -8px -8px 0; padding: 8px 8px 0; }
+.dz-side.lm-thumb:not(.tt-lp) .dz-lh { flex-wrap: nowrap; justify-content: space-between; margin: 0 -8px 8px; padding-left: 12px; } .dz-side.lm-thumb:not(.tt-lp) .dz-lh > b { display: block; }
+.dz-side.lm-thumb:not(.tt-lp) .dz-lacts { gap: 4px; } .dz-side.lm-thumb:not(.tt-lp) .dz-lacts button { height: 34px; }
+.dz-side.lm-thumb:not(.tt-lp) .sk-one { width: 100%; box-sizing: border-box; min-height: 34px; padding: 0 2px; margin: 0 0 6px; gap: 8px; font-size: 12px; white-space: nowrap; } .dz-side.lm-thumb:not(.tt-lp) .sk-one input { flex: none; margin: 0; } .dz-side.lm-thumb:not(.tt-lp) .sk-one i { display: none; } .dz-side.lm-thumb:not(.tt-lp) .sk-one b { display: inline; } .dz-side.lm-thumb:not(.tt-lp) .sk-one span { font-size: 13px !important; }
+.dz-side.lm-thumb:not(.tt-lp) .dz-lmseg { display: flex; width: 100%; box-sizing: border-box; } .dz-side.lm-thumb:not(.tt-lp) .dz-lmseg button { flex: 1; width: auto; height: 28px; }
+.dz-side.lm-thumb:not(.tt-lp) .dz-lr .lt { width: 76px; height: 76px; }
 /* One place and one size for every section, at the side over a clear view, so nothing jumps and changes show behind it */
 #dz-setw { background: rgba(0,0,0,.12); } #dz-setw .dz-setc { box-sizing: border-box; width: min(420px, 100%); height: min(680px, 100%); max-height: 100%; margin: auto 0 auto auto; box-shadow: 0 12px 40px rgba(0,0,0,.6); } #dz-setw .dz-setb { flex: 1 1 auto; scrollbar-gutter: stable; } #dz-setw .dz-setnav { flex: none; }
 .dz-setgk { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; padding: 0; } .dz-setgk button { min-height: 38px; }
@@ -2700,7 +2709,7 @@ body.dz-eyeon #dz-cv, body.dz-eyeon #reel-cv { cursor: crosshair; }
 .dz-lhead .dz-lh { margin-bottom: 8px; }
 /* Thumbnails only: the strip at the edge, the properties panel just to its left. */
 .dz-body > .dz-strip { position: absolute; top: 10px; right: 10px; z-index: 7; width: 92px; max-height: calc(100% - 20px); overflow-y: auto; overflow-x: hidden; padding: 8px 6px; scrollbar-width: thin; }
-.dz-ed.dz-hasstrip .dz-body > .dz-side:not(.dz-strip) { right: 110px; }
+.dz-ed.dz-hasstrip .dz-body > .dz-side:not(.dz-strip) { right: 158px; }
 @media (max-width: 700px) { .dz-body > .dz-strip { top: 10px; bottom: auto; max-height: calc(52% - 20px); } .dz-ed.dz-hasstrip .dz-body > .dz-side:not(.dz-strip) { right: 0; } }
 /* iPad: the pencil must never select the page, open the hold menu, zoom on a double tap, or drag the page about. */
 html[data-os="ios"], html[data-os="ios"] body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
@@ -3000,7 +3009,7 @@ html[data-os="ios"] canvas, html[data-os="ios"] img { -webkit-user-select: none;
 .sk-num { font: 700 12px var(--ui); } .sk-dot { display: block; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.6); }
 .sk-plist { display: grid; gap: 2px; } .sk-pi { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink); cursor: pointer; font: 600 13px var(--ui); text-align: left; }
 .sk-pi svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .sk-pi:hover { background: rgba(255,255,255,.06); } .sk-pi.on { background: var(--teal); color: #071413; }
-.sk-pop .sk-pal { width: 100%; } .sk-one { display: flex; margin: 4px 2px 8px; font-size: 13px; }
+.sk-pop .sk-pal { width: 100%; } .sk-one { display: flex; margin: 4px 2px 8px; font-size: 13px; } .sk-one i { font-style: normal; } .sk-one b { display: none; font-weight: 400; }
 .dz-csz { position: relative; } .dz-csz input { padding-right: 22px !important; }
 .dz-cszb { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 20px; height: 24px; padding: 0; border: 0; background: none; color: var(--ink2); cursor: pointer; display: grid; place-items: center; }
 .dz-cszb svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; } .dz-cszb:hover { color: var(--teal); }
@@ -3356,7 +3365,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tr-chip button { border: 0; background: none; color: var(--ink2); font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .tr-chip button:hover { background: var(--bg3); color: var(--ink); }
 .tr-add { color: var(--teal); }
-:root { --app-build: 669; }
+:root { --app-build: 670; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

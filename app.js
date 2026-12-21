@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 669;
+const APP_BUILD = 670;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -14125,6 +14125,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 670, when: '2026-12-21T20:25', added: [
+    'Design studio and Sketchpad: the Layers panel is no longer squashed in its pictures view. It’s wider, with its title back, bigger thumbnails and buttons that are easier to tap.',
+    'The close button in Layers now always sits on the right.'
+  ], test: 'Open Layers in a sketch and tap through its three views: pictures, list and large.' },
   { build: 669, when: '2026-12-21T20:17', added: [
     'Design studio and Sketchpad: the layers, grid and settings buttons moved from the tool strip to the top right, beside the snapping button.',
     'Hiding the selection strip now leaves those four buttons showing. Hide Tools as well, or use Focus, to clear the whole row.'
