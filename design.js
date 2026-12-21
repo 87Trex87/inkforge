@@ -3254,27 +3254,27 @@ DZ.edit = async (id) => {
     : ({ ellipse: 'Circle', line: 'Line', star: 'Star', path: 'Traced shape' }[l.shape] || ((!l.fill || l.fill === 'none') && l.sw ? 'Frame' : 'Shape')));
   const layerIco = (l) => l.t === 'ink' ? '✎' : l.t === 'text' ? 'T' : l.t === 'image' ? (l.logo ? '◎' : '▣') : '◆';
   const drawLayers = (host = side) => {
-    host.classList.add('lm-' + lmode);
+    host.classList.add('lm-' + lmode); const slim = lmode === 'thumb';
     const LM = { thumb: ['Thumbnails only', '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'],
       list: ['Layers with names', '<rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="3" y="14" width="6" height="6" rx="1.5"/><path d="M12 7h9M12 17h9"/>'],
       full: ['All layer options', '<rect x="2" y="4" width="5" height="5" rx="1"/><rect x="2" y="15" width="5" height="5" rx="1"/><path d="M9 6.5h6M9 17.5h6"/><circle cx="18.5" cy="6.5" r="1.4"/><circle cx="18.5" cy="17.5" r="1.4"/>'] };
-    const lmSeg = `<span class="dz-lmseg" role="group" aria-label="Layer panel size">${Object.entries(LM).map(([k, [tip, ic]]) => `<button data-lmode="${k}" class="${lmode === k ? 'on' : ''}" data-tip="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24">${ic}</svg></button>`).join('')}</span>`;
-    host.innerHTML = `<div class="dz-lhead"><div class="dz-lh"><b>Layers <small>${F().length}</small></b><span class="dz-hb">${dzIB('data-rail="close"', 'close', 'Close')}</span></div>
-      ${lyBar()}
-      ${SKT ? `<label class="toggle sk-one" data-tip="Every new stroke goes into the layer marked with a pencil, instead of a layer each."><input type="checkbox" data-skone ${doc.skOne !== false ? 'checked' : ''}><span><i>Draw on one layer</i><b>One layer</b></span></label>` : ''}
-      <div class="dz-lbar">${lmSeg}<span class="dz-lbar-r">${dzIB(`data-mact="${picking ? 'done' : 'pick'}"`, 'pick', picking ? 'Stop selecting several' : 'Select several', picking ? 'on' : '')}
-        ${picking || picks.size ? dzIB('data-mact="all"', 'all', 'Select all') + dzIB(`data-mact="none" ${picks.size ? '' : 'disabled'}`, 'none', 'Select none') : ''}</span></div></div>
+    const lmSeg = `<span class="dz-lmseg" role="group" aria-label="Layer panel size">${Object.entries(LM).filter(([k]) => k !== 'thumb').map(([k, [tip, ic]]) => `<button data-lmode="${k}" class="${lmode === k ? 'on' : ''}" data-tip="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24">${ic}</svg></button>`).join('')}</span>`;
+    host.innerHTML = `<div class="dz-lhead"><div class="dz-lh"><b>Layers <small>${F().length}</small></b><span class="dz-hb">${slim ? dzIB(`data-lmode="${lwide}"`, '<path d="M11 6l-6 6 6 6M18 6l-6 6 6 6"/>', 'Expand: names, show, lock and more') : dzIB('data-lmode="thumb"', '<path d="M6 6l6 6-6 6M13 6l6 6-6 6"/>', 'Shrink to a slim strip')}${dzIB('data-rail="close"', 'close', 'Close')}</span></div>
+      ${lyBar(slim && SKT ? `<label class="sk-one1" data-tip="Draw on one layer: ${doc.skOne !== false ? 'on' : 'off'}"><input type="checkbox" data-skone ${doc.skOne !== false ? 'checked' : ''} aria-label="Draw on one layer"><svg viewBox="0 0 24 24"><path d="M12 11l9 4.5-9 4.5-9-4.5z"/><path d="M9 9.5l7-7 2.5 2.5-7 7H9z"/></svg></label>` : '')}
+      ${SKT && !slim ? `<label class="toggle sk-one" data-tip="Every new stroke goes into the layer marked with a pencil, instead of a layer each."><input type="checkbox" data-skone ${doc.skOne !== false ? 'checked' : ''}><span>Draw on one layer</span></label>` : ''}
+      ${slim ? '</div>' : `<div class="dz-lbar">${lmSeg}<span class="dz-lbar-r">${dzIB(`data-mact="${picking ? 'done' : 'pick'}"`, 'pick', picking ? 'Stop selecting several' : 'Select several', picking ? 'on' : '')}
+        ${picking || picks.size ? dzIB('data-mact="all"', 'all', 'Select all') + dzIB(`data-mact="none" ${picks.size ? '' : 'disabled'}`, 'none', 'Select none') : ''}</span></div></div>`}
       ${doc.sides ? `<p class="muted" style="font-size:12px;margin:0 2px 8px">${face === 'm' ? `Master page: shown under ${dzPaged(doc) ? 'every page' : 'both sides'}.` : `${dzFaceNames(doc)[face]} only.${(doc.nomaster || []).includes(face) ? ' The master is off on this page.' : ' The master page shows underneath.'}`}</p>` : ''}
       <div class="dz-ll" id="dz-ll">${(() => { let lastG = null; const E = lyEmpty(); return E.top.map(lyRow).join('') + [...F()].reverse().map(l => { const i = F().indexOf(l), cl = i > 0 && l.clip, G = l.g && doc.groups?.[l.g] ? l.g : null, shut = G && doc.groups[G].shut;
         let head = (E.over[G || l.id] || []).map(lyRow).join(''); delete E.over[G || l.id]; if (G && G !== lastG) { const M = F().filter(x => x.g === G), on = M.every(x => picks.has(x.id) || (lyPick === G && x.id === sel)), hid = M.every(x => x.hide), lk = M.every(x => x.lock), gr = M.filter(x => x.role);
-          head += `<div class="dz-lr dz-lg ${on ? 'on' : ''} ${lyOn(G) ? 'lyon' : ''} ${hid ? 'off' : ''}" data-gid="${G}"><span class="grip" data-grip aria-label="Drag the group to reorder">⠿</span><button data-gfold class="dz-gfold" aria-label="${shut ? 'Open' : 'Fold'}">${shut ? '▸' : '▾'}</button><span class="li">${lyOn(G) ? LYPEN : '▤'}</span>
+          head += `<div class="dz-lr dz-lg ${on ? 'on' : ''} ${lyOn(G) ? 'lyon' : ''} ${hid ? 'off' : ''}" data-gid="${G}" ${slim ? `data-tip="${esc(groupName(G))}"` : ''}><span class="grip" data-grip aria-label="Drag the group to reorder">⠿</span><button data-gfold class="dz-gfold" aria-label="${shut ? 'Open' : 'Fold'}">${shut ? '▸' : '▾'}</button><span class="li">${lyOn(G) ? LYPEN : '▤'}</span>
             <span class="nm" data-gname title="Tap to pick the group; tap again to rename">${esc(groupName(G))} <small class="muted">${M.length}${gr.length ? ' · ' + esc(CH_ROLES.find(r => r[0] === gr[0].role)?.[1] || '') : ''}</small></span>
             <button data-gun title="Ungroup (Ctrl Shift G)" aria-label="Ungroup"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
             <button data-ghide title="${hid ? 'Show' : 'Hide'} the group" aria-label="Hide group">${hid ? EYE_OFF : EYE}</button>
             <button data-glock class="${lk ? 'on' : ''}" title="${lk ? 'Unlock' : 'Lock'} the group" aria-label="Lock group">${LOCK(lk)}</button></div>`; }
         lastG = G; if (shut) return head;
         return head + `<div class="dz-lr ${l.id === sel || picks.has(l.id) ? 'on' : ''} ${l.hide ? 'off' : ''} ${cl ? 'clip' : ''} ${G ? 'ing' : ''}" data-lid="${l.id}">
-        <span class="grip" data-grip aria-label="Drag to reorder">⠿</span><span class="lt" title="${esc(layerName(l))}"><canvas data-lt="${l.id}" width="1" height="1"></canvas><i class="lti">${layerIco(l)}</i></span>
+        <span class="grip" data-grip aria-label="Drag to reorder">⠿</span><span class="lt" data-tip="${esc(layerName(l))}${l.hide ? ' (hidden)' : ''}${l.lock ? ' (locked)' : ''}"><canvas data-lt="${l.id}" width="1" height="1"></canvas><i class="lti">${layerIco(l)}</i></span>
         <span class="nm" data-lname title="${l.id === sel ? 'Tap to rename' : 'Tap to select'}">${cl ? '<b class="clipmark">↳</b>' : ''}${esc(layerName(l))}</span>
         <span class="lopv" title="How much it shows">${Math.round((l.op ?? 1) * 100)}%</span>
         <button data-lclip class="${cl ? 'on' : ''}" ${i ? '' : 'disabled'} title="${cl ? 'Unclip' : 'Clip to the layer below: only shows inside it'}" aria-label="Clip to layer below"><svg viewBox="0 0 24 24"><path d="M7 4v10a3 3 0 0 0 3 3h10"/><path d="M16 13l4 4-4 4"/></svg></button>
@@ -3287,6 +3287,8 @@ DZ.edit = async (id) => {
   };
   /* Layer thumbnails: each layer drawn on its own, fitted to a small square (kept until the layer changes). */
   let lmode = Settings.get('dz_lmode', 'list'); if (!['thumb', 'list', 'full'].includes(lmode)) lmode = 'list';
+  let lwide = Settings.get('dz_lwide', 'list') === 'full' ? 'full' : 'list';   /* what the slim strip expands to: the last wide view used */
+  const lmSet = (v) => { lmode = v; Settings.set('dz_lmode', v); if (v !== 'thumb') { lwide = v; Settings.set('dz_lwide', v); } };
   const thumbCache = new Map(); let thumbRun = 0;
   const drawThumbs = async () => { const run = ++thumbRun, dpr = Math.min(2, devicePixelRatio || 1);
     for (const cv of document.querySelectorAll('#dz-side canvas[data-lt], #dz-strip canvas[data-lt]')) { if (run !== thumbRun || !cv.isConnected) return;
@@ -3782,7 +3784,7 @@ DZ.edit = async (id) => {
       const u = doc.groups[g].under, b = u && L.find(x => x.id === u);
       if (b) (out.over[b.g && doc.groups[b.g] ? b.g : b.id] ||= []).push(g); else if (u === '') out.base.push(g); else out.top.push(g); }
     return out; };
-  const lyRow = (g) => `<div class="dz-lr dz-lg dz-le ${lyOn(g) ? 'lyon' : ''}" data-gid="${g}"><span class="grip" data-grip aria-label="Drag the layer to reorder">⠿</span><span></span><span class="li">${lyOn(g) ? LYPEN : '▤'}</span>
+  const lyRow = (g) => `<div class="dz-lr dz-lg dz-le ${lyOn(g) ? 'lyon' : ''}" data-gid="${g}" ${lmode === 'thumb' ? `data-tip="${esc(groupName(g))} (empty)"` : ''}><span class="grip" data-grip aria-label="Drag the layer to reorder">⠿</span><span></span><span class="li">${lyOn(g) ? LYPEN : '▤'}</span>
     <span class="nm" data-gname title="Tap to use this layer; tap again to rename">${esc(groupName(g))} <small class="muted">empty</small></span></div>`;
   const lyPut = (l) => { const g = lyAct(); if (!g) return doc.layers.push(l); l.g = g;
     let at = doc.layers.findLastIndex(x => x.g === g);
@@ -3798,8 +3800,8 @@ DZ.edit = async (id) => {
     if (P.length && isLay(g) && (many() || lyPick === g) && P.every(x => x.g === g) && F().filter(x => x.g === g).length === P.length) return { g, L: P, nm: groupName(g) };
     if (P.length) return { L: P, nm: P.length === 1 ? layerName(P[0]) : P.length + ' layers' };
     const a = lyAct(); return a ? { g: a, L: F().filter(x => x.g === a), nm: groupName(a) } : null; };
-  const lyBar = () => { const T = lyTarget(), b = (a, ic, t, tip, off, c = '') => `<button class="${c}" data-lyact="${a}" ${off ? 'disabled' : ''} data-tip="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 24 24">${DZ_UI[ic]}</svg><span>${t}</span></button>`;
-    return `<div class="dz-lacts">${b('add', 'plus', 'Add', 'Add an empty layer')}${b('clear', 'wipe', 'Clear', T ? `Clear ${T.nm}: empties it and keeps the layer` : 'Clear layer', !T || !T.L.length)}${b('del', 'del', 'Delete', T ? 'Delete ' + T.nm : 'Delete layer', !T, 'danger')}</div>`; };
+  const lyBar = (more = '') => { const T = lyTarget(), b = (a, ic, t, tip, off, c = '') => `<button class="${c}" data-lyact="${a}" ${off ? 'disabled' : ''} data-tip="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 24 24">${DZ_UI[ic]}</svg><span>${t}</span></button>`;
+    return `<div class="dz-lacts">${b('add', 'plus', 'Add', 'Add an empty layer')}${more}${b('clear', 'wipe', 'Clear', T ? `Clear ${T.nm}: empties it and keeps the layer` : 'Clear layer', !T || !T.L.length)}${b('del', 'del', 'Delete', T ? 'Delete ' + T.nm : 'Delete layer', !T, 'danger')}</div>`; };
   const lyDo = (a) => {
     if (a === 'add') { if (SKT && doc.skOne === false) delete doc.skOne; const g = lyNew(); sel = null; picks = new Set(); picking = false; placeSel(); changed(true); drawSide(); return toast(`${groupName(g)} added. ${SKT ? 'You’re drawing on it now.' : 'New things go in it now.'}`, 2000); }
     const T = lyTarget(); if (!T) return toast('Pick a layer first.', 1600);
@@ -5322,7 +5324,7 @@ DZ.edit = async (id) => {
       <h3>Shift, Ctrl and Alt</h3><div class="dz-keys"><ul><li><b>Resizing:</b> the chain button beside W and H sets the proportions: corners only (side handles stretch or squash), every handle, or free. Shift swaps keep and free while dragging, Ctrl sizes from the centre, Alt is fine and doesn't snap.</li><li><b>Moving:</b> Shift goes straight across or down, Alt is fine and doesn't snap, Ctrl+Alt drags a copy.</li><li><b>Rotating:</b> Shift is 15° steps, Alt is free and fine.</li><li><b>Arrow keys:</b> Shift is a big step, Alt is one pixel.</li><li><b>Selecting:</b> Ctrl or Shift adds or removes.</li></ul></div>`; };
     const panels = () => `<h3>Show</h3>${DPANELS.map(([k2, n, d]) => `<label class="toggle dz-sett"><input type="checkbox" data-pn="${k2}" ${dpHide.has(k2) ? '' : 'checked'}><span>${n}<small>${d}</small></span></label>`).join('')}
       <div class="dz-setrow"><button class="btn small" data-pall="show">Show all</button><button class="btn small" data-pall="hide">Hide all</button></div><p class="muted">Focus, in the top bar, hides them all or brings them all back. The Panels button beside it opens this page, even with everything hidden.</p>
-      <h3>Layers list</h3>${seg('lmode', lmode, [['thumb', 'Pictures'], ['list', 'List'], ['full', 'Large']])}
+      <h3>Layers list</h3>${seg('lmode', lmode, [['thumb', 'Slim strip'], ['list', 'List'], ['full', 'Large']])}
       <h3>Quick strip</h3><button class="btn small" data-qsed>Choose what it shows</button>`;
     const units = () => { const L = [['mm', 'mm'], ['cm', 'cm'], ['in', 'inches'], ['px', 'pixels']], so = !!DZ_KINDS[doc.kind].social;
       return `<h3>For print, stencils and sketches${so ? '' : ' <small>(this design)</small>'}</h3>${seg('dz_unit', Settings.get('dz_unit', 'mm'), L)}
@@ -5350,7 +5352,7 @@ DZ.edit = async (id) => {
       if (e.target.closest('[data-qsed]')) { shut(); return dqEdit(); }
       const b = e.target.closest('[data-sps]'); if (!b) return; const k2 = b.dataset.sps, v = b.dataset.v;
       if (k2 === 'dz_unit' || k2 === 'dz_unit_post') { unitSet(k2, v); return draw(); }
-      if (k2 === 'lmode') { lmode = v; Settings.set('dz_lmode', v); drawSide(); return draw(); }
+      if (k2 === 'lmode') { lmSet(v); drawSide(); return draw(); }
       if (k2 === 'finger') { fView = v === 'move'; fPen = v === 'pick'; Settings.set('dz_finger_view', fView ? '1' : ''); Settings.set('dz_pen', fPen ? 'pen' : 'any'); } else { SP[k2] = v; spKeep(); }
       draw(); };
     o.oninput = (e) => { const t = e.target, r = t.dataset.spr; if (t.hasAttribute('data-sng')) { const g = dzFromU(doc, +t.value); snapO.gap = g > 0 ? g : 0; return snapSave(); } if (!r) return;
@@ -5599,7 +5601,7 @@ DZ.edit = async (id) => {
     const skOneSet = (on) => { doc.skOne = on; if (on) { const G = skGroup(), ink = doc.layers.filter(l => l.t === 'ink' && !l.lock && !isLay(l.g)), last = Math.max(-1, ...ink.map(l => doc.layers.indexOf(l)));
         if (ink.length) { const rest = doc.layers.filter(l => !ink.includes(l)), pos = rest.filter(l => doc.layers.indexOf(l) < last).length; ink.forEach(l => { l.g = G; }); rest.splice(pos, 0, ...ink); doc.layers = rest; } }
       changed(true); drawSide(); toast(on ? 'New strokes go on one layer: Drawing.' : 'Each stroke gets its own layer again.', 2000); };
-    side.addEventListener('change', (e) => { if (e.target.dataset.skone != null) skOneSet(e.target.checked); });
+    for (const h of [side, strip]) h.addEventListener('change', (e) => { if (e.target.dataset.skone != null) skOneSet(e.target.checked); });
     stage.addEventListener('pointerup', finish, true); stage.addEventListener('pointercancel', (e) => { if (S && e.pointerId === S.id) { clearTimeout(S.ht); S = null; drawLive(); } }, true);
     /* The lasso picks what it goes round: a stroke when most of it is inside, anything else when its middle is. Then it's the Select tool, to move, size, turn, copy or delete them. */
     const skLasso = (L) => { if (L.length < 3) return;
@@ -6202,7 +6204,7 @@ DZ.edit = async (id) => {
     const t = e.target, d = (kk) => t.closest(`[data-${kk}]`)?.dataset[kk], l = layer();
     if (t.matches('[data-lop]')) return;   // the layer's opacity slider: handled as it moves
     if (t.closest('[data-collapse]')) { mini = !mini; Settings.set('dz_panel_min', mini ? '1' : ''); return drawSide(); }
-    if (d('lmode')) { lmode = d('lmode'); Settings.set('dz_lmode', lmode); if (mini) { mini = false; Settings.set('dz_panel_min', ''); } return drawSide(); }
+    if (d('lmode')) { lmSet(d('lmode')); if (mini) { mini = false; Settings.set('dz_panel_min', ''); } return drawSide(); }
     if (d('rail')) return railAct(d('rail'), t.closest('[data-rail]'));
     if (t.closest('[data-ffupd]')) { const n = await ffUpdateLists(doc); toast(n ? `Updated ${n} field${n > 1 ? 's' : ''}.` : 'Already up to date.'); if (n) changed(true); return drawSide(); }
     if (t.closest('[data-tbladd]')) { closePop(); const w = Math.round(doc.w * 0.7), n = dzTblNew(w); return add({ ...n, ...center(w, n.h) }); }
