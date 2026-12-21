@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 663;
+const APP_BUILD = 664;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -3742,7 +3742,7 @@ const VIEWS = {
     title: () => 'Stencil',
     render: () => ST.src ? `
       <div class="st-strip">
-          <button class="btn icon-btn" id="st-orig" data-tip="Hold to see the original photo" aria-label="Hold for original"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <button class="btn icon-btn ${ST.cmp.on ? 'on' : ''}" id="st-orig" aria-pressed="${ST.cmp.on}" data-tip="Compare with the original photo: fade it in, or split the screen" aria-label="Compare with the original"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
           <button class="btn icon-btn" id="st-rot" data-tip="Rotate 90°" aria-label="Rotate"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
           <button class="btn icon-btn ${ST.crop ? 'on' : ''}" id="st-cropbtn" data-tip="Crop" aria-label="Crop"><svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
           <button class="btn icon-btn" id="st-autocrop" data-tip="Auto crop: trim to where the stencil starts" aria-label="Auto crop"><svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/><path d="M10 10l4 4M14 10l-4 4" stroke-width="1.6"/></svg></button>
@@ -3759,15 +3759,19 @@ const VIEWS = {
           <button class="btn" id="st-sizes" data-tip="Size sheet: this stencil in a range of sizes on one page, to try on the client">Size sheet</button>
           <button class="btn" id="st-keep" data-tip="Keep the stencil and the picture it was made from in Portfolio › Stencils">Keep</button>
           ${ST.ret ? '<button class="btn primary" id="st-chal" data-tip="Put this stencil on the challenge, lined up with the picture it was made from">Use in the challenge</button>' : ''}
+          <button class="btn ${ST.sk ? 'primary' : ''}" id="st-sk" data-tip="${ST.sk ? 'Put this stencil back under your drawing, where it was' : 'Draw on top of this stencil in the Sketchpad, with the picture it came from faint behind it'}">${ST.sk ? 'Back to the sketch' : 'Sketchpad'}</button>
           <button class="btn" id="st-sim" data-tip="Open a new piece in the tattoo simulator with this stencil on its stencil layer, at its print size">Simulator</button>
           <button class="btn" id="st-share">Share</button>
           <button class="btn primary" id="st-save" data-tip="Save the stencil to this device">Save</button>
       </div>
       <div class="st-stage">
-        <div class="st-view" id="st-view"><canvas id="st-canvas"></canvas>
+        <div class="st-view" id="st-view"><canvas id="st-canvas"></canvas><canvas id="st-ocv" hidden></canvas>
+          <div class="st-div" id="st-div" role="slider" tabindex="0" aria-label="Divider between the stencil and the original" aria-valuemin="0" aria-valuemax="100" hidden><span>Stencil</span><i></i><span>Original</span></div>
           <button class="btn small st-fit" id="st-fit" hidden data-tip="Back to the whole image (or double-tap)">Fit</button>
           <div class="st-crop" id="st-crop" hidden><div class="st-crop-box" id="st-crop-box">${['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e'].map(h => `<i data-h="${h}"></i>`).join('')}</div>
             <div class="st-crop-bar"><button class="btn small" data-cr="auto" data-tip="Crop to where the stencil starts">Auto</button><button class="btn small" data-cr="all">Whole</button><button class="btn small" data-cr="no">Cancel</button><button class="btn small primary" data-cr="ok">Done</button></div></div></div>
+        <div class="st-cmp" id="st-cmp" hidden><div class="seg"><button data-cmp="fade">Opacity</button><button data-cmp="split">Split</button></div>
+          <label><input type="range" min="0" max="100" step="1" id="st-cmp-op" aria-label="Original opacity"><b></b></label><span class="muted">Drag the line across the picture</span></div>
       </div>
       <div class="card st-controls">
         <div class="seg" id="st-mode" style="margin-bottom:12px">
@@ -3792,15 +3796,12 @@ const VIEWS = {
       stSliders();
       $('#st-mode').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; ST.p.mode = b.dataset.m;
         $('#st-mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); stSliders(); stRun(); };
-      const orig = $('#st-orig');
-      orig.addEventListener('pointerdown', (e) => { e.preventDefault(); stDraw(true); });
-      ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => orig.addEventListener(t, () => stDraw(false)));
       $('#st-rot').onclick = () => { const c = ST.crop; if (c) ST.crop = ST.p.flip ? { x: c.y, y: 1 - c.x - c.w, w: c.h, h: c.w } : { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w };
         ST.rot = (ST.rot + 90) % 360; stPrepare(); stRun(); ST.zoom?.reset(); };
-      ST.zoom = stZoom($('#st-view'), $('#st-canvas'), $('#st-fit'));
+      ST.zoom = stZoom($('#st-view'), $('#st-canvas'), $('#st-fit'), stCmp); stCmpWire();
       $('#st-flip').onclick = (e) => { if (ST.crop) ST.crop.x = 1 - ST.crop.x - ST.crop.w; ST.p.flip = !ST.p.flip; e.currentTarget.classList.toggle('on', ST.p.flip); stPrepare(); stRun(); };
       $('#st-ink').onclick = (e) => { const b = e.target.closest('.ink'); if (!b) return; ST.p.ink = b.dataset.c;
-        $('#st-ink').querySelectorAll('.ink').forEach(x => x.classList.toggle('on', x === b)); stDraw(false); stSave(); stMark(); };
+        $('#st-ink').querySelectorAll('.ink').forEach(x => x.classList.toggle('on', x === b)); stDraw(); stSave(); stMark(); };
       $('#st-undo').onclick = () => stStep(true); $('#st-redo').onclick = () => stStep(false); stHistBtns();
       if (!ST.keys) { ST.keys = true; addEventListener('keydown', (e) => { if (!ST.src || !$('#st-undo') || !(e.ctrlKey || e.metaKey) || e.target.closest?.('input, textarea, select')) return;
         const k = e.key.toLowerCase(); if (k === 'z' || k === 'y') { e.preventDefault(); stStep(k === 'z' && !e.shiftKey); } }); }
@@ -3809,7 +3810,7 @@ const VIEWS = {
       $('#st-autocrop').onclick = () => stAutoCrop();
       stCropWire();
       $('#st-cm').addEventListener('change', (e) => { ST.cm = Math.min(300, Math.max(1, +e.target.value || 10)); Settings.set('st_cm', String(ST.cm)); stMark(); });
-      $('#st-save').onclick = () => stExport(false); $('#st-share').onclick = () => stExport(true); $('#st-sim').onclick = stToSim; const stc = $('#st-chal'); if (stc) stc.onclick = stToChallenge;
+      $('#st-save').onclick = () => stExport(false); $('#st-share').onclick = () => stExport(true); $('#st-sim').onclick = stToSim; $('#st-sk').onclick = stToSketch; const stc = $('#st-chal'); if (stc) stc.onclick = stToChallenge;
       $('#st-keep').onclick = stKeep;
       $('#st-print').onclick = stPrint;
       $('#st-split').onclick = async () => { if (!ST.mask) return; await SP.open(await stBlob(), `stencil-${ymd(new Date())}`, ST.cm); };
@@ -12237,14 +12238,14 @@ const ST_MAX = 1200;   // working resolution (long side)
    on the long side (300 dpi at 10, 15, 20 and 27 cm). */
 const ST_QUAL = [['Pixels', 0], ['Basic', 1200], ['Good', 1800], ['High', 2400], ['Best', 3200]];
 const ST = {
-  src: null, rot: 0, w: 0, h: 0, rgba: null, mask: null, line: null, k: 1, cm: 10, seq: 0, worker: null, _t: null,
+  src: null, rot: 0, w: 0, h: 0, rgba: null, mask: null, line: null, k: 1, cm: 10, seq: 0, worker: null, _t: null, cmp: { on: false, mode: 'fade', op: 50, at: 0.5 },
   p: { ...ST_DEFAULTS }
 };
 
 async function stLoad(file) {
   try { ST.src = await createImageBitmap(file); }
   catch { toast('Could not read that image.'); return; }
-  ST.rot = 0; ST.mask = null; ST.crop = null; ST.cropping = null; ST.from = ''; ST.ret = null;   /* ret: a challenge waiting for this stencil (stToChallenge) */
+  ST.rot = 0; ST.mask = null; ST.crop = null; ST.cropping = null; ST.from = ''; ST.ret = ST.sk = null;   /* ret: a challenge waiting for this stencil (stToChallenge); sk: a sketch waiting for it (stToSketch) */
   try { Object.assign(ST.p, JSON.parse(Settings.get('st_params', '{}'))); } catch {}
   ST.p.flip = false;
   ST.cm = +Settings.get('st_cm', '10') || 10;
@@ -12293,7 +12294,7 @@ function stRun() {
     if (!ST.worker) {
       ST.worker = new Worker('lib/stencil-worker.js');
       ST.worker.onerror = () => { ST.working = false; $('#st-canvas')?.classList.remove('busy'); toast('Could not make that stencil. Try a lower quality.'); };
-      ST.worker.onmessage = (e) => { const more = ST.again; ST.working = ST.again = false; if (more) stRun(); if (e.data.id !== ST.seq) return; ST.mask = e.data.mask; ST.line = e.data.line || null; stDraw(false); if (more) return; $('#st-canvas')?.classList.remove('busy'); if (ST.autoNext) { ST.autoNext = false; stAutoCrop(); } };
+      ST.worker.onmessage = (e) => { const more = ST.again; ST.working = ST.again = false; if (more) stRun(); if (e.data.id !== ST.seq) return; ST.mask = e.data.mask; ST.line = e.data.line || null; stDraw(); if (more) return; $('#st-canvas')?.classList.remove('busy'); if (ST.autoNext) { ST.autoNext = false; stAutoCrop(); } };
     }
     $('#st-canvas')?.classList.add('busy');
     ST.working = true; ST.worker.postMessage({ id: ++ST.seq, w: ST.w, h: ST.h, rgba: ST.rgba.slice(), p: ST.p, k: ST.k });
@@ -12302,7 +12303,7 @@ function stRun() {
 
 // Pinch / wheel to zoom (1x to 8x), drag to pan while zoomed, double-tap or Fit to reset.
 // Only the on-screen view is transformed; the stencil itself and its export are untouched.
-function stZoom(view, cv, fitBtn) {
+function stZoom(view, cv, fitBtn, moved) {
   let s = 1, tx = 0, ty = 0, lastTap = 0;
   const pts = new Map();
   let g = null;   // gesture start: { s, tx, ty, d, cx, cy }
@@ -12311,7 +12312,7 @@ function stZoom(view, cv, fitBtn) {
     const mx = cv.offsetWidth * (s - 1) / 2, my = cv.offsetHeight * (s - 1) / 2;
     tx = Math.max(-mx, Math.min(mx, tx)); ty = Math.max(-my, Math.min(my, ty));
     cv.style.transform = s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
-    fitBtn.hidden = s === 1;
+    fitBtn.hidden = s === 1; moved?.({ s, tx, ty });
   };
   // Zoom by factor k around a point (px, py) given relative to the canvas centre.
   const zoomAt = (ns, px, py) => {
@@ -12377,7 +12378,7 @@ function stAutoCrop() {
 }
 function stCropOpen() {
   ST.zoom?.reset(); ST.cropping = { ...(ST.crop || { x: 0, y: 0, w: 1, h: 1 }) };
-  stPrepare(); stRun(); $('#st-crop').hidden = false; requestAnimationFrame(stCropShow);
+  stPrepare(); stRun(); $('#st-crop').hidden = false; stCmp(); requestAnimationFrame(stCropShow);
 }
 function stCropShow() {
   const v = $('#st-view'), cv = $('#st-canvas'), b = $('#st-crop-box'); if (!v || !ST.cropping) return;
@@ -12417,12 +12418,47 @@ function stCropWire() {
   if (!ST.cropResize) { ST.cropResize = true; addEventListener('resize', () => ST.cropping && stCropShow()); }
 }
 
-function stDraw(original) {
+function stDraw() {
   const cv = $('#st-canvas'); if (!cv) return;
   const x = cv.getContext('2d');
-  if (original || !ST.mask) { x.drawImage(ST.orig, 0, 0, cv.width, cv.height); return; }
+  if (!ST.mask) { x.drawImage(ST.orig, 0, 0, cv.width, cv.height); return; }
   const c = stInk(ST.p.ink, '#fff'); if (cv.width !== c.width || cv.height !== c.height) { cv.width = c.width; cv.height = c.height; }
-  x.drawImage(c, 0, 0);
+  x.drawImage(c, 0, 0); stCmp();
+}
+
+/* ---------- Compare with the original ----------
+   The original on its own canvas right over the stencil's, moving and zooming with it: faded in (0 is all stencil, 100
+   all original), or cut at a divider that stays put on the screen, the stencil left of it and the original right.
+   Only on screen; never saved. ST.cmp.at is the divider's place across the part of the picture in view (0 to 1). */
+function stCmp(view) {
+  const o = $('#st-ocv'), cv = $('#st-canvas'), v = $('#st-view'), d = $('#st-div'), C = ST.cmp; if (!o) return;
+  if (view) o._v = view; const { s, tx } = o._v || { s: 1, tx: 0 };
+  const on = C.on && !ST.cropping && !!ST.orig, split = C.mode === 'split'; o.hidden = !on; d.hidden = !on || !split; if (!on) return;
+  if (o._src !== ST.orig) { o._src = ST.orig; o.width = ST.w; o.height = ST.h; o.getContext('2d').drawImage(ST.orig, 0, 0); }
+  const W = cv.offsetWidth, vw = v.clientWidth; Object.assign(o.style, { left: cv.offsetLeft + 'px', top: cv.offsetTop + 'px', width: W + 'px', height: cv.offsetHeight + 'px', transform: cv.style.transform, opacity: split ? 1 : C.op / 100, clipPath: '' });
+  if (!split) return;
+  const x0 = cv.offsetLeft + W / 2 + tx - W * s / 2, a = Math.max(0, x0), b = Math.min(vw, x0 + W * s), X = a + (b - a) * C.at;
+  o.style.clipPath = `inset(0 0 0 ${Math.max(0, Math.min(100, (X - x0) / (W * s) * 100))}%)`;
+  d.style.left = X + 'px'; d.setAttribute('aria-valuenow', Math.round(C.at * 100)); d._r = [a, b];
+}
+function stCmpWire() {
+  const C = ST.cmp, box = $('#st-cmp'), op = $('#st-cmp-op'), d = $('#st-div'), btn = $('#st-orig');
+  if (!C.got) { C.got = true; try { const { mode, op: o } = JSON.parse(Settings.get('st_cmp', '{}')); if (mode === 'split' || mode === 'fade') C.mode = mode; if (o >= 0 && o <= 100) C.op = o; } catch {} }
+  const keep = () => Settings.set('st_cmp', JSON.stringify({ mode: C.mode, op: C.op }));
+  const show = () => { box.hidden = !C.on; btn.classList.toggle('on', C.on); btn.setAttribute('aria-pressed', C.on); box.dataset.mode = C.mode; op.value = C.op; op.nextElementSibling.textContent = C.op + '%';
+    box.querySelectorAll('[data-cmp]').forEach(b => b.classList.toggle('on', b.dataset.cmp === C.mode)); stCmp(); };
+  btn.onclick = () => { if (ST.cropping) return toast('Finish cropping first.', 1800); C.on = !C.on; show(); };
+  box.onclick = (e) => { const m = e.target.closest('[data-cmp]')?.dataset.cmp; if (!m) return; C.mode = m; keep(); show(); };
+  op.oninput = () => { C.op = +op.value; op.nextElementSibling.textContent = C.op + '%'; stCmp(); }; op.onchange = keep;
+  /* the divider is its own drag: the picture under it doesn't pan, zoom or reset */
+  let g = null; const at = (x) => { const [a, b] = d._r || [0, 1]; C.at = Math.max(0, Math.min(1, (x - $('#st-view').getBoundingClientRect().left - a) / Math.max(1, b - a))); stCmp(); };
+  d.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.button > 0) return; e.preventDefault(); d.focus({ preventScroll: true }); try { d.setPointerCapture(e.pointerId); } catch {} g = { id: e.pointerId, off: e.clientX - d.getBoundingClientRect().left - d.offsetWidth / 2 }; });
+  d.addEventListener('pointermove', (e) => { if (g?.id === e.pointerId) at(e.clientX - g.off); });
+  for (const t of ['pointerup', 'pointercancel']) d.addEventListener(t, () => { g = null; });
+  d.addEventListener('dblclick', (e) => { e.stopPropagation(); C.at = 0.5; stCmp(); });
+  d.addEventListener('keydown', (e) => { const s = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key]; if (!s) return; e.preventDefault(); C.at = Math.max(0, Math.min(1, C.at + s)); stCmp(); });
+  ST.cmpRO?.disconnect(); ST.cmpRO = new ResizeObserver(() => stCmp()); ST.cmpRO.observe($('#st-canvas')); ST.cmpRO.observe($('#st-view'));
+  show();
 }
 
 /* The size the stencil is drawn and saved at, for the picked quality. */
@@ -12474,7 +12510,7 @@ function stSliders() {
     const was = ST.p[k]; ST.p[k] = +e.target.value; $('#sv-' + k).textContent = say(k, ST.p[k]); stSave();
     if (k !== 'quality') return stRun();
     /* only going to or from Pixels changes the work; between the others the same outlines are drawn bigger or smaller */
-    if ((was > 1) !== (ST.p.quality > 1) || !ST.mask || $('#st-canvas').classList.contains('busy')) { stPrepare(); stRun(); } else { stDraw(false); stMark(); }
+    if ((was > 1) !== (ST.p.quality > 1) || !ST.mask || $('#st-canvas').classList.contains('busy')) { stPrepare(); stRun(); } else { stDraw(); stMark(); }
   };
   $('#st-reset').onclick = () => { Object.assign(ST.p, { ...ST_DEFAULTS, mode: ST.p.mode, ink: ST.p.ink, flip: ST.p.flip }); stSliders(); stPrepare(); stRun(); stSave(); };
 }
@@ -12509,6 +12545,58 @@ async function stToChallenge() {
   await DB.run('INSERT INTO design_assets (design_id, ref) VALUES (?, ?)', [R.id, ref]);
   if (old && old !== ref) { await DB.run('DELETE FROM design_assets WHERE design_id = ? AND ref = ?', [R.id, old]); await Media.release(old); }   /* the same stencil again has the same file name */
   ST.ret = null; toast('Stencil added to the challenge.', 2500); location.hash = 'design/' + R.id;
+}
+/* The stencil in the Sketchpad, to draw over: a new sketch with the picture it was made from faint at the bottom (a
+   guide, never printed or exported), the stencil over it, both locked, and what is drawn on top on its own layers.
+   The sketch keeps the picture and the settings (doc.sten), so its Edit stencil button opens this stencil here again;
+   sent back, it goes in where it was, under the drawing. A crop may change then, a turn or mirror may not, as the
+   drawing would no longer line up. */
+let stSending = false;
+async function stToSketch() {
+  if (stSending) return; stSending = true;
+  try {
+    for (let i = 0; i < 150 && (!ST.mask || ST.working || $('#st-canvas')?.classList.contains('busy')); i++) await new Promise(r => setTimeout(r, 100));   /* the last slider change is still being worked out */
+    if (!ST.mask || !$('#st-sk')) return;
+    const R = ST.sk; if (R && (ST.rot % 360 || ST.p.flip)) return toast('Turn or mirror the picture back to how it started, so the stencil lines up with your drawing.', 3500);
+    const { flip, ...p } = ST.p, crop = ST.crop ? { ...ST.crop } : null, c1 = crop || { x: 0, y: 0, w: 1, h: 1 };
+    const png = await Media.save(await stInk(ST.p.ink).convertToBlob({ type: 'image/png' }), 'png');
+    /* the stencil's own pixels along its long side, plain (Pixels) and as worked: the drawing's line quality matches them */
+    const s0 = Math.min(1, ST_MAX / Math.max(ST.src.width, ST.src.height)), n = Math.max(ST.w, ST.h), n1 = Math.max(1, Math.round(Math.max((ST.rot % 180 ? ST.src.height : ST.src.width) * c1.w, (ST.rot % 180 ? ST.src.width : ST.src.height) * c1.h) * s0));
+    if (R) {
+      const row = await DB.one('SELECT doc FROM designs WHERE id = ?', [R.id]); if (!row) return toast('That sketch is gone.');
+      const doc = JSON.parse(row.doc), S = doc.sten; if (!S) return toast('That sketch has no stencil any more.');
+      const c0 = S.crop || { x: 0, y: 0, w: 1, h: 1 }, org = doc.layers.find(l => l.id === S.org), at = doc.layers.find(l => l.id === S.lay) || org || { x: doc.w / 2 - 1200, y: doc.h / 2 - 1200, w: 2400, h: 2400 * ST.h / ST.w };
+      const fw = at.w / c0.w, fh = at.h / c0.h, box = { x: at.x + (c1.x - c0.x) * fw, y: at.y + (c1.y - c0.y) * fh, w: c1.w * fw, h: c1.h * fh };
+      let lay = doc.layers.find(l => l.id === S.lay); const old = lay?.ref;
+      if (!lay) { lay = { id: S.lay = dzId(), t: 'image', name: 'Stencil', op: 1, rot: 0, stretch: true, lock: true }; doc.layers.splice(org ? doc.layers.indexOf(org) + 1 : 0, 0, lay); }
+      Object.assign(lay, box, { ref: png, hard: p.quality === 1 });
+      if (org) { Object.assign(org, box); if (crop) org.crop = { ...crop }; else delete org.crop; }
+      if (p.ink !== S.p.ink) for (const l of doc.layers) if (l.t === 'ink' && l.c === S.p.ink) l.c = p.ink;   /* lines drawn in the stencil's colour stay in it */
+      Object.assign(S, { p, crop, cm: ST.cm, n, n1 }); dzStenEdges(doc, p.quality);
+      const th = await dzCanvas(doc, 360 / Math.max(doc.w, doc.h)), tref = await Media.save(await new Promise(r => th.toBlob(r, 'image/jpeg', 0.8)), 'jpg'), t0 = (await DB.one('SELECT thumb_ref FROM designs WHERE id = ?', [R.id])).thumb_ref;
+      await DB.run(`UPDATE designs SET doc = ?, thumb_ref = ?, updated_at = datetime('now') WHERE id = ?`, [JSON.stringify(doc), tref, R.id]);
+      if (old !== png) { await DB.run('INSERT INTO design_assets (design_id, ref) VALUES (?, ?)', [R.id, png]);
+        if (old) { await DB.run('DELETE FROM design_assets WHERE design_id = ? AND ref = ?', [R.id, old]); await Media.release(old); } }
+      if (t0 && t0 !== tref) await Media.release(t0);
+      ST.sk = null; toast('Stencil updated under your drawing.', 2000); location.hash = 'design/' + R.id; return;
+    }
+    /* the whole picture, turned and mirrored as it is here, big enough for a crop of it to stay sharp */
+    const k = Math.min(1, 2400 / Math.max(ST.src.width, ST.src.height)), sw = Math.round(ST.src.width * k), sh = Math.round(ST.src.height * k), side = ST.rot % 180 !== 0;
+    const c = new OffscreenCanvas(side ? sh : sw, side ? sw : sh), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+    x.translate(c.width / 2, c.height / 2); if (flip) x.scale(-1, 1); x.rotate(ST.rot * Math.PI / 180); x.drawImage(ST.src, -sw / 2, -sh / 2, sw, sh);
+    const src = await Media.save(await c.convertToBlob({ type: 'image/jpeg', quality: 0.93 }), 'jpg');
+    const doc = dzNew('sketch', null, 'ink'), L = 2400, w = L * Math.min(1, ST.w / ST.h), h = L * Math.min(1, ST.h / ST.w), box = { x: (doc.w - w) / 2, y: (doc.h - h) / 2, w, h, rot: 0, stretch: true, lock: true };
+    /* the stencil's usual line width (its ink over its outline), for the brush to start at */
+    let ink = 0, edge = 0; const m = ST.mask, W = ST.w; for (let i = 0; i < m.length; i++) { if (!m[i]) continue; ink++; edge += !m[i - 1] + !m[i + 1] + !m[i - W] + !m[i + W]; }
+    const lw = edge ? Math.round(Math.max(3, Math.min(40, 2 * ink / (edge * Math.PI / 4) * L / n))) : 12, org = dzId(), lay = dzId();
+    doc.bg = { c: '#ffffff' };
+    doc.layers = [{ id: org, t: 'image', name: 'Original', ref: src, op: 0.25, guide: true, ...(crop ? { crop: { ...crop } } : {}), ...box }, { id: lay, t: 'image', name: 'Stencil', ref: png, op: 1, hard: p.quality === 1, ...box }];
+    doc.sten = { src, p, crop, cm: ST.cm, n, n1, org, lay, q: p.quality, sz: lw };
+    await DB.run('INSERT INTO designs (name, kind, doc) VALUES (?, ?, ?)', [ST.from ? ST.from + ' sketch' : `Stencil sketch ${ymd(new Date())}`, 'sketch', JSON.stringify(doc)]);
+    const id = (await DB.one('SELECT last_insert_rowid() AS id')).id;
+    for (const r of new Set([src, png])) await DB.run('INSERT INTO design_assets (design_id, ref) VALUES (?, ?)', [id, r]);
+    location.hash = 'design/' + id;
+  } catch (err) { toast('Could not open it in the Sketchpad: ' + err.message, 5000); } finally { stSending = false; }
 }
 async function stToSim() {
   if (!ST.mask) return;
@@ -14037,6 +14125,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 664, when: '2026-12-21T09:56', added: [
+    'Stencil maker: a Sketchpad button opens your stencil to draw over, with the original picture faint behind it. Your lines go on their own layer, in the stencil’s colour, with a new Stencil brush whose Line quality runs from blocky to sharp.',
+    'Sketchpad: Edit stencil takes you back to the Stencil maker to change it, and Back to the sketch puts it under your drawing again. When you’re done, Share › Make a stencil joins it all at the print size.',
+    'Stencil maker: tap the eye to compare with the original. Fade it in with a slider, or split the screen and drag the line between them.'
+  ], test: 'Make a stencil, tap Sketchpad, draw a few lines with your pen, then tap Edit stencil, change something and come back.' },
   { build: 663, when: '2026-12-21T09:18', added: [
     'Stencil maker: a Quality slider, from Pixels (the blocky look) up to Best. Lines now start out smooth instead of jagged, and small pictures come out much cleaner.',
     'Stencil maker: Smooth lines rounds off jagged and wobbly edges, Join gaps closes small breaks in lines, and Clean up goes higher to clear specks from grainy photos. Stencils you kept before still open as they were.'

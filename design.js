@@ -1193,6 +1193,7 @@ async function dzDraw(cv, doc, scale = 1, opts = {}) {
     if (im) { const s = Math.max(W / im.naturalWidth, H / im.naturalHeight); x.globalAlpha = doc.bg.op ?? 1;
       x.drawImage(im, (W - im.naturalWidth * s) / 2, (H - im.naturalHeight * s) / 2, im.naturalWidth * s, im.naturalHeight * s); x.globalAlpha = 1; } }
   const one1 = async (x, l) => {
+    if (l.guide && !opts.guide) return;   /* a stencil's original picture: only there while drawing */
     const im = l.t === 'image' ? await dzImg(l.logo ? Settings.get('studio_logo_ref') : l.ref) : null;
     const tex = l.fm === 'tex' && l.tex?.ref ? await dzImg(l.tex.ref) : null;
     const tPics = {}; for (const r of dzTblRefs(l)) tPics[r] ??= await dzImg(r);
@@ -1324,6 +1325,7 @@ async function dzDraw(cv, doc, scale = 1, opts = {}) {
         x.save(); flip();
         if (L.t === 'image' && L.mm?.k === 'img') { dzMmPicDraw(x, doc, L, im); x.restore(); return; }
         if (L.t === 'image') {
+        if (L.hard && im && L.w * scale > im.naturalWidth) x.imageSmoothingEnabled = false;   /* a Pixels stencil keeps its blocks */
         const r = Math.min(L.r || 0, L.w / 2, L.h / 2), clip = L.cover || r;
         if (clip) { x.save(); x.beginPath(); x.roundRect(-L.w / 2, -L.h / 2, L.w, L.h, r); x.clip(); }
         // cover = fill the box and crop the overflow (photos); stretch = squashed or stretched to the box (resized without
@@ -2402,9 +2404,11 @@ const dzCwName = (c) => !c || c === 'none' ? 'none' : ({ '@fg': 'text', '@accent
    resizing the layer stretches it), the brush (b), colour (c) and size (s). Drawn hand-made, never smoothed into
    curves: pencil (light, pressure-thin), pen (steady), marker (see-through, flat), highlighter (wide, multiplies
    over what's under it), calligraphy (a 45° nib: thick and thin by direction) and manga (a G-pen: pressure and speed
-   swell and taper it, with pointed ends). */
-const DZ_BRUSHES = [['pencil', 'Pencil', 6], ['pen', 'Pen', 7], ['marker', 'Marker', 28], ['hl', 'Highlighter', 48], ['call', 'Calligraphy', 22], ['manga', 'Manga pen', 12], ['air', 'Airbrush', 60]];
-const DZ_BRUSH_IC = { pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>', pen: '<path d="M12 19l7-7-4-4-7 7-1 5z"/><path d="M15 8l1-5 5 5-5 1"/>', marker: '<path d="M6 15l9-9 3 3-9 9H6z"/><path d="M4 21h8"/>',
+   swell and taper it, with pointed ends) and stencil (an even line with round ends, like a stencil maker's). The
+   stencil brush, and the pen and manga pen on a stencil's sketch, also have a line quality to match the stencil's
+   (see dzInkRaster). */
+const DZ_BRUSHES = [['pencil', 'Pencil', 6], ['pen', 'Pen', 7], ['marker', 'Marker', 28], ['hl', 'Highlighter', 48], ['call', 'Calligraphy', 22], ['manga', 'Manga pen', 12], ['air', 'Airbrush', 60], ['sten', 'Stencil', 12]];
+const DZ_BRUSH_IC = { sten: '<path d="M4 18c4 0 4-10 8-10s4 6 8 4" stroke-width="3.4"/>',  pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>', pen: '<path d="M12 19l7-7-4-4-7 7-1 5z"/><path d="M15 8l1-5 5 5-5 1"/>', marker: '<path d="M6 15l9-9 3 3-9 9H6z"/><path d="M4 21h8"/>',
   hl: '<path d="M7 14l7-7 4 4-7 7H7z" /><path d="M4 21h12" stroke-width="3" stroke-opacity=".5"/>', call: '<path d="M5 19c3-6 6-9 14-14"/><path d="M12 6l6 6"/>', manga: '<path d="M4 20c6-2 10-7 14-16"/><path d="M15 4l5 2-2 5"/>',
   air: '<path d="M4 20l7-7"/><path d="M11 13l2-6 4 4-6 2z"/><circle cx="18" cy="5" r=".6" fill="currentColor"/><circle cx="20.5" cy="8" r=".6" fill="currentColor"/><circle cx="16" cy="3" r=".6" fill="currentColor"/>',
   erase: '<path d="M8 20h12"/><path d="M4 15l9-9 6 6-6 6H8z"/>', sel: '<path d="M5 3l12 8-6 1 4 7-2 1-4-7-4 4z"/>',
@@ -2449,10 +2453,32 @@ function dzInkW(l, P, i) { const n = P.length, p = Math.max(0.05, Math.min(1, P[
   if (B === 'pencil') return S * (0.3 + 0.7 * p);
   if (B === 'pen') return S * (0.7 + 0.3 * p) * Math.min(1, 0.55 + 0.45 * Math.min(i, n - 1 - i) / 3);
   if (B === 'call') { const a = P[Math.max(0, i - 1)], b2 = P[Math.min(n - 1, i + 1)], th = Math.atan2(b2[1] - a[1], b2[0] - a[0]); return S * (0.12 + 0.88 * Math.abs(Math.sin(th - Math.PI / 4))) * (0.65 + 0.35 * p); }
+  if (B === 'sten') return S * (0.7 + 0.45 * p);
   if (B === 'manga') { const tp = Math.min(1, (i + 1) / 7, (n - i) / 7); return S * Math.pow(p, 1.25) * tp; }
   return S; }
+/* Line quality: a stroke drawn at a stencil's own pixel size (l.px, page px per pixel, lined up with the stencil's
+   pixels through gx, gy), hard-edged for Pixels (l.hard). When those pixels are too small to see it is drawn plain. */
+const dzInkR = new WeakMap();
+function dzInkRaster(x, l, P) {
+  const t = x.getTransform(), q = l.px; if (Math.hypot(t.a, t.b) * q < (l.hard ? 0.6 : 1.3)) return false;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  const pad = (l.s || 8) * 0.7 + q * 2, gx = l.gx || 0, gy = l.gy || 0, i0 = Math.floor((x0 - pad - gx) / q), j0 = Math.floor((y0 - pad - gy) / q), W = Math.ceil((x1 + pad - gx) / q) - i0, H = Math.ceil((y1 + pad - gy) / q) - j0;
+  if (!(W > 0 && H > 0) || W * H > 1.2e7) return false;
+  const key = [l.b, l.c, l.s, q, gx, gy, !!l.hard, P.length].join(); let c = l.id && dzInkR.get(P); if (c && c.key !== key) c = null;
+  if (!c) { c = document.createElement('canvas'); c.width = W; c.height = H; c.key = key; const g = c.getContext('2d', { willReadFrequently: !!l.hard });
+    g.setTransform(1 / q, 0, 0, 1 / q, -gx / q - i0, -gy / q - j0); dzInkPaint(g, { ...l, px: 0, s: l.hard ? Math.max(l.s || 8, q * 1.5) : l.s }, P);
+    if (l.hard) { const d = g.getImageData(0, 0, W, H); for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 110 ? 255 : 0; g.putImageData(d, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = dzCol({ theme: 'ink' }, l.c) || l.c || '#111'; g.fillRect(0, 0, W, H); }
+    if (l.id) dzInkR.set(P, c); }
+  x.save(); x.imageSmoothingEnabled = !l.hard; x.drawImage(c, gx + i0 * q, gy + j0 * q, W * q, H * q); x.restore(); return true; }
+/* The line quality (1 Pixels to 5 Best) as a stroke's settings, on the page; with a stencil, at that stencil's size. */
+function dzStenEdge(doc, q) { const S = doc.sten, b = S && doc.layers.find(l => l.id === S.lay); if (!b) return { q, px: [0, 8, 3, 2, 1.5, 1][q] || 2, hard: q === 1, gx: 0, gy: 0 };
+  return { q, px: Math.max(b.w, b.h) / (q === 1 ? S.n1 : Math.max(q === S.p.quality ? S.n : 1, ST_QUAL[q - 1]?.[1] || 1800)), hard: q === 1, gx: b.x, gy: b.y }; }
+const DZ_EDGED = new Set(['sten', 'pen', 'manga']);
+/* Every line drawn on a stencil's sketch at one quality. */
+function dzStenEdges(doc, q) { doc.sten.q = q; const e = dzStenEdge(doc, q);
+  for (const l of doc.layers) if (l.t === 'ink' && DZ_EDGED.has(l.b)) { const k = l.w / (l.pw || l.w) || 1; Object.assign(l, { q, px: e.px / k, hard: e.hard, gx: (e.gx - l.x) / k, gy: (e.gy - l.y) / k }); } }
 function dzInkPaint(x, l, P) {
-  if (!P?.length) return; const B = l.b, col = dzCol({ theme: 'ink' }, l.c) || l.c || '#111';
+  if (!P?.length) return; if (l.px && dzInkRaster(x, l, P)) return; const B = l.b, col = dzCol({ theme: 'ink' }, l.c) || l.c || '#111';
   x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = col; x.fillStyle = col;
   if (B === 'marker' || B === 'hl') {   /* one path, one stroke: see-through without darker overlaps */
     x.save(); x.globalAlpha *= B === 'hl' ? 0.38 : 0.72; if (B === 'hl') { x.globalCompositeOperation = 'multiply'; x.lineCap = 'butt'; }
@@ -2476,7 +2502,7 @@ function dzInkPaint(x, l, P) {
 function dzInkDraw(x, l) { x.translate(-l.w / 2, -(l.h || 0) / 2); const sx = l.w / (l.pw || l.w), sy = (l.h || 1) / (l.ph || l.h || 1); x.scale(sx, sy); dzInkPaint(x, l, l.pts); }
 /* A stroke's points (page px) as a new ink layer: its box is the points plus half the widest line. */
 function dzInkMake(base, P) { const pad = (base.s || 8) * 0.75 + 4, xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(2, Math.max(...xs) + pad - x0), h = Math.max(2, Math.max(...ys) + pad - y0);
-  return { id: dzId(), t: 'ink', b: base.b, c: base.c, s: base.s, op: base.op, x: x0, y: y0, w, h, pw: w, ph: h, pts: P.map(q => [Math.round((q[0] - x0) * 10) / 10, Math.round((q[1] - y0) * 10) / 10, Math.round((q[2] ?? 0.5) * 100) / 100]) }; }
+  return { id: dzId(), t: 'ink', b: base.b, c: base.c, s: base.s, op: base.op, ...(base.px ? { q: base.q, px: base.px, hard: base.hard, gx: base.gx - x0, gy: base.gy - y0 } : {}), x: x0, y: y0, w, h, pw: w, ph: h, pts: P.map(q => [Math.round((q[0] - x0) * 10) / 10, Math.round((q[1] - y0) * 10) / 10, Math.round((q[2] ?? 0.5) * 100) / 100]) }; }
 /* A layer's points on the page (through its size, flip and turn). */
 function dzInkPage(l) { const sx = l.w / (l.pw || l.w), sy = (l.h || 1) / (l.ph || l.h || 1), a = (l.rot || 0) * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), cx = l.x + l.w / 2, cy = l.y + (l.h || 0) / 2;
   return l.pts.map(([px, py, p]) => { let dx = px * sx - l.w / 2, dy = py * sy - (l.h || 0) / 2; if (l.fx) dx = -dx; if (l.fy) dy = -dy; return [cx + dx * cs - dy * sn, cy + dx * sn + dy * cs, p]; }); }
@@ -2865,7 +2891,10 @@ DZ.edit = async (id) => {
   /* The sharp redraw is the slow part (a big canvas, every layer). Wait until the fingers lift, or the wheel
      settles, so zooming only stretches the last drawing and never stalls mid-gesture. */
   const crispLater = () => { clearTimeout(crispT); if (typeof pinch !== 'undefined' && pinch) return; crispT = setTimeout(() => { fit(true); redraw(); }, 220); };
-  const frame = () => { z = 1; vx = vy = 0; fit(); redraw(); };
+  const frame = () => { z = 1; vx = vy = 0; fit(!doc.sten); stenView(); redraw(); };
+  /* A stencil's sketch opens (and Fit goes) to the stencil, not the whole page. */
+  const stenView = () => { const b = doc.sten && doc.layers.find(l => l.id === doc.sten.lay); if (!b) return; const r = stage.getBoundingClientRect(), ah = Math.max(160, r.height - sheetH(r.height));
+    z = Math.max(0.5, Math.min(32, Math.min((r.width - 84) / b.w, (ah - 130) / b.h) / fitK)); const nk = fitK * z; vx = (doc.w / 2 - b.x - b.w / 2) * nk; vy = (doc.h / 2 - b.y - b.h / 2) * nk; fit(); };
   /* Sketches: the page is what's on it plus a wide margin, so there is always room to keep going; it grows (and
      shrinks back) as things are added, moved or removed, with the view kept where it was. */
   const SK_M = 900, SK_MIN = [7016, 4967];   /* never smaller than A0 */
@@ -2891,7 +2920,7 @@ DZ.edit = async (id) => {
   let cont = null, cdrag = null;
   let penOn = false, pen = null, spaceHeld = false;
   let pclOn = false, stroke = null;   // the pencil (see "Pencil" below)   // the pen tool (see "Pen tool" below)   // the contour tool (see "Shape builder" below)   // editing a shape's nodes (see "Node tool" below)   // selecting part of an item (see "Selecting an area" below)   // crop mode for the selected picture or shape
-  const redraw = async () => { const job = (drawing = Symbol()); await dzDraw(cv, doc, rs, { ghost: cropping ? sel : null, face, ...(VW ? { ox: VW.x, oy: VW.y, view: VW } : {}) }); if (job === drawing) { placeSel(); try { patDraw(); if (doc.chal && !chDrag) { chOv(); chAreaDraw(); } } catch {} } };
+  const redraw = async () => { const job = (drawing = Symbol()); await dzDraw(cv, doc, rs, { ghost: cropping ? sel : null, face, guide: true, ...(VW ? { ox: VW.x, oy: VW.y, view: VW } : {}) }); if (job === drawing) { placeSel(); try { patDraw(); if (doc.chal && !chDrag) { chOv(); chAreaDraw(); } } catch {} } };
   // Page tabs (top right of the design): front, back and the master page under both.
   const drawFaces = () => {
     const b = $('#dz-faces'); if (!b) return; const pageKind = !!DZ_KINDS[doc.kind]?.page; b.hidden = !doc.sides && !pageKind; if (b.hidden) return;
@@ -2944,7 +2973,7 @@ DZ.edit = async (id) => {
     const th = await dzCanvas(doc, 360 / Math.max(doc.w, doc.h));
     const ref = await Media.save(await new Promise(r => th.toBlob(r, 'image/jpeg', 0.8)), 'jpg');
     const old = (await DB.one('SELECT thumb_ref FROM designs WHERE id = ?', [id]))?.thumb_ref;
-    const refs = [...new Set([doc.bg?.img, ...doc.layers.filter(l => l.t === 'image' && l.ref).map(l => adjS && l.ref === adjS.tmp ? adjS.ref : l.ref), ...doc.layers.map(l => l.tex?.ref), ...doc.layers.flatMap(dzTblRefs), ...doc.layers.map(l => l.sh?.stencil?.ref), doc.chal?.stencil?.ref, ...(doc.chal?.refs || []).map(r => r.ref)].filter(Boolean))];   /* a value study's stencil is the design's too */
+    const refs = [...new Set([doc.bg?.img, doc.sten?.src, ...doc.layers.filter(l => l.t === 'image' && l.ref).map(l => adjS && l.ref === adjS.tmp ? adjS.ref : l.ref), ...doc.layers.map(l => l.tex?.ref), ...doc.layers.flatMap(dzTblRefs), ...doc.layers.map(l => l.sh?.stencil?.ref), doc.chal?.stencil?.ref, ...(doc.chal?.refs || []).map(r => r.ref)].filter(Boolean))];   /* a value study's stencil is the design's too */
     const before = (await DB.all('SELECT ref FROM design_assets WHERE design_id = ?', [id])).map(x => x.ref);
     await DB.tx([{ sql: `UPDATE designs SET name = ?, doc = ?, thumb_ref = ?, updated_at = datetime('now') WHERE id = ?`, params: [name, docJSON(), ref, id] },
       { sql: 'DELETE FROM design_assets WHERE design_id = ?', params: [id] },
@@ -5197,14 +5226,18 @@ DZ.edit = async (id) => {
      stroke is dropped. Hold still at the end of a stroke to snap it to a line, arc, ellipse or box. */
   if (SKT) {
     const SKC = ['#111111', '#ffffff', '#7a7a7a', '#e23b3b', '#f28c28', '#f5c518', '#2bb673', '#1fb5a8', '#2f6fe4', '#8e44ad', '#ff6fb5', '#8b5a2b'];
-    const ST0 = (() => { try { return JSON.parse(Settings.get('sk_brush', 'null')) || {}; } catch { return {}; } })();
+    const ST0 = (() => { try { return JSON.parse(Settings.get(doc.sten ? 'sk_brush_st' : 'sk_brush', 'null')) || {}; } catch { return {}; } })();
     const SKB = { tool: null, b: ST0.b || 'pen', c: ST0.c || '#111111', sizes: ST0.sizes || Object.fromEntries(DZ_BRUSHES.map(([k, , s]) => [k, s])), er: ST0.er || 40,
-      sh: ST0.sh || 'rect', fill: !!ST0.fill, shs: ST0.shs || 8, ts: ST0.ts || 72, pal: ST0.pal ?? -1, lazy: ST0.lazy ?? 0, smooth: ST0.smooth ?? 25, ops: ST0.ops || {}, eop: ST0.eop ?? 100, pop: null };
-    const keepB = () => Settings.set('sk_brush', JSON.stringify({ b: SKB.b, c: SKB.c, sizes: SKB.sizes, er: SKB.er, sh: SKB.sh, fill: SKB.fill, shs: SKB.shs, ts: SKB.ts, pal: SKB.pal, lazy: SKB.lazy, smooth: SKB.smooth, ops: SKB.ops, eop: SKB.eop }));
+      sh: ST0.sh || 'rect', fill: !!ST0.fill, shs: ST0.shs || 8, ts: ST0.ts || 72, pal: ST0.pal ?? -1, lazy: ST0.lazy ?? 0, smooth: ST0.smooth ?? 25, ops: ST0.ops || {}, eop: ST0.eop ?? 100, q: ST0.q || 3, pop: null };
+    /* a stencil's sketch starts ready to draw: the stencil brush, in the stencil's colour, line width and quality */
+    if (doc.sten) { Object.assign(SKB, { tool: 'brush', b: 'sten', c: doc.sten.p.ink, pal: -2, q: doc.sten.q || 3 }); SKB.sizes.sten = doc.sten.sz || 12; }
+    const lq = () => doc.sten?.q || SKB.q;   /* the sketch's own quality, so undo takes it back too */
+    const edges = () => SKB.b === 'sten' || (doc.sten && DZ_EDGED.has(SKB.b)) ? dzStenEdge(doc, lq()) : {};
+    const keepB = () => { if (doc.sten && doc.sten.sz !== SKB.sizes.sten) { doc.sten.sz = SKB.sizes.sten; save(); } return Settings.set(doc.sten ? 'sk_brush_st' : 'sk_brush', JSON.stringify({ q: SKB.q, b: SKB.b, c: SKB.c, sizes: SKB.sizes, er: SKB.er, sh: SKB.sh, fill: SKB.fill, shs: SKB.shs, ts: SKB.ts, pal: SKB.pal, lazy: SKB.lazy, smooth: SKB.smooth, ops: SKB.ops, eop: SKB.eop })); };
     /* Swatch panels: your own named sets of colours, kept across sketches */
     const pals = () => { try { return JSON.parse(Settings.get('sk_pals', '[]')) || []; } catch { return []; } };
     const keepPals = (P) => Settings.set('sk_pals', JSON.stringify(P));
-    const palCols = () => { const P = pals(); if (SKB.pal >= P.length) SKB.pal = -1; return SKB.pal < 0 ? SKC : P[SKB.pal].c; };
+    const palCols = () => { const P = pals(); if (SKB.pal >= P.length) SKB.pal = -1; return SKB.pal === -2 && doc.sten ? ST_INKS.map(i => i[0]) : SKB.pal < 0 ? SKC : P[SKB.pal].c; };
     const bar = $('#sk-tools');   /* the sketch's tools sit at the top of the side strip */
     const live = document.createElement('canvas'); live.className = 'sk-live'; page.appendChild(live);
     const ic = (k) => `<svg viewBox="0 0 24 24">${DZ_BRUSH_IC[k]}</svg>`;
@@ -5227,10 +5260,20 @@ DZ.edit = async (id) => {
         + '<i class="sep"></i>'
         + B('data-skpop="size"', SKB.pop === 'size', `${SKB.tool === 'text' ? 'Text size' : SKB.tool === 'shape' ? 'Line width' : 'Size'}${SKB.tool === 'brush' || SKB.tool === 'erase' ? ' and ' + (SKB.tool === 'erase' ? 'strength' : 'opacity') : ''} (or three fingers: up and down, left and right)`, `<b class="sk-num">${sizeOf()}</b>`)
         + (SKB.tool === 'brush' ? B('data-skpop="steady"', SKB.pop === 'steady', 'Steady lines: lazy and smoothness', ic('steady'), SKB.lazy || SKB.smooth ? 'set' : '') : '')
-        + B('data-skpop="col"', SKB.pop === 'col', 'Colour and swatch panels', `<i class="sk-dot" style="background:${SKB.c}"></i>`);
+        + B('data-skpop="col"', SKB.pop === 'col', 'Colour and swatch panels', `<i class="sk-dot" style="background:${SKB.c}"></i>`)
+        + (doc.sten ? B('data-skpop="sten"', SKB.pop === 'sten', 'Stencil: line quality, the original picture, and edit it', ICON.stencil) : '');
       drawPop(); stage.classList.toggle('sk-drawing', !!SKB.tool); };
     /* pop-outs beside the strip: brushes, shapes, size and opacity, steadiness, colours */
     const pop = document.createElement('div'); pop.className = 'sk-pop'; pop.hidden = true; stage.appendChild(pop);
+    const qName = (q) => ST_QUAL[q - 1]?.[0] || q;
+    const qRow = () => `<label class="sk-sl sk-q" data-tip="${doc.sten ? 'How sharp or blocky the lines you draw are, to match the stencil. Changes the ones already drawn too.' : 'How sharp or blocky the line is, like the stencil maker’s Quality'}"><span>Line quality</span><input type="range" min="1" max="${ST_QUAL.length}" step="1" value="${lq()}" data-skq><b>${qName(lq())}</b></label>`;
+    /* the stencil back in the stencil maker, as it was made; its Back to the sketch button returns here */
+    const stenEdit = async () => { const S0 = doc.sten; if (!S0) return; await flush();
+      let f; try { f = await (await (await Media.dir()).getFileHandle(S0.src)).getFile(); } catch { return toast('The picture this stencil was made from is gone.', 3000); }
+      ST.src = null; await stLoad(f); if (!ST.src) return;
+      ST.p = { ...ST_DEFAULTS, ...S0.p, flip: false }; ST.crop = S0.crop ? { ...S0.crop } : null; ST.cm = S0.cm || ST.cm; ST.from = name; ST.sk = { id }; ST.hist = { u: [], r: [], last: stSnap() };
+      location.hash = 'stencil'; };
+    if (doc.sten) { const b = document.createElement('button'); b.className = 'btn small sk-sted'; b.innerHTML = ICON.stencil + '<span>Edit stencil</span>'; b.setAttribute('data-tip', 'Change the stencil in the stencil maker, then come back to your drawing'); b.onclick = stenEdit; b.addEventListener('pointerdown', (e) => e.stopPropagation()); stage.appendChild(b); }
     const drawPop = () => { const P = pals(), cols = palCols(), own = SKB.pal >= 0; pop.hidden = !SKB.pop; if (!SKB.pop) { pop.innerHTML = ''; return; }
       const row = (k, l, on, tip) => `<button data-skt="${k}" class="sk-pi ${on ? 'on' : ''}" ${tip ? `data-tip="${tip}"` : ''}>${ic(k.replace('sh:', ''))}<span>${l}</span></button>`;
       if (SKB.pop === 'brush') pop.innerHTML = `<div class="sk-pop-h">Brushes</div><div class="sk-plist">${DZ_BRUSHES.map(([k, l]) => row(k, l, SKB.tool === 'brush' && SKB.b === k)).join('')}</div>`;
@@ -5239,21 +5282,26 @@ DZ.edit = async (id) => {
       else if (SKB.pop === 'size') pop.innerHTML = `<div class="sk-pop-h">${SKB.tool === 'erase' ? 'Eraser' : SKB.tool === 'shape' ? sLabel() : SKB.tool === 'text' ? 'Text' : bLabel()}</div>
         <label class="sk-sl"><span>${SKB.tool === 'text' ? 'Text size' : SKB.tool === 'shape' ? 'Line width' : 'Size'}</span><input type="range" min="1" max="${sizeMax()}" step="1" value="${sizeOf()}" data-sks><b>${sizeOf()}</b></label>
         ${SKB.tool === 'brush' || SKB.tool === 'erase' || !SKB.tool ? `<label class="sk-sl"><span>${SKB.tool === 'erase' ? 'Strength' : 'Opacity'}</span><input type="range" min="5" max="100" step="1" value="${opOf()}" data-sko><b>${opOf()}%</b></label>` : ''}
+        ${SKB.tool === 'brush' && edges().px ? qRow() : ''}
         <p class="sk-pop-n">On a touch screen: three fingers up or down for size, left or right for ${SKB.tool === 'erase' ? 'strength' : 'opacity'}.</p>`;
+      else if (SKB.pop === 'sten') { const o = doc.layers.find(l => l.id === doc.sten?.org); pop.innerHTML = `<div class="sk-pop-h">Stencil</div>${qRow()}
+        ${o ? `<label class="sk-sl" data-tip="The picture the stencil was made from, behind it. It never prints or saves."><span>Original</span><input type="range" min="0" max="100" step="5" value="${o.hide ? 0 : Math.round((o.op ?? 1) * 100)}" data-skorg><b>${o.hide ? 0 : Math.round((o.op ?? 1) * 100)}%</b></label>` : ''}
+        <button class="btn small" data-sked>Edit stencil</button>
+        <p class="sk-pop-n">Your lines stay on their own layer. When you’re done, Share › Make a stencil puts them together at the print size.</p>`; }
       else if (SKB.pop === 'steady') pop.innerHTML = `<div class="sk-pop-h">Steady lines</div>
         <label class="sk-sl" data-tip="The pen pulls the line along on a string this long, so wobbles under it never reach the page"><span>Lazy</span><input type="range" min="0" max="100" step="1" value="${SKB.lazy}" data-skl="lazy"><b>${SKB.lazy}</b></label>
         <label class="sk-sl" data-tip="Evens out the line as you draw, and once more when you lift"><span>Smoothness</span><input type="range" min="0" max="100" step="1" value="${SKB.smooth}" data-skl="smooth"><b>${SKB.smooth}</b></label>
         <p class="sk-pop-n">For every brush. 0 and 0 draws exactly where the pen goes.</p>`;
       else pop.innerHTML = `<div class="sk-pop-h">Colour</div>
-      <select class="sk-pal" data-skp aria-label="Swatch panel"><option value="-1"${own ? '' : ' selected'}>Basic</option>${P.map((p, i) => `<option value="${i}"${SKB.pal === i ? ' selected' : ''}>${esc(p.n)}</option>`).join('')}
+      <select class="sk-pal" data-skp aria-label="Swatch panel">${doc.sten ? `<option value="-2"${SKB.pal === -2 ? ' selected' : ''}>Stencil inks</option>` : ''}<option value="-1"${SKB.pal === -1 ? ' selected' : ''}>Basic</option>${P.map((p, i) => `<option value="${i}"${SKB.pal === i ? ' selected' : ''}>${esc(p.n)}</option>`).join('')}
         <option disabled>──────</option><option value="new">New panel…</option><option value="doc">Panel from this sketch’s colours</option>${own ? '<option value="ren">Rename this panel…</option><option value="del">Delete this panel</option>' : ''}</select>
       <span class="sk-cols">${cols.map(c => `<button data-skc="${c}" class="${SKB.c === c ? 'on' : ''}" style="background:${c}" aria-label="Colour ${c}"${own ? ' data-tip="Hold or right-click to take it off the panel"' : ''}></button>`).join('')}${own ? `<button data-skadd class="sk-add" data-tip="Add the current colour to this panel" aria-label="Add colour">${ic('plus')}</button>` : ''}<label class="sk-cust ${cols.includes(SKB.c) ? '' : 'on'}" data-tip="Any colour" style="${cols.includes(SKB.c) ? '' : `background:${SKB.c}`}"><input type="color" value="${SKB.c}" data-skcc></label></span>`;
       /* beside the button that opened it, kept on screen */
       const b = bar.querySelector(`[data-skpop="${SKB.pop}"], [data-skcombo="${SKB.pop}"]`), sr = stage.getBoundingClientRect(), br = b?.getBoundingClientRect();
-      if (br) { pop.style.left = br.right - sr.left + 8 + 'px'; pop.style.bottom = 'auto'; pop.style.top = Math.max(8, Math.min(sr.height - pop.offsetHeight - 8, br.top - sr.top - 8)) + 'px'; } };
+      if (br) { pop.style.left = br.right - sr.left + 8 + 'px'; pop.style.maxWidth = Math.max(180, sr.right - br.right - 16) + 'px'; pop.style.bottom = 'auto'; pop.style.top = Math.max(8, Math.min(sr.height - pop.offsetHeight - 8, br.top - sr.top - 8)) + 'px'; } };
     drawBar();
     const onBoth = (ev, fn) => { bar.addEventListener(ev, fn); pop.addEventListener(ev, fn); };
-    onBoth('click', (e) => { const pb = e.target.closest('[data-skpop]'); if (pb) { SKB.pop = SKB.pop === pb.dataset.skpop ? null : pb.dataset.skpop; return drawBar(); }
+    onBoth('click', (e) => { if (e.target.closest('[data-sked]')) return stenEdit(); const pb = e.target.closest('[data-skpop]'); if (pb) { SKB.pop = SKB.pop === pb.dataset.skpop ? null : pb.dataset.skpop; return drawBar(); }
       const cb = e.target.closest('[data-skcombo]'); if (cb) { const k = cb.dataset.skcombo, act = k === 'brush' ? SKB.tool === 'brush' : SKB.tool === 'shape';
         if (!act) { SKB.tool = k; SKB.pop = null; select(null); keepB(); } else SKB.pop = SKB.pop === k ? null : k; return drawBar(); }
       const t = e.target.closest('[data-skt]'); if (t) { const v = t.dataset.skt; SKB.pop = null;
@@ -5267,11 +5315,15 @@ DZ.edit = async (id) => {
     /* hold (or right-click) a colour on your own panel to take it off */
     pop.addEventListener('contextmenu', (e) => { const c = e.target.closest('[data-skc]'); if (!c || SKB.pal < 0) return; e.preventDefault();
       const P = pals(), p = P[SKB.pal]; if (!p) return; p.c = p.c.filter(x => x !== c.dataset.skc); keepPals(P); drawBar(); toast('Colour taken off the panel.', 1400); });
-    onBoth('input', (e) => { const sl = e.target.dataset.skl; if (sl) { SKB[sl] = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; bar.querySelector('[data-skpop="steady"]')?.classList.toggle('set', !!(SKB.lazy || SKB.smooth)); return; }
+    onBoth('input', (e) => { const D = e.target.dataset;
+      if (D.skq != null) { SKB.q = +e.target.value; e.target.nextElementSibling.textContent = qName(SKB.q); if (doc.sten) { dzStenEdges(doc, SKB.q); redraw(); } return; }
+      if (D.skorg != null) { const o = doc.layers.find(l => l.id === doc.sten?.org); if (o) { o.op = +e.target.value / 100; o.hide = !+e.target.value; e.target.nextElementSibling.textContent = e.target.value + '%'; redraw(); } return; }
+      const sl = e.target.dataset.skl; if (sl) { SKB[sl] = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; bar.querySelector('[data-skpop="steady"]')?.classList.toggle('set', !!(SKB.lazy || SKB.smooth)); return; }
       if (e.target.dataset.sko != null) { setOp(+e.target.value); e.target.nextElementSibling.textContent = e.target.value + '%'; return; }
       if (e.target.dataset.sks != null) { const v = +e.target.value; const nb = bar.querySelector('.sk-num'); if (nb) nb.textContent = v;
       if (SKB.tool === 'erase') SKB.er = v; else if (SKB.tool === 'shape') SKB.shs = v; else if (SKB.tool === 'text') SKB.ts = v; else SKB.sizes[SKB.b] = v; e.target.nextElementSibling.textContent = v; } });
-    onBoth('change', async (e) => { if (e.target.dataset.sks != null || e.target.dataset.skl || e.target.dataset.sko != null) keepB();
+    onBoth('change', async (e) => { if (e.target.dataset.skq != null || e.target.dataset.skorg != null) { keepB(); if (doc.sten) changed(true); return; }
+      if (e.target.dataset.sks != null || e.target.dataset.skl || e.target.dataset.sko != null) keepB();
       if (e.target.dataset.skcc != null) { SKB.c = e.target.value; if (!SKB.tool || SKB.tool === 'lasso' || SKB.tool === 'erase') SKB.tool = 'brush'; keepB(); drawBar(); }
       if (e.target.dataset.skp != null) { const v = e.target.value, P = pals();
         if (v === 'new' || v === 'doc') {
@@ -5291,12 +5343,12 @@ DZ.edit = async (id) => {
     const drawLive = () => { const lx = liveFit(); lx.save(); lx.setTransform(1, 0, 0, 1, 0, 0); lx.clearRect(0, 0, live.width, live.height); lx.restore(); if (!S) return;
       if (S.mode === 'lasso') { lx.save(); lx.strokeStyle = '#1fb5a8'; lx.fillStyle = 'rgba(31,181,168,.08)'; lx.lineWidth = 2 / k; lx.setLineDash([6 / k, 5 / k]); lx.beginPath(); S.pts.forEach((q, i) => lx[i ? 'lineTo' : 'moveTo'](q[0], q[1])); lx.closePath(); lx.fill(); lx.stroke(); lx.restore(); return; }
       if (S.mode === 'shape') { const sh = skShape(S.pts[0], S.pts.at(-1)); if (!sh) return; lx.save();
-        if (sh.ink) dzInkPaint(lx, { b: SKB.b, c: SKB.c, s: SKB.shs }, sh.ink);
+        if (sh.ink) dzInkPaint(lx, { b: SKB.b, c: SKB.c, s: SKB.shs, ...edges() }, sh.ink);
         else { lx.strokeStyle = SKB.c; lx.fillStyle = SKB.c; lx.lineWidth = SKB.shs; lx.beginPath(); if (sh.shape === 'ellipse') lx.ellipse(sh.x + sh.w / 2, sh.y + sh.h / 2, sh.w / 2, sh.h / 2, 0, 0, Math.PI * 2); else lx.rect(sh.x, sh.y, sh.w, sh.h); SKB.fill ? lx.fill() : lx.stroke(); }
         lx.restore(); return; }
       if (S.mode === 'text' || S.mode === 'mm' || S.mode === 'ifn') return;
       if (S.erase) { lx.save(); lx.strokeStyle = 'rgba(120,120,120,.35)'; lx.lineCap = 'round'; lx.lineJoin = 'round'; lx.lineWidth = SKB.er; lx.beginPath(); S.pts.forEach((q, i) => lx[i ? 'lineTo' : 'moveTo'](q[0], q[1])); lx.stroke(); lx.restore(); return; }
-      lx.save(); lx.globalAlpha = opOf() / 100; dzInkPaint(lx, { b: SKB.b, c: SKB.c, s: sizeOf() }, S.snap ? S.snap.pts : S.pts); lx.restore();
+      lx.save(); lx.globalAlpha = opOf() / 100; dzInkPaint(lx, { b: SKB.b, c: SKB.c, s: sizeOf(), ...edges() }, S.snap ? S.snap.pts : S.pts); lx.restore();
       if (SKB.lazy && S.raw && S.lz && !S.snap) { lx.save(); lx.strokeStyle = 'rgba(31,181,168,.8)'; lx.lineWidth = 1.5 / k; lx.setLineDash([4 / k, 4 / k]); lx.beginPath(); lx.moveTo(S.lz.x, S.lz.y); lx.lineTo(S.raw.x, S.raw.y); lx.stroke();
         lx.setLineDash([]); lx.beginPath(); lx.arc(S.raw.x, S.raw.y, SKB.lazy * 0.6 / k, 0, Math.PI * 2); lx.globalAlpha = 0.35; lx.stroke(); lx.restore(); } };
     const pressOf = (e, q) => { const v = q ? Math.hypot(e.clientX - q.sx, e.clientY - q.sy) / Math.max(1, e.timeStamp - q.st) : 0;   /* screen px per ms */
@@ -5349,7 +5401,7 @@ DZ.edit = async (id) => {
       stage.addEventListener('pointerup', up, true); stage.addEventListener('pointercancel', up, true); }
     stage.addEventListener('pointerdown', (e) => {
       if (SKB.pop && !e.target.closest('.sk-pop, .sk-rail')) { SKB.pop = null; drawBar(); }
-      if (!SKB.tool || e.button > 0 || e.target.closest('.sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf')) return;
+      if (!SKB.tool || e.button > 0 || e.target.closest('.sk-sted, .sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf')) return;
       if (pts.size >= 2) { if (S) { S = null; drawLive(); } return; }   /* a second finger: pinch, not ink */
       if (fingerOnly(e)) return;
       e.stopImmediatePropagation(); e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -5369,7 +5421,7 @@ DZ.edit = async (id) => {
         add({ t: 'text', text: 'Text', size: z0, font: '@2', c: SKB.c, al: 'left', lh: 1.2, x: q[0], y: q[1] - z0 * 0.6, w: z0 * 3, h: z0 * 1.2 });
         setTimeout(() => { const ta = side.querySelector('.dz-text'); if (ta) { ta.focus(); ta.select(); } }, 60); return; }
       if (s0.mode === 'shape') { const sh = s0.pts.length > 1 && skShape(s0.pts[0], s0.pts.at(-1)); if (!sh) return;
-        if (sh.ink) { skPut(dzInkMake({ b: SKB.b, c: SKB.c, s: SKB.shs }, sh.ink)); return changed(true); }
+        if (sh.ink) { skPut(dzInkMake({ b: SKB.b, c: SKB.c, s: SKB.shs, ...edges() }, sh.ink)); return changed(true); }
         return add({ t: 'shape', shape: sh.shape, r: 0, fill: SKB.fill ? SKB.c : 'none', stroke: SKB.fill ? 'none' : SKB.c, sw: SKB.fill ? 0 : SKB.shs, x: sh.x, y: sh.y, w: sh.w, h: sh.h }); }
       let P = s0.snap ? s0.snap.pts : s0.pts; if (!P.length) return;
       if (!s0.snap && SKB.smooth && !SKB.lazy && s0.raw && P.length > 1) { const z0 = P.at(-1); if (Math.hypot(s0.raw.x - z0[0], s0.raw.y - z0[1]) * k > 1.2) P = [...P, [s0.raw.x, s0.raw.y, z0[2]]]; }   /* the line reaches the pen */
@@ -5378,7 +5430,7 @@ DZ.edit = async (id) => {
       if (gSnap() && P.length > 1 && (!s0.snap || s0.snap.kind === 'line')) { P = [...P]; const A = skGrid(P[0]), Z = skGrid(P.at(-1));   /* the ends on the grid, the stroke eased to meet them */
         const dA = [A[0] - P[0][0], A[1] - P[0][1]], dZ = [Z[0] - P.at(-1)[0], Z[1] - P.at(-1)[1]], n = P.length - 1;
         P = P.map((q, i) => { const t = i / n; return [q[0] + dA[0] * (1 - t) + dZ[0] * t, q[1] + dA[1] * (1 - t) + dZ[1] * t, q[2]]; }); }
-      skPut(dzInkMake({ b: SKB.b, c: SKB.c, s: sizeOf(), op: opOf() < 100 ? opOf() / 100 : undefined }, P)); changed(true); };
+      skPut(dzInkMake({ b: SKB.b, c: SKB.c, s: sizeOf(), op: opOf() < 100 ? opOf() / 100 : undefined, ...edges() }, P)); changed(true); };
     /* One layer (Layers › Draw on one layer): every stroke joins the "Drawing" group, kept together and folded, so
        Layers shows one row instead of one per stroke; it sits where the group is, under anything placed above it. */
     const skGroup = () => { doc.groups ||= {}; if (!doc.skG || !doc.groups[doc.skG]) { doc.skG = dzId(); doc.groups[doc.skG] = { name: 'Drawing', shut: true }; } return doc.skG; };
@@ -5405,7 +5457,7 @@ DZ.edit = async (id) => {
         if (keep.every(Boolean)) { out.push(l); continue; } hit = true;
         /* runs the eraser missed stay as they were; runs it passed over go, or fade with a soft eraser */
         const eo = (SKB.eop ?? 100) / 100, o0 = l.op ?? 1; let run = [], cur = null;
-        const emit = () => { if (run.length > 1) { const o = cur ? o0 : o0 * (1 - eo); if (cur || o > 0.03) out.push({ ...dzInkMake({ b: l.b, c: l.c, s: l.s, op: o >= 0.999 ? undefined : Math.round(o * 1000) / 1000 }, run), ...(l.g ? { g: l.g } : {}) }); } };
+        const emit = () => { if (run.length > 1) { const o = cur ? o0 : o0 * (1 - eo); if (cur || o > 0.03) out.push({ ...dzInkMake({ b: l.b, c: l.c, s: l.s, op: o >= 0.999 ? undefined : Math.round(o * 1000) / 1000, ...(l.px ? { q: l.q, px: l.px * (l.w / (l.pw || l.w)), hard: l.hard, gx: l.x + l.gx * (l.w / (l.pw || l.w)), gy: l.y + l.gy * (l.w / (l.pw || l.w)) } : {}) }, run), ...(l.g ? { g: l.g } : {}) }); } };
         dense.forEach((q, i) => { const k = keep[i]; if (cur === null) cur = k; if (k !== cur) { const last = run.at(-1); emit(); run = last && eo < 1 ? [last] : []; cur = k; } run.push(q); }); emit(); }
       if (hit) { doc.layers = out; changed(true); } };
     addEventListener('resize', () => { if (stage.isConnected) drawLive(); });
@@ -7370,7 +7422,7 @@ DZ.edit = async (id) => {
   $('#dz-print').onclick = async () => { select(null); await flush(); dzPrintDoc(doc); };
   $('#dz-saveas').onclick = async () => { select(null); await flush(); const cp = await dzSaveAs(doc, $('#dz-name').value.trim() || name, id); if (cp) location.hash = 'design/' + cp; };
   dzRO = new ResizeObserver(() => { fit(); redraw(); }); dzRO.observe(stage);
-  fit(); drawSide(); await redraw();
+  fit(); stenView(); drawSide(); await redraw();
   if (!row.thumb_ref) { dirty = true; flush(); }
 };
 
@@ -7553,7 +7605,10 @@ function dzExport(doc, name, id) {   /* id: the design's own, for a form's Fill 
       const w = document.createElement('canvas'); w.width = Math.max(1, Math.round((x1 - x0) * sc)); w.height = Math.max(1, Math.round((y1 - y0) * sc));
       const x = w.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w.width, w.height); x.drawImage(doc.bg ? await dzCanvas({ ...doc, bg: { c: '#ffffff' } }) : cv, -x0 * sc, -y0 * sc);   /* on white paper, not the sketch's colour */
       const blob = await new Promise(r => w.toBlob(r, 'image/png')), nm = file();
-      if (a === 'stencil') { await stLoad(blob); location.hash = 'stencil'; return; }
+      if (a === 'stencil') { await stLoad(blob);
+        const b = doc.sten && doc.layers.find(l => l.id === doc.sten.lay);   /* a stencil with drawing on it: lines already, so they come through as they are, at the size it prints */
+        if (b && ST.src) { Object.assign(ST.p, { mode: 'solid', threshold: 200, clean: 0, contrast: 0, bright: 0, quality: 4, smooth: 0, gap: 0, ink: doc.sten.p.ink }); ST.cm = Math.round(doc.sten.cm * (x1 - x0) / b.w * 10) / 10; ST.from = name || ''; }
+        location.hash = 'stencil'; return; }
       return a === 'sizes' ? SZ.open(blob, nm) : SP.open(blob, nm); }
     if (doc.sides) {   // the two sides (or every page) as their own pages
       const ofs = dzOutFaces(doc), sides = [cv]; for (const f of ofs.slice(1)) sides.push(await dzCanvas(doc, 1, f)); const nm = dzFaceNames(doc);

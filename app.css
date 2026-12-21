@@ -568,10 +568,22 @@ button.pf-tile { border: 0; padding: 0; cursor: pointer; }
 /* Stencil */
 .st-pick { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 48px 16px; cursor: pointer; border-style: dashed; border-color: var(--teal2); }
 .st-stage { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-bottom: 14px; }
-#st-canvas { display: block; max-width: 100%; max-height: 52vh; margin: 0 auto; border-radius: 8px; background: #fff; transition: opacity .15s; touch-action: manipulation; }
+#st-canvas { display: block; max-width: 100%; max-height: calc(52vh - var(--cmp, 0px)); margin: 0 auto; border-radius: 8px; background: #fff; transition: opacity .15s; touch-action: manipulation; }
 #st-canvas.busy { opacity: .75; }
 .st-view { position: relative; overflow: hidden; border-radius: 8px; touch-action: none; cursor: grab; }
 #st-canvas { transform-origin: center; will-change: transform; }
+/* Compare with the original: its canvas over the stencil's, the divider, and the controls under the picture */
+.st-stage:has(#st-cmp:not([hidden])) { --cmp: 46px; }
+#st-ocv { position: absolute; transform-origin: center; border-radius: 8px; pointer-events: none; }
+.st-div { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; z-index: 1; cursor: ew-resize; touch-action: none; outline: none; }
+.st-div::before { content: ''; position: absolute; left: 21px; top: 0; bottom: 0; width: 2px; background: var(--teal); box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.st-div i { position: absolute; left: 5px; top: 50%; width: 34px; height: 34px; margin-top: -17px; border-radius: 50%; background: var(--teal); box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+.st-div i::after { content: '\2039\2002\203A'; position: absolute; inset: 0; display: grid; place-items: center; font: 700 17px/1 var(--ui); color: #071413; padding-bottom: 3px; }
+.st-div:focus-visible i { box-shadow: 0 0 0 3px #fff; }
+.st-div span { position: absolute; top: 8px; padding: 3px 7px; border-radius: 7px; background: rgba(15,18,19,.82); color: #f4f1ea; font: 600 11px var(--ui); pointer-events: none; } .st-div span:first-child { right: 28px; } .st-div span:last-child { left: 28px; }
+.st-cmp { display: flex; align-items: center; gap: 12px; height: 38px; margin-top: 8px; } .st-cmp[hidden] { display: none; } .st-cmp .seg { flex: 0 0 auto; margin: 0; } .st-cmp .seg button { padding: 7px 12px; min-height: 0; font-size: 13px; }
+.st-cmp label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; } .st-cmp input { flex: 1; min-width: 0; } .st-cmp b { width: 40px; text-align: right; font-size: 12px; } .st-cmp > span { font-size: 12px; }
+.st-cmp[data-mode=split] label, .st-cmp[data-mode=fade] > span { display: none; }
 .st-fit { position: absolute; right: 8px; top: 8px; z-index: 2; }
 .st-tools { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .btn.on { border-color: var(--teal); color: var(--teal); }
@@ -587,7 +599,7 @@ input[type=range] { touch-action: pan-y; accent-color: var(--teal); }   /* every
 /* Phones: the stencil preview stays pinned under the top bar while the sliders scroll beneath it */
 @media (max-width: 899px) {
   .st-stage { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 60px + var(--tb-x, 0px)); z-index: 5; box-shadow: 0 10px 18px -8px rgba(0,0,0,.7); }
-  #st-canvas { max-height: 34vh; }
+  #st-canvas { max-height: calc(34vh - var(--cmp, 0px) / 2); }
   .st-tools { margin-top: 8px; }
 }
 /* Every button of the stencil maker in one strip along the top; scrolls sideways when narrow */
@@ -607,7 +619,7 @@ input[type=range] { touch-action: pan-y; accent-color: var(--teal); }   /* every
   #view:has(.st-stage) { display: grid; grid-template-columns: 1fr 320px; gap: 12px; align-items: start; max-width: 1300px; }
   .st-stage { margin-bottom: 0; }
   /* the picture takes what is left under the top bar, the strip and the bottom bar, so nothing scrolls */
-  #st-canvas { max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); }
+  #st-canvas { max-height: calc(100vh - 230px - var(--cmp, 0px)); max-height: calc(100dvh - 230px - var(--cmp, 0px)); }
 }
 /* Short landscape screens (phones on their side): sliders in two columns, the header and strip tighter */
 @media (min-width: 700px) and (max-height: 600px) {
@@ -618,7 +630,8 @@ input[type=range] { touch-action: pan-y; accent-color: var(--teal); }   /* every
   #st-sliders { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
   .st-controls { max-height: calc(100dvh - 165px); overflow-y: auto; padding: 8px 12px; }
   .st-controls .seg button { padding-top: 4px; padding-bottom: 4px; white-space: nowrap; }
-  #st-canvas { max-height: calc(100dvh - 185px); }
+  #st-canvas { max-height: calc(100dvh - 185px - var(--cmp, 0px)); }
+  .st-stage:has(#st-cmp:not([hidden])) { --cmp: 72px; }
 }
 #print-area { display: none; }
 @media print {
@@ -2953,7 +2966,10 @@ html[data-os="ios"] canvas, html[data-os="ios"] img { -webkit-user-select: none;
 .sk-pop { position: absolute; bottom: 64px; z-index: 7; display: grid; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(15,18,19,.97); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: calc(100% - 16px); width: max-content; }
 .sk-pop[hidden] { display: none; } .sk-pop-h { font: 700 11px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--ink2); }
 .sk-pop .sk-cols { flex-wrap: wrap; max-width: 280px; } .sk-pop .sk-pal { max-width: none; }
-.sk-sl { display: grid; grid-template-columns: 84px 160px 28px; align-items: center; gap: 8px; font: 600 12px var(--ui); color: var(--ink2); } .sk-sl b { font-size: 11px; text-align: right; }
+.sk-sl { display: grid; grid-template-columns: 84px minmax(40px, 160px) 28px; align-items: center; gap: 8px; font: 600 12px var(--ui); color: var(--ink2); } .sk-sl b { font-size: 11px; text-align: right; }
+.sk-sl.sk-q { grid-template-columns: 84px minmax(40px, 140px) 48px; }
+.sk-sted { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 6px; }
+.sk-sted svg { width: 16px; height: 16px; }
 .sk-pop-n { margin: 0; font-size: 11px; color: var(--ink2); max-width: 290px; }
 .sk-hud { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 9; padding: 10px 18px; border-radius: 14px; background: rgba(15,18,19,.9); color: #fff; font: 700 18px var(--ui); pointer-events: none; }
 .sk-hud[hidden] { display: none; }
@@ -3319,7 +3335,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tr-chip button { border: 0; background: none; color: var(--ink2); font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .tr-chip button:hover { background: var(--bg3); color: var(--ink); }
 .tr-add { color: var(--teal); }
-:root { --app-build: 663; }
+:root { --app-build: 664; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */
