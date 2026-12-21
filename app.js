@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 671;
+const APP_BUILD = 672;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -14125,6 +14125,12 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 672, when: '2026-12-21T21:35', added: [
+    'Sketchpad: Settings (the gear at the top right) has a new Canvas page. Freeze the canvas and it keeps its size instead of growing as you draw.',
+    'Sketchpad: choose a paper size, portrait or landscape, or type your own width and height. Your drawing stays the same size, in the middle.',
+    'Sketchpad: Fit to what’s drawn trims the canvas to your drawing. Undo puts the old size back.',
+    'Settings tabs fit better on a phone.'],
+    test: 'Open a sketch, tap the gear, then Canvas. Pick A4, draw past the edge and check the canvas stays put. Untick Freeze the canvas and check it grows again.' },
   { build: 671, when: '2026-12-21T20:46', added: [
     'Design studio and Sketchpad: Layers can shrink to a slim strip of small thumbnails and icon buttons, leaving more room to draw. It replaces the pictures view.',
     'Hover over a button or layer in the strip to see its name, or press and hold with a finger.',

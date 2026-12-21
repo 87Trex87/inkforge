@@ -2900,19 +2900,27 @@ DZ.edit = async (id) => {
   /* Sketches: the page is what's on it plus a wide margin, so there is always room to keep going; it grows (and
      shrinks back) as things are added, moved or removed, with the view kept where it was. */
   const SK_M = 900, SK_MIN = [7016, 4967];   /* never smaller than A0 */
-  const skGrow = () => { if (!SK) return false; const L = doc.layers.filter(l => !l.bgpic); let x0, y0, x1, y1;
+  /* Frozen (doc.frz, in Settings › Canvas): the page keeps its size and what goes past the edge is cut off. */
+  const skBox = () => { const L = doc.layers.filter(l => !l.bgpic); let x0, y0, x1, y1;
     if (L.length) { x0 = Math.min(...L.map(l => l.x)); y0 = Math.min(...L.map(l => l.y)); x1 = Math.max(...L.map(l => l.x + (l.w || 0))); y1 = Math.max(...L.map(l => l.y + (l.h || 0))); }
-    else { x0 = doc.w / 2; y0 = doc.h / 2; x1 = x0; y1 = y0; }
+    else { x0 = doc.w / 2; y0 = doc.h / 2; x1 = x0; y1 = y0; } return [x0, y0, x1, y1]; };
+  const skGrow = () => { if (!SK || doc.frz) return false; const [x0, y0, x1, y1] = skBox();
     let nx0 = x0 - SK_M, ny0 = y0 - SK_M, nw = Math.max(SK_MIN[0], x1 - x0 + 2 * SK_M), nh = Math.max(SK_MIN[1], y1 - y0 + 2 * SK_M);
     nx0 -= (nw - (x1 - x0 + 2 * SK_M)) / 2; ny0 -= (nh - (y1 - y0 + 2 * SK_M)) / 2; nx0 = Math.round(nx0); ny0 = Math.round(ny0); nw = Math.round(nw); nh = Math.round(nh);
-    if (doc.grid) { doc.grid.ox = (doc.grid.ox || 0) - nx0; doc.grid.oy = (doc.grid.oy || 0) - ny0; }   /* the grid's origin moves with the work, so it stays where it was under it */
     if (Math.abs(nx0) < 40 && Math.abs(ny0) < 40 && Math.abs(nw - doc.w) < 80 && Math.abs(nh - doc.h) < 80) return false;   /* small changes: leave it */
+    skPlace(nx0, ny0, nw, nh); return true; };
+  /* The page's new corner and size, with everything on it, and the view, kept where it was. */
+  const skPlace = (nx0, ny0, nw, nh) => {
+    if (doc.grid) { doc.grid.ox = (doc.grid.ox || 0) - nx0; doc.grid.oy = (doc.grid.oy || 0) - ny0; }   /* the grid's origin moves with the work, so it stays where it was under it */
     for (const l of doc.layers) { l.x -= nx0; l.y -= ny0; delete l._bx; }
     for (const v of doc.grid?.vp || []) { v.x -= nx0; v.y -= ny0; }
     /* the same spot stays under the same screen point: the page's corner moves by the shift, its centre by the resize */
     const cs = Math.cos(vrot * Math.PI / 180), sn = Math.sin(vrot * Math.PI / 180), dcx = (nx0 + nw / 2 - doc.w / 2) * k, dcy = (ny0 + nh / 2 - doc.h / 2) * k;
     vx += dcx * cs - dcy * sn; vy += dcx * sn + dcy * cs; const fk = fitK;
-    doc.w = nw; doc.h = nh; fit(false); z = z * fk / fitK; fit(); return true; };
+    doc.w = nw; doc.h = nh; fit(false); z = z * fk / fitK; fit(); };
+  /* A size of your own: frozen at it, with the middle of what's drawn in the middle of the page. */
+  const skSize = (w, h) => { w = Math.round(w); h = Math.round(h); const [x0, y0, x1, y1] = skBox(); doc.frz = 1; if (w !== doc.w || h !== doc.h) skPlace(Math.round((x0 + x1 - w) / 2), Math.round((y0 + y1 - h) / 2), w, h);
+    vrot = 0; changed(true); frame(); drawSide(); const over = x1 - x0 > w + 1 || y1 - y0 > h + 1; toast(`Canvas ${dzToU(doc, w)} × ${dzToU(doc, h)} ${dzUnit(doc)}, frozen.${over ? ' What you drew is bigger, so its edges are cut off.' : ''}`, over ? 4000 : 2200); };
   let skT = 0; const skSoon = () => { clearTimeout(skT); skT = setTimeout(() => { if (typeof pts !== 'undefined' && pts.size) return skSoon(); if (skGrow()) { redraw(); save(); } }, 450); };
   if (SK) for (const id of ['dz-tpl', 'dz-anim']) { const e = $('#' + id); if (e) e.hidden = true; }   /* not for a sketch */
   let drawing = null;
@@ -3038,8 +3046,8 @@ DZ.edit = async (id) => {
       if (s) { const was = NOTE_LISTS.find(x => x[0] === l.src)?.[1]; l.src = s; const L = NOTE_LISTS.find(x => x[0] === s);
         if (L) { l.items = await noteListItems(s, l.items); if (!l.title || l.title === was || l.title === 'To do') l.title = L[1]; } else if (was && l.title === was) l.title = 'To do'; l.h = dzCheckH(l); if (l.y + l.h + 40 > doc.h) { doc.h = l.y + l.h + 40; fit(); } changed(true); return drawSide(); }
       if (e.target.closest('[data-nlgo]')) { const p = await noteShortcutPick(); if (p) { Object.assign(l, p); changed(true); drawSide(); } } }); }
-  const undo = (d) => { if (histT) { clearTimeout(histT); push(); } const n = hi + d; if (n < 0 || n >= hist.length) return; hi = n; const g0 = doc.skG; doc = JSON.parse(hist[hi]); if (g0 && doc.groups?.[g0]) doc.skG = g0; setTimeout(noteBar); doc.vals ||= {}; endCut(); endNodes(); endCont(); pen = null; qsHide(); drawPen(); if (!layer()) sel = null;
-    picks = new Set(picked().map(l => l.id)); redraw(); save(); drawSide(); };
+  const undo = (d) => { if (histT) { clearTimeout(histT); push(); } const n = hi + d; if (n < 0 || n >= hist.length) return; hi = n; const g0 = doc.skG, w0 = doc.w, h0 = doc.h; doc = JSON.parse(hist[hi]); if (g0 && doc.groups?.[g0]) doc.skG = g0; setTimeout(noteBar); doc.vals ||= {}; endCut(); endNodes(); endCont(); pen = null; qsHide(); drawPen(); if (!layer()) sel = null;
+    picks = new Set(picked().map(l => l.id)); if (doc.w !== w0 || doc.h !== h0) fit(); redraw(); save(); drawSide(); };
 
   /* Side panel: nothing selected = add things, background, details; a layer selected = its settings. */
   /* Tables: tsel is the picked block of cells (row and column at each corner, the first one is where it started).
@@ -3630,7 +3638,7 @@ DZ.edit = async (id) => {
           <button class="btn small" data-dzsize>Change size or orientation…</button>`) : ''}
         ${DZ_KINDS[doc.kind].page ? fsec('Pages', `<p class="muted" style="font-size:12px;margin:0 0 8px">${dzPaged(doc) ? `${dzPageFaces(doc).length} page${dzPageFaces(doc).length > 1 ? 's' : ''} and a master page under them all.` : 'One page.'} Add pages with + at the top of the design; the page button next to it duplicates, deletes and reorders them.</p>
           <button class="btn small" data-fpage2="add">+ Add a page</button>`) : ''}
-        ${SK ? fsec('Sketch pad', `<p class="muted" style="font-size:12px;margin:0">The page grows as you add things, with room all round. Two fingers move, zoom and turn it; Fit shows everything, ⌖ comes back to the middle.</p>`) : ''}
+        ${SK ? fsec('Sketch pad', `<p class="muted" style="font-size:12px;margin:0 0 8px">${doc.frz ? `The canvas is frozen at ${dzToU(doc, doc.w)} × ${dzToU(doc, doc.h)} ${dzUnit(doc)}.` : 'The page grows as you add things, with room all round.'} Two fingers move, zoom and turn it; Fit shows everything, ⌖ comes back to the middle.</p><button class="btn small" data-skcanvas>Freeze or change the size…</button>`) : ''}
         ${!DZ_KINDS[doc.kind].social && !doc.fold && !doc.form && !DZ_KINDS[doc.kind].page && !SK ? fsec('Sides', `<div class="seg">${[[0, 'One side'], [1, 'Front and back']].map(([v, n]) =>
             `<button data-sides="${v}" class="${!!doc.sides === !!v ? 'on' : ''}" style="flex:1">${n}</button>`).join('')}</div>
           <p class="muted" style="font-size:11px;margin:6px 0 0">${doc.sides ? 'Switch between Front, Back and Master at the top right of the design. Master holds backgrounds and frames shown under both sides.' : 'Front and back adds a back page and a master page for things shared by both.'}</p>`) : ''}
@@ -5330,7 +5338,16 @@ DZ.edit = async (id) => {
       return `<h3>For print, stencils and sketches${so ? '' : ' <small>(this design)</small>'}</h3>${seg('dz_unit', Settings.get('dz_unit', 'mm'), L)}
       <h3>For posts and stories${so ? ' <small>(this design)</small>' : ''}</h3>${seg('dz_unit_post', Settings.get('dz_unit_post', 'px'), L)}
       <p class="muted">Used for positions, sizes, gaps and the grid. Changing it only changes the numbers you see: nothing in a design moves or changes size. The unit beside X, Y, W and H is the same setting.</p>`; };
-    const SETS = [['stylus', 'Stylus', stylus], ['snap', 'Snapping', snapping], ['grid', 'Grid', () => gridSec(sl)], ['panels', 'Panels', panels], ['units', 'Units', units]]; let at = SETS.some(s => s[0] === spAt) ? spAt : 'stylus';
+    /* The sketch's own page: frozen or growing, and its size. */
+    const canvas = () => { const land = doc.w >= doc.h, near = (a, b) => Math.abs(a - b) < 3, mm = 300 / 25.4 * (doc.dpi || 300) / 300, lo = Math.min(doc.w, doc.h), hi2 = Math.max(doc.w, doc.h), P = DZ_PAPER.find(p => near(p[1] * mm, lo) && near(p[2] * mm, hi2)), u = esc(dzUnit(doc));
+      return `<label class="toggle dz-sett"><input type="checkbox" data-skfrz ${doc.frz ? 'checked' : ''}><span>Freeze the canvas<small>It keeps this size, and anything past the edge is cut off. Off: it grows as you draw near the edge.</small></span></label>
+      <h3>Size <small>(this sketch)</small></h3><label class="field"><span>Paper</span><select class="in" data-skps><option value="">Custom</option>${DZ_PAPER.map(p => `<option value="${esc(p[0])}" ${P === p ? 'selected' : ''}>${esc(p[0])} · ${dzMM(p[1])} × ${dzMM(p[2])} mm</option>`).join('')}</select></label>
+      ${doc.w === doc.h ? '' : `<div class="seg dz-setseg"><button data-skland="0" class="${land ? '' : 'on'}">Portrait</button><button data-skland="1" class="${land ? 'on' : ''}">Landscape</button></div>`}
+      <div class="dz-setrow dz-skwh"><label class="field"><span>Width (${u})</span><input class="in" type="text" inputmode="text" data-calc data-skw value="${dzToU(doc, doc.w)}"></label><label class="field"><span>Height (${u})</span><input class="in" type="text" inputmode="text" data-calc data-skh value="${dzToU(doc, doc.h)}"></label></div>
+      <div class="dz-setrow"><button class="btn small primary" data-skset>Set size</button><button class="btn small" data-skfit>Fit to what’s drawn</button></div>
+      <p class="muted">Choosing a size freezes the canvas at it, with what you drew in the middle. Nothing you drew changes size, and undo puts it back.</p>`; };
+    const skWant = (w, h) => { const a = 20 / 25.4 * 300, b = 1200 / 25.4 * 300; if (!(w > 0 && h > 0)) return toast('Type a width and a height.'); if (w < a - 1 || h < a - 1 || w > b + 1 || h > b + 1) return toast(`Each side can be ${dzToU(doc, a)} to ${dzToU(doc, b)} ${dzUnit(doc)}.`, 3000); if (w * h > 7.02e7) return toast(`That’s too big to export safely. A1 (${dzToU(doc, 841 / 25.4 * 300)} × ${dzToU(doc, 594 / 25.4 * 300)} ${dzUnit(doc)}), or the same area, is the most.`, 4000); skSize(w, h); draw(); };
+    const SETS = [...(SK ? [['canvas', 'Canvas', canvas]] : []), ['stylus', 'Stylus', stylus], ['snap', 'Snapping', snapping], ['grid', 'Grid', () => gridSec(sl)], ['panels', 'Panels', panels], ['units', 'Units', units]]; let at = SETS.some(s => s[0] === spAt) ? spAt : 'stylus';
     const draw = () => { const was = o.querySelector('.dz-setb')?.scrollTop || 0, S0 = SETS.find(s => s[0] === at);
       o.innerHTML = `<div class="card dz-setc" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1"><div class="pm-head"><b>Settings</b>${dzIB('data-spx', 'close', 'Close')}</div>
         ${SETS.length > 1 ? `<div class="seg dz-setnav">${SETS.map(s => `<button data-spn="${s[0]}" class="${at === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</div>` : `<div class="lbl">${S0[1]}</div>`}<div class="dz-setb">${S0[2]()}</div></div>`;
@@ -5348,6 +5365,9 @@ DZ.edit = async (id) => {
     o.onclick = (e) => { if (e.target === o || e.target.closest('[data-spx]')) return shut();
       const n = e.target.closest('[data-spn]'); if (n) { at = spAt = n.dataset.spn; draw(); o.querySelector('.dz-setb').scrollTop = 0; return; }
       if (gridClick(e.target)) return draw();
+      if (e.target.closest('[data-skset]')) { const v = (a) => dzFromU(doc, +o.querySelector(a).value); return skWant(v('[data-skw]'), v('[data-skh]')); }
+      if (e.target.closest('[data-skfit]')) { const [x0, y0, x1, y1] = skBox(), m = 60; return x1 - x0 < 1 && y1 - y0 < 1 ? toast('Nothing is drawn yet.') : skWant(Math.max(240, x1 - x0 + m * 2), Math.max(240, y1 - y0 + m * 2)); }
+      const ld = e.target.closest('[data-skland]'); if (ld) { if ((doc.w >= doc.h) !== (ld.dataset.skland === '1')) skWant(doc.h, doc.w); return; }
       const pa = e.target.closest('[data-pall]')?.dataset.pall; if (pa) { dpHide = pa === 'hide' ? new Set(DPANELS.map(([p]) => p)) : new Set(); dpApply(); return draw(); }
       if (e.target.closest('[data-qsed]')) { shut(); return dqEdit(); }
       const b = e.target.closest('[data-sps]'); if (!b) return; const k2 = b.dataset.sps, v = b.dataset.v;
@@ -5358,7 +5378,11 @@ DZ.edit = async (id) => {
     o.oninput = (e) => { const t = e.target, r = t.dataset.spr; if (t.hasAttribute('data-sng')) { const g = dzFromU(doc, +t.value); snapO.gap = g > 0 ? g : 0; return snapSave(); } if (!r) return;
       if (r === 'gop') { doc.grid.op = +t.value; t.closest('label').querySelector('b').textContent = Math.round(t.value * 100) + '%'; return gridDraw(); } const v = +t.value; t.closest('label').querySelector('b').textContent = FM[r](v);
       if (r === 'lazy' || r === 'smooth') skApi.b[r] = v; else if (r === 'sdist') snapO.dist = v; else if (r[0] === 'p') pcl[{ plazy: 'lazy', psmooth: 'smooth', pms: 'ms' }[r]] = v; else SP[r] = v; };
-    o.onchange = (e) => { const t = e.target.dataset.spt, r = e.target.dataset.spr, sn = e.target.dataset.sn;
+    o.onchange = (e) => {
+      if (e.target.matches('[data-skfrz]')) { if (e.target.checked) doc.frz = 1; else { delete doc.frz; skGrow(); } changed(true); drawSide(); return draw(); }
+      if (e.target.matches('[data-skps]')) { const p = DZ_PAPER.find(x => x[0] === e.target.value); if (!p) return o.querySelector('[data-skw]').focus(); const q = 300 / 25.4 * (doc.dpi || 300) / 300, land = doc.w >= doc.h; return skWant(p[land ? 2 : 1] * q, p[land ? 1 : 2] * q); }
+      if (e.target.matches('[data-skw],[data-skh]')) return;
+      const t = e.target.dataset.spt, r = e.target.dataset.spr, sn = e.target.dataset.sn;
       if (sn) { snapO[sn] = e.target.checked; snapSave(); drawSnap(); return draw(); }
       const pn = e.target.dataset.pn; if (pn) { if (e.target.checked) dpHide.delete(pn); else dpHide.add(pn); dpApply(); return; }
       if (r === 'sdist') return snapSave();
@@ -6288,6 +6312,7 @@ DZ.edit = async (id) => {
     }
     if (t.closest('[data-fpage2]')) return pageAdd(face);
     if (t.closest('[data-spell]')) return spellRun(t.closest('[data-spell]').dataset.spell === 'all' ? null : layer(), t.closest('[data-spell]'));
+    if (t.closest('[data-skcanvas]')) return spWin('canvas');
     if (t.closest('[data-dzsize]')) return sizeDlg();
     if (t.closest('[data-dzconv]')) return convDlg();
     if (t.closest('#dz-code')) { doc.vals.code = Math.random().toString(36).slice(2, 8).toUpperCase(); changed(true); return drawSide(); }
