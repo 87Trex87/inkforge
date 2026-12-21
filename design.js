@@ -6704,7 +6704,7 @@ DZ.edit = async (id) => {
     x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(f.cv, 0, 0);
     const blob = await pngOf(c); await flush(); closePop();
     await stLoad(new File([blob], 'challenge.png', { type: 'image/png' })); if (!ST.src) return;
-    Object.assign(ST.p, { mode: 'solid', threshold: 200, clean: 0, contrast: 0, bright: 0 });
+    Object.assign(ST.p, { mode: 'solid', threshold: 200, clean: 0, contrast: 0, bright: 0, smooth: 0, gap: 0 });
     const b = [f.bx / CH_PX, f.by / CH_PX, f.bw / CH_PX, f.bh / CH_PX];
     ST.from = name; ST.cm = Math.round(b[2] / 10 * 10) / 10; ST.ret = { id, layer: null, box: b };
     location.hash = 'stencil'; }

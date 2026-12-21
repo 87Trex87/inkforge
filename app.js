@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 662;
+const APP_BUILD = 663;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -5972,12 +5972,15 @@ Designs that already use it keep their copy.`)) return;
 async function stKeep() {
   if (!ST.mask) return toast('Wait a moment for the stencil to finish.');
   const nm = await askText('Name for this stencil:', ST.from || `Stencil ${ymd(new Date())}`); if (nm == null) return;
-  const stencil = await stBlob(), src = await ST.orig.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+  const stencil = await stBlob();
+  /* the original goes in without the enlarging a small picture gets, so it comes out the same when opened again */
+  let oc = ST.orig; if (ST.k > 1) { oc = new OffscreenCanvas(Math.max(1, Math.round(ST.w / ST.k)), Math.max(1, Math.round(ST.h / ST.k))); const g = oc.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(ST.orig, 0, 0, oc.width, oc.height); }
+  const src = await oc.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
   const s = Math.min(1, 420 / Math.max(ST.w, ST.h)), th = new OffscreenCanvas(Math.max(1, Math.round(ST.w * s)), Math.max(1, Math.round(ST.h * s)));
   th.getContext('2d').drawImage(await createImageBitmap(stencil), 0, 0, th.width, th.height);
   const { flip, ...p } = ST.p;
   await DB.run('INSERT INTO stencils (name, src_ref, stencil_ref, thumb_ref, w, h, cm, params) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [nm.trim() || 'Stencil', await Media.save(src, 'jpg'), await Media.save(stencil, 'png'), await Media.save(await th.convertToBlob({ type: 'image/png' }), 'png'), ST.w, ST.h, ST.cm, JSON.stringify(p)]);
+    [nm.trim() || 'Stencil', await Media.save(src, 'jpg'), await Media.save(stencil, 'png'), await Media.save(await th.convertToBlob({ type: 'image/png' }), 'png'), ...stSize(), ST.cm, JSON.stringify(p)]);
   toast('Kept in Portfolio › Stencils.');
 }
 async function renderStencils(el) {
@@ -6034,7 +6037,8 @@ async function stencilSheet(id) {
   o.querySelector('#sn-edit').onclick = async () => {
     await keep();
     const f = await (await (await Media.dir()).getFileHandle(r.src_ref)).getFile();
-    await stLoad(f); try { Object.assign(ST.p, JSON.parse(r.params || '{}')); } catch {}
+    await stLoad(f); Object.assign(ST.p, { quality: 1, smooth: 0, gap: 0 });   /* kept before these sliders: it opens as it was */
+    try { Object.assign(ST.p, JSON.parse(r.params || '{}')); } catch {}
     ST.cm = cm(); ST.from = r.name || ''; o.remove(); location.hash = 'stencil';
   };
   o.querySelector('#sn-del').onclick = async () => {
@@ -12227,10 +12231,13 @@ async function reelPortfolioPicker() {
 
 /* ---------- Stencil helpers ---------- */
 const ST_INKS = [['#1a1a1a', 'Black'], ['#3b2d8f', 'Stencil purple'], ['#b3261e', 'Red']];
-const ST_DEFAULTS = { mode: 'lines', detail: 6, amount: 60, weight: 1, threshold: 110, clean: 1, contrast: 0, bright: 0, ink: '#3b2d8f', flip: false };
-const ST_MAX = 1200;   // working resolution (long side): 300 dpi at 10 cm, 150 dpi at 20 cm
+const ST_DEFAULTS = { mode: 'lines', detail: 6, amount: 60, weight: 1, threshold: 110, clean: 1, contrast: 0, bright: 0, quality: 3, smooth: 3, gap: 0, ink: '#3b2d8f', flip: false };
+const ST_MAX = 1200;   // working resolution (long side)
+/* Quality: 1 is plain pixels at the working size; above that the ink is drawn from smoothed outlines, this many pixels
+   on the long side (300 dpi at 10, 15, 20 and 27 cm). */
+const ST_QUAL = [['Pixels', 0], ['Basic', 1200], ['Good', 1800], ['High', 2400], ['Best', 3200]];
 const ST = {
-  src: null, rot: 0, w: 0, h: 0, rgba: null, mask: null, cm: 10, seq: 0, worker: null, _t: null,
+  src: null, rot: 0, w: 0, h: 0, rgba: null, mask: null, line: null, k: 1, cm: 10, seq: 0, worker: null, _t: null,
   p: { ...ST_DEFAULTS }
 };
 
@@ -12258,36 +12265,38 @@ function stStep(back) { const H = ST.hist; if (!H || ST.cropping) return; clearT
 
 // Applies rotation/mirror and downsizes into the working buffer.
 function stPrepare() {
-  const s = Math.min(1, ST_MAX / Math.max(ST.src.width, ST.src.height));
+  const r = !ST.cropping && ST.crop, s0 = Math.min(1, ST_MAX / Math.max(ST.src.width, ST.src.height));   // while cropping, the whole picture shows
+  /* above the lowest quality a small picture, or a small crop of a big one, is worked at the full working size too
+     (up to 3 times), so its lines don't come out as blocks; the worker scales its settings by the same */
+  const q0 = [ST.src.width * s0, ST.src.height * s0]; if (ST.rot % 180) q0.reverse();
+  const k = ST.k = ST.p.quality > 1 ? Math.min(3, Math.max(1, ST_MAX / Math.max(q0[0] * (r ? r.w : 1), q0[1] * (r ? r.h : 1)))) : 1, s = s0 * k;
   const sw = Math.round(ST.src.width * s), sh = Math.round(ST.src.height * s);
   const side = ST.rot % 180 !== 0, W = side ? sh : sw, H = side ? sw : sh;
-  let c = new OffscreenCanvas(W, H), x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  x.translate(W / 2, H / 2);
+  const cx = r ? Math.round(r.x * W) : 0, cy = r ? Math.round(r.y * H) : 0;
+  ST.w = r ? Math.max(1, Math.round(r.w * W)) : W; ST.h = r ? Math.max(1, Math.round(r.h * H)) : H;
+  const c = new OffscreenCanvas(ST.w, ST.h), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, ST.w, ST.h); if (k > 1) x.imageSmoothingQuality = 'high';
+  x.translate(W / 2 - cx, H / 2 - cy);
   if (ST.p.flip) x.scale(-1, 1);
   x.rotate(ST.rot * Math.PI / 180);
   x.drawImage(ST.src, -sw / 2, -sh / 2, sw, sh);
-  ST.w = W; ST.h = H;
-  const r = !ST.cropping && ST.crop;   // while cropping, the whole picture shows
-  if (r) {
-    const cx = Math.round(r.x * W), cy = Math.round(r.y * H); ST.w = Math.max(1, Math.round(r.w * W)); ST.h = Math.max(1, Math.round(r.h * H));
-    const c2 = new OffscreenCanvas(ST.w, ST.h); c2.getContext('2d').drawImage(c, -cx, -cy); c = c2; x = c2.getContext('2d');
-  }
   ST.orig = c;
   ST.rgba = x.getImageData(0, 0, ST.w, ST.h).data;
-  ST.mask = null; ST.seq++;   // the last stencil belongs to the old picture or size: never export it, and ignore it if it arrives
-  const cv = $('#st-canvas'); if (cv) { cv.width = ST.w; cv.height = ST.h; }
+  ST.mask = ST.line = null; ST.seq++;   // the last stencil belongs to the old picture or size: never export it, and ignore it if it arrives
+  const cv = $('#st-canvas'); if (cv) [cv.width, cv.height] = stSize();
 }
 
 function stRun() {
   stMark(); clearTimeout(ST._t);
   ST._t = setTimeout(() => {
+    if (ST.working) { ST.again = true; return; }   // one at a time: a slider drag on a slow phone must not queue up
     if (!ST.worker) {
       ST.worker = new Worker('lib/stencil-worker.js');
-      ST.worker.onmessage = (e) => { if (e.data.id !== ST.seq) return; ST.mask = e.data.mask; stDraw(false); $('#st-canvas')?.classList.remove('busy'); if (ST.autoNext) { ST.autoNext = false; stAutoCrop(); } };
+      ST.worker.onerror = () => { ST.working = false; $('#st-canvas')?.classList.remove('busy'); toast('Could not make that stencil. Try a lower quality.'); };
+      ST.worker.onmessage = (e) => { const more = ST.again; ST.working = ST.again = false; if (more) stRun(); if (e.data.id !== ST.seq) return; ST.mask = e.data.mask; ST.line = e.data.line || null; stDraw(false); if (more) return; $('#st-canvas')?.classList.remove('busy'); if (ST.autoNext) { ST.autoNext = false; stAutoCrop(); } };
     }
     $('#st-canvas')?.classList.add('busy');
-    ST.worker.postMessage({ id: ++ST.seq, w: ST.w, h: ST.h, rgba: ST.rgba.slice(), p: ST.p });
+    ST.working = true; ST.worker.postMessage({ id: ++ST.seq, w: ST.w, h: ST.h, rgba: ST.rgba.slice(), p: ST.p, k: ST.k });
   }, 90);
 }
 
@@ -12411,18 +12420,33 @@ function stCropWire() {
 function stDraw(original) {
   const cv = $('#st-canvas'); if (!cv) return;
   const x = cv.getContext('2d');
-  if (original || !ST.mask) { x.drawImage(ST.orig, 0, 0); return; }
-  x.putImageData(stImage(ST.mask), 0, 0);
+  if (original || !ST.mask) { x.drawImage(ST.orig, 0, 0, cv.width, cv.height); return; }
+  const c = stInk(ST.p.ink, '#fff'); if (cv.width !== c.width || cv.height !== c.height) { cv.width = c.width; cv.height = c.height; }
+  x.drawImage(c, 0, 0);
 }
 
-function stImage(mask) {
-  const img = new ImageData(ST.w, ST.h), d = img.data;
-  const ink = ST.p.ink, r = parseInt(ink.slice(1, 3), 16), g = parseInt(ink.slice(3, 5), 16), b = parseInt(ink.slice(5, 7), 16);
-  for (let i = 0, j = 0; i < mask.length; i++, j += 4) {
-    if (mask[i]) { d[j] = r; d[j + 1] = g; d[j + 2] = b; } else { d[j] = d[j + 1] = d[j + 2] = 255; }
-    d[j + 3] = 255;
+/* The size the stencil is drawn and saved at, for the picked quality. */
+function stSize() { const t = ST_QUAL[(ST.p.quality || 1) - 1]?.[1] || 0, o = Math.max(1, t / Math.max(ST.w, ST.h)); return [Math.round(ST.w * o), Math.round(ST.h * o)]; }
+
+/* The stencil as a picture: ink in one colour, on a paper colour or clear. Drawn from the outlines, or straight from
+   the pixels at the lowest quality. */
+function stInk(ink, paper) {
+  const [W, H] = stSize(), c = new OffscreenCanvas(W, H), x = c.getContext('2d'), L = ST.line, hard = !(ST.p.quality > 1);
+  if (L) {
+    /* ink is drawn and holes are cut out, biggest first, in small lots: one path with every loop takes seconds on a busy photo */
+    const kx = W / ST.w, ky = H / ST.h; let o = 0, P = new Path2D(), cut = false, size = 0;
+    const put = () => { if (size) { x.globalCompositeOperation = cut ? 'destination-out' : 'source-over'; x.fill(P); P = new Path2D(); size = 0; } };
+    x.fillStyle = '#000';
+    for (const m of L.lens) { const n = Math.abs(m); if ((m < 0) !== cut || size > 2000) { put(); cut = m < 0; } size += n; P.moveTo(L.pts[o] * kx, L.pts[o + 1] * ky); for (let i = 1; i < n; i++) P.lineTo(L.pts[o + i * 2] * kx, L.pts[o + i * 2 + 1] * ky); P.closePath(); o += n * 2; }
+    put();
+    if (hard) { const d = x.getImageData(0, 0, W, H); for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 127 ? 255 : 0; x.putImageData(d, 0, 0); }
+  } else {
+    const m = new OffscreenCanvas(ST.w, ST.h), d = new ImageData(ST.w, ST.h); for (let i = 0; i < ST.mask.length; i++) if (ST.mask[i]) d.data[i * 4 + 3] = 255;
+    m.getContext('2d').putImageData(d, 0, 0); x.drawImage(m, 0, 0, W, H);
   }
-  return img;
+  x.globalCompositeOperation = 'source-in'; x.fillStyle = ink; x.fillRect(0, 0, W, H);
+  if (paper) { x.globalCompositeOperation = 'destination-over'; x.fillStyle = paper; x.fillRect(0, 0, W, H); }
+  return c;
 }
 
 const stSave = () => { const { flip, ...keep } = ST.p; Settings.set('st_params', JSON.stringify(keep)); };
@@ -12430,29 +12454,33 @@ const stSave = () => { const { flip, ...keep } = ST.p; Settings.set('st_params',
 function stSliders() {
   const m = ST.p.mode;
   const S = [
+    ['quality', 'Quality', 1, ST_QUAL.length, 1, 'How sharp the stencil is drawn, on screen, in print and when saved. Pixels leaves the lines blocky, for that look. Higher is cleaner, and a bit slower.'],
+    ['smooth', 'Smooth lines', 0, 10, 1, 'Rounds off jagged and wobbly lines. Go lower for sharp corners and small lettering.'],
+    ['gap', 'Join gaps', 0, 5, 1, 'Closes small breaks in the lines. Too high fills in tight spots.'],
     m !== 'solid' && ['detail', 'Detail', 1, 10, 1, 'Higher picks up finer lines. Lower gives bold, simple outlines.'],
     m !== 'solid' && ['amount', 'Line amount', 0, 100, 1, 'How many edges become lines. Lower it if the stencil looks busy.'],
     m !== 'solid' && ['weight', 'Line weight', 0, 3, 1, 'Thickens every line.'],
     m !== 'lines' && ['threshold', m === 'sketch' ? 'Shading' : 'Threshold', 20, 230, 1, 'Everything darker than this becomes solid ink.'],
     ['contrast', 'Contrast', -50, 50, 1, 'Boost a flat or faded photo before converting.'],
     ['bright', 'Brightness', -60, 60, 1, 'Lighten or darken the photo before converting.'],
-    ['clean', 'Clean up', 0, 3, 1, 'Removes stray specks and noise.']
-  ].filter(Boolean);
+    ['clean', 'Clean up', 0, 5, 1, 'Removes stray specks and noise. Higher takes out bigger specks.']
+  ].filter(Boolean), say = (k, v) => k === 'quality' ? ST_QUAL[v - 1]?.[0] ?? v : v;
   $('#st-sliders').innerHTML = S.map(([k, l, min, max, step, tip]) => `
-    <label class="slider"><span>${l} ${help(tip)}<b id="sv-${k}">${ST.p[k]}</b></span>
+    <label class="slider"><span>${l} ${help(tip)}<b id="sv-${k}">${say(k, ST.p[k])}</b></span>
       <input type="range" min="${min}" max="${max}" step="${step}" value="${ST.p[k]}" data-k="${k}"></label>`).join('')
     + `<button class="link" id="st-reset" style="margin-top:4px">Reset sliders</button>`;
   $('#st-sliders').oninput = (e) => {
     const k = e.target.dataset.k; if (!k) return;
-    ST.p[k] = +e.target.value; $('#sv-' + k).textContent = e.target.value; stRun(); stSave();
+    const was = ST.p[k]; ST.p[k] = +e.target.value; $('#sv-' + k).textContent = say(k, ST.p[k]); stSave();
+    if (k !== 'quality') return stRun();
+    /* only going to or from Pixels changes the work; between the others the same outlines are drawn bigger or smaller */
+    if ((was > 1) !== (ST.p.quality > 1) || !ST.mask || $('#st-canvas').classList.contains('busy')) { stPrepare(); stRun(); } else { stDraw(false); stMark(); }
   };
-  $('#st-reset').onclick = () => { Object.assign(ST.p, { ...ST_DEFAULTS, mode: ST.p.mode, ink: ST.p.ink, flip: ST.p.flip }); stSliders(); stRun(); stSave(); };
+  $('#st-reset').onclick = () => { Object.assign(ST.p, { ...ST_DEFAULTS, mode: ST.p.mode, ink: ST.p.ink, flip: ST.p.flip }); stSliders(); stPrepare(); stRun(); stSave(); };
 }
 
 async function stBlob() {
-  const c = new OffscreenCanvas(ST.w, ST.h);
-  c.getContext('2d').putImageData(stImage(ST.mask), 0, 0);
-  return c.convertToBlob({ type: 'image/png' });
+  return stInk(ST.p.ink, '#fff').convertToBlob({ type: 'image/png' });
 }
 
 async function stExport(share) {
@@ -12471,9 +12499,7 @@ async function stExport(share) {
 async function stToChallenge() {
   const R = ST.ret; if (!ST.mask || !R) return;
   if (ST.rot % 360) return toast('Turn the picture back to how it started, so the stencil lines up with the challenge.', 3500);
-  const img = new ImageData(ST.w, ST.h); for (let i = 0; i < ST.mask.length; i++) if (ST.mask[i]) img.data.set([78, 40, 150, 230], i * 4);
-  const c = new OffscreenCanvas(ST.w, ST.h); c.getContext('2d').putImageData(img, 0, 0);
-  const ref = await Media.save(await c.convertToBlob({ type: 'image/png' }), 'png');
+  const ref = await Media.save(await stInk('rgba(78,40,150,.9)').convertToBlob({ type: 'image/png' }), 'png');
   const row = await DB.one('SELECT doc FROM designs WHERE id = ?', [R.id]); if (!row) return toast('That challenge is gone.');
   const doc = JSON.parse(row.doc), z = R.layer == null ? (doc.chal ||= {}) : doc.layers.find(l => l.id === R.layer)?.sh; if (!z) return toast('That value study is gone.');   /* no layer: the whole challenge's stencil */
   if (R.layer == null) z.showSten = true;
@@ -12498,8 +12524,7 @@ async function stToSim() {
   const R = Math.min(80, 2400 / Math.max(w, h)), W = Math.round(w * R), H = Math.round(h * R);   // the simulator's page px per cm
   const k = Math.min(1, w / (sw + pad * 2), h / (sh + pad * 2)), dw = sw * R * k, dh = sh * R * k;   // shrink only past the 60 cm page limit
   // The stencil in the simulator's transfer purple on clear, like the challenges' stencils.
-  const img = new ImageData(ST.w, ST.h); for (let i = 0; i < ST.mask.length; i++) if (ST.mask[i]) img.data.set([78, 40, 150, 230], i * 4);
-  const src = new OffscreenCanvas(ST.w, ST.h); src.getContext('2d').putImageData(img, 0, 0);
+  const src = stInk('rgba(78,40,150,.9)');
   const c = new OffscreenCanvas(W, H), g = c.getContext('2d'); g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
   const ref = await Media.save(await c.convertToBlob({ type: 'image/png' }), 'png');
   await DB.run('INSERT INTO tattoo_pieces (name, w_cm, h_cm, skin, stencil_ref, meta) VALUES (?, ?, ?, ?, ?, ?)',
@@ -14012,6 +14037,10 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 663, when: '2026-12-21T09:18', added: [
+    'Stencil maker: a Quality slider, from Pixels (the blocky look) up to Best. Lines now start out smooth instead of jagged, and small pictures come out much cleaner.',
+    'Stencil maker: Smooth lines rounds off jagged and wobbly edges, Join gaps closes small breaks in lines, and Clean up goes higher to clear specks from grainy photos. Stencils you kept before still open as they were.'
+  ], test: 'Open a small picture in the Stencil maker, slide Quality from Pixels to Best, then print one and check the lines on paper.' },
   { build: 662, when: '2026-12-08T14:00', added: [
     'Settings › Profile has a Country: picking one fills in the country code and currency symbol at once (South Africa: +27 and R), and amounts are written that country’s way (R1 234.50, £1,234.50). It’s in the welcome steps too. Your till’s VAT is left as it is.'
   ], test: 'Settings › Profile › Country → South Africa, then check a quote or till total reads R1 234.50.' },
