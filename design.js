@@ -792,6 +792,7 @@ const DZ_UI = {
   refs: '<path d="M6 3h12v18l-6-4-6 4z"/>', layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5" opacity=".5"/>',
   page: '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', wipe: '<path d="M8 20h12"/><path d="M4 15l9-9 6 6-6 6H8z"/>',
   del: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   fwd: '<path d="M5 4h14M12 20V9M7 13l5-5 5 5"/>', back: '<path d="M5 20h14M12 4v11M7 11l5 5 5-5"/>',
@@ -1654,7 +1655,7 @@ async function dzAnimate(doc, name) {
   const [ar, , , FW, FH] = size, fit = Math.abs(Math.log(FW / FH / r0)) < 0.03, f = Math.min(FW / doc.w, FH / doc.h), ox = (FW - doc.w * f) / 2, oy = (FH - doc.h * f) / 2;
   const pick = (L) => L[Math.floor(Math.random() * L.length)];
   /* the pieces of one page: a group, or a layer with what's clipped to it, is one; text close together is one; 10 at most */
-  const unitsOf = (face) => { const L = dzPages(doc, face).flat().filter(l => !l.hide), bgIds = new Set(), units = []; let cur = null;
+  const unitsOf = (face) => { const L = dzPages(doc, face).flat().filter(l => !l.hide).map(l => l.g && doc.groups?.[l.g]?.lay ? { ...l, g: null } : l), bgIds = new Set(), units = []; let cur = null;
     for (const l of L) {
       if (l.bgpic) { bgIds.add(l.id); cur = { bg: true }; continue; }
       if (l.clip && cur) { if (cur.bg) bgIds.add(l.id); else { cur.ids.push(l.id); cur.ls.push(l); } continue; }   /* clipped: goes with the layer under it */
@@ -3005,7 +3006,7 @@ DZ.edit = async (id) => {
   const push = () => { histT = null; const s = docJSON(); if (s !== hist[hi]) { hist.splice(hi + 1); hist.push(s); if (hist.length > 60) hist.shift(); hi = hist.length - 1; } };
   let geoRev = 0;   // bumped on every change, so cached snap geometry knows when to rebuild
   const changed = (now) => {
-    geoRev++; redraw(); save(); if (SK) skSoon();
+    lyMark(); geoRev++; redraw(); save(); if (SK) skSoon();
     clearTimeout(histT);
     if (now) push(); else histT = setTimeout(push, 450);
   };
@@ -3036,7 +3037,7 @@ DZ.edit = async (id) => {
       if (s) { const was = NOTE_LISTS.find(x => x[0] === l.src)?.[1]; l.src = s; const L = NOTE_LISTS.find(x => x[0] === s);
         if (L) { l.items = await noteListItems(s, l.items); if (!l.title || l.title === was || l.title === 'To do') l.title = L[1]; } else if (was && l.title === was) l.title = 'To do'; l.h = dzCheckH(l); if (l.y + l.h + 40 > doc.h) { doc.h = l.y + l.h + 40; fit(); } changed(true); return drawSide(); }
       if (e.target.closest('[data-nlgo]')) { const p = await noteShortcutPick(); if (p) { Object.assign(l, p); changed(true); drawSide(); } } }); }
-  const undo = (d) => { if (histT) { clearTimeout(histT); push(); } const n = hi + d; if (n < 0 || n >= hist.length) return; hi = n; doc = JSON.parse(hist[hi]); setTimeout(noteBar); doc.vals ||= {}; endCut(); endNodes(); endCont(); pen = null; qsHide(); drawPen(); if (!layer()) sel = null;
+  const undo = (d) => { if (histT) { clearTimeout(histT); push(); } const n = hi + d; if (n < 0 || n >= hist.length) return; hi = n; const g0 = doc.skG; doc = JSON.parse(hist[hi]); if (g0 && doc.groups?.[g0]) doc.skG = g0; setTimeout(noteBar); doc.vals ||= {}; endCut(); endNodes(); endCont(); pen = null; qsHide(); drawPen(); if (!layer()) sel = null;
     picks = new Set(picked().map(l => l.id)); redraw(); save(); drawSide(); };
 
   /* Side panel: nothing selected = add things, background, details; a layer selected = its settings. */
@@ -3258,13 +3259,14 @@ DZ.edit = async (id) => {
       full: ['All layer options', '<rect x="2" y="4" width="5" height="5" rx="1"/><rect x="2" y="15" width="5" height="5" rx="1"/><path d="M9 6.5h6M9 17.5h6"/><circle cx="18.5" cy="6.5" r="1.4"/><circle cx="18.5" cy="17.5" r="1.4"/>'] };
     const lmSeg = `<span class="dz-lmseg" role="group" aria-label="Layer panel size">${Object.entries(LM).map(([k, [tip, ic]]) => `<button data-lmode="${k}" class="${lmode === k ? 'on' : ''}" data-tip="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24">${ic}</svg></button>`).join('')}</span>`;
     host.innerHTML = `<div class="dz-lhead"><div class="dz-lh"><b>Layers <small>${F().length}</small></b><span class="dz-hb">${dzIB('data-rail="close"', 'close', 'Close')}</span></div>
-      ${SKT ? `<label class="toggle sk-one" data-tip="Every new stroke goes into one Drawing layer, instead of a layer each. Pictures and notes keep their own."><input type="checkbox" data-skone ${doc.skOne !== false ? 'checked' : ''}><span>Draw on one layer</span></label>` : ''}
+      ${lyBar()}
+      ${SKT ? `<label class="toggle sk-one" data-tip="Every new stroke goes into the layer marked with a pencil, instead of a layer each."><input type="checkbox" data-skone ${doc.skOne !== false ? 'checked' : ''}><span>Draw on one layer</span></label>` : ''}
       <div class="dz-lbar">${lmSeg}<span class="dz-lbar-r">${dzIB(`data-mact="${picking ? 'done' : 'pick'}"`, 'pick', picking ? 'Stop selecting several' : 'Select several', picking ? 'on' : '')}
         ${picking || picks.size ? dzIB('data-mact="all"', 'all', 'Select all') + dzIB(`data-mact="none" ${picks.size ? '' : 'disabled'}`, 'none', 'Select none') : ''}</span></div></div>
       ${doc.sides ? `<p class="muted" style="font-size:12px;margin:0 2px 8px">${face === 'm' ? `Master page: shown under ${dzPaged(doc) ? 'every page' : 'both sides'}.` : `${dzFaceNames(doc)[face]} only.${(doc.nomaster || []).includes(face) ? ' The master is off on this page.' : ' The master page shows underneath.'}`}</p>` : ''}
-      <div class="dz-ll" id="dz-ll">${(() => { let lastG = null; return [...F()].reverse().map(l => { const i = F().indexOf(l), cl = i > 0 && l.clip, G = l.g && doc.groups?.[l.g] ? l.g : null, shut = G && doc.groups[G].shut;
-        let head = ''; if (G && G !== lastG) { const M = F().filter(x => x.g === G), on = M.every(x => picks.has(x.id)), hid = M.every(x => x.hide), lk = M.every(x => x.lock), gr = M.filter(x => x.role);
-          head = `<div class="dz-lr dz-lg ${on ? 'on' : ''} ${hid ? 'off' : ''}" data-gid="${G}"><span class="grip" data-grip aria-label="Drag the group to reorder">⠿</span><button data-gfold class="dz-gfold" aria-label="${shut ? 'Open' : 'Fold'}">${shut ? '▸' : '▾'}</button><span class="li">▤</span>
+      <div class="dz-ll" id="dz-ll">${(() => { let lastG = null; const E = lyEmpty(); return E.top.map(lyRow).join('') + [...F()].reverse().map(l => { const i = F().indexOf(l), cl = i > 0 && l.clip, G = l.g && doc.groups?.[l.g] ? l.g : null, shut = G && doc.groups[G].shut;
+        let head = (E.over[G || l.id] || []).map(lyRow).join(''); delete E.over[G || l.id]; if (G && G !== lastG) { const M = F().filter(x => x.g === G), on = M.every(x => picks.has(x.id) || (lyPick === G && x.id === sel)), hid = M.every(x => x.hide), lk = M.every(x => x.lock), gr = M.filter(x => x.role);
+          head += `<div class="dz-lr dz-lg ${on ? 'on' : ''} ${lyOn(G) ? 'lyon' : ''} ${hid ? 'off' : ''}" data-gid="${G}"><span class="grip" data-grip aria-label="Drag the group to reorder">⠿</span><button data-gfold class="dz-gfold" aria-label="${shut ? 'Open' : 'Fold'}">${shut ? '▸' : '▾'}</button><span class="li">${lyOn(G) ? LYPEN : '▤'}</span>
             <span class="nm" data-gname title="Tap to pick the group; tap again to rename">${esc(groupName(G))} <small class="muted">${M.length}${gr.length ? ' · ' + esc(CH_ROLES.find(r => r[0] === gr[0].role)?.[1] || '') : ''}</small></span>
             <button data-gun title="Ungroup (Ctrl Shift G)" aria-label="Ungroup"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
             <button data-ghide title="${hid ? 'Show' : 'Hide'} the group" aria-label="Hide group">${hid ? EYE_OFF : EYE}</button>
@@ -3278,8 +3280,8 @@ DZ.edit = async (id) => {
         <button data-lhide title="${l.hide ? 'Show' : 'Hide'}" aria-label="${l.hide ? 'Show' : 'Hide'}">${l.hide ? EYE_OFF : EYE}</button>
         <button data-llock class="${l.lock ? 'on' : ''}" title="${l.lock ? 'Unlock' : 'Lock'}" aria-label="Lock">${LOCK(l.lock)}</button>
         <button data-ldel ${l.lock ? 'disabled' : ''} title="${l.lock ? 'Unlock it to delete' : 'Delete'}" aria-label="Delete">✕</button>
-        ${l.id === sel && lmode !== 'thumb' ? `<input type="range" class="dz-lop" min="0" max="1" step="0.05" value="${l.op ?? 1}" data-lop aria-label="Opacity" title="How much it shows">` : ''}</div>`; }).join(''); })() || '<p class="muted" style="margin:6px 2px">Nothing on the design yet.</p>'}</div>
-      <p class="muted">Top of the list is in front. The slider on the selected layer sets how much it shows. Drag ⠿ to reorder; tap a name again to rename; hold a layer to select several. Ctrl G groups the picked layers; tap a group's name to pick it all. The three buttons at the top show thumbnails only, layers with names, or every layer option.</p>`;
+        ${l.id === sel && lmode !== 'thumb' ? `<input type="range" class="dz-lop" min="0" max="1" step="0.05" value="${l.op ?? 1}" data-lop aria-label="Opacity" title="How much it shows">` : ''}</div>`; }).join('') + E.base.map(lyRow).join(''); })() || '<p class="muted" style="margin:6px 2px">Nothing on the design yet.</p>'}</div>
+      <p class="muted">Top of the list is in front. Add layer makes an empty one; the pencil marks the layer new things go in, and tapping another moves it there. Clear and Delete work on what’s picked, or else on the pencil’s layer. The slider on the selected layer sets how much it shows. Drag ⠿ to reorder; tap a name again to rename; hold a layer to select several. Ctrl G groups the picked layers; tap a group's name to pick it all. The three buttons at the top show thumbnails only, layers with names, or every layer option.</p>`;
     requestAnimationFrame(drawThumbs);
   };
   /* Layer thumbnails: each layer drawn on its own, fitted to a small square (kept until the layer changes). */
@@ -3737,7 +3739,7 @@ DZ.edit = async (id) => {
         ${dzIB('data-mact="svg"', 'svg', vecOnly([l.id]) ? 'Save as SVG' : 'Save as SVG (as a picture: not a vector shape)') + dzIB('data-mact="asset"', 'asset', 'Save to Assets')}${dzIB('data-mact="stencil"', 'stencil', 'Make a stencil')}</div>${mmSaveBtn()}
         ${l.t !== 'image' || l.crop || l.r ? `<button class="btn small" data-mact="merge" style="margin-top:4px">Turn into a picture</button>` : ''}`, { fold: true })}`;
   };
-  const select = (idv) => { if (idv !== sel) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); } sel = idv; panel = null; picks = new Set(); picking = false; placeSel(); drawSide(); };
+  const select = (idv) => { lyPick = null; if (idv !== sel) { endCrop(); endCut(); endNodes(); endCont(); endPen(); endPencil(); } sel = idv; panel = null; picks = new Set(); picking = false; placeSel(); drawSide(); };
   // Several: outside selection mode one item left becomes a normal selection.
   const setPicks = (ids) => {
     endCrop(); picks = new Set(ids); panel = null;
@@ -3763,6 +3765,51 @@ DZ.edit = async (id) => {
   const groupBreak = (ids) => { const gs = new Set(doc.layers.filter(x => ids.includes(x.id) && x.g).map(x => x.g)); if (!gs.size) return toast('Nothing grouped is picked.', 1800);
     for (const x of doc.layers) if (gs.has(x.g)) delete x.g; for (const g of gs) delete doc.groups?.[g]; changed(true); drawSide(); toast('Ungrouped.', 1500); };
   const groupName = (g) => doc.groups?.[g]?.name || 'Group';
+  /* Drawing layers: groups marked `lay`, which stay in the list when empty. doc.skG is the one new things go into (✎).
+     `own` ones (made with Add layer, or left by Clear) take pictures, text and shapes too; the sketchpad's automatic
+     "Drawing" layer takes strokes only. `under` remembers the layer just below, so an emptied one keeps its place. */
+  const LYPEN = `<svg viewBox="0 0 24 24" role="img" aria-label="New things go in this layer">${DZ_UI.pencil}</svg>`;
+  let lyPick = null;   /* the layer whose own row was tapped, so a layer holding one thing still counts as the layer */
+  const isLay = (g) => !!(g && doc.groups?.[g] && (doc.groups[g].lay || g === doc.skG));
+  const lySide = (g) => !doc.sides || (doc.groups[g].side || 'f') === face;
+  const lyAct = () => isLay(doc.skG) && lySide(doc.skG) ? doc.skG : null;
+  const lyOn = (g) => g === lyAct() && (!SKT || doc.skOne !== false || !!doc.groups[g].own);
+  const lyMark = () => { for (const g in doc.groups || {}) { if (!isLay(g)) continue; const L = F(), i = L.findIndex(x => x.g === g); if (i >= 0) doc.groups[g].under = L[i - 1]?.id || ''; } };
+  const lyUse = (g) => { const was = doc.groups?.[doc.skG]; if (was) was.lay = 1; if (g) doc.skG = g; else delete doc.skG; };
+  const lyEmpty = () => { const L = F(), out = { top: [], over: {}, base: [] };
+    for (const g of Object.keys(doc.groups || {}).reverse()) { if (!isLay(g) || !lySide(g) || doc.layers.some(x => x.g === g)) continue;
+      const u = doc.groups[g].under, b = u && L.find(x => x.id === u);
+      if (b) (out.over[b.g && doc.groups[b.g] ? b.g : b.id] ||= []).push(g); else if (u === '') out.base.push(g); else out.top.push(g); }
+    return out; };
+  const lyRow = (g) => `<div class="dz-lr dz-lg dz-le ${lyOn(g) ? 'lyon' : ''}" data-gid="${g}"><span class="grip" data-grip aria-label="Drag the layer to reorder">⠿</span><span></span><span class="li">${lyOn(g) ? LYPEN : '▤'}</span>
+    <span class="nm" data-gname title="Tap to use this layer; tap again to rename">${esc(groupName(g))} <small class="muted">empty</small></span></div>`;
+  const lyPut = (l) => { const g = lyAct(); if (!g) return doc.layers.push(l); l.g = g;
+    let at = doc.layers.findLastIndex(x => x.g === g);
+    if (at < 0) { const u = doc.groups[g].under, b = u && doc.layers.find(x => x.id === u);
+      at = b ? (b.g && doc.groups[b.g] ? doc.layers.findLastIndex(x => x.g === b.g) : doc.layers.indexOf(b)) : u === '' ? doc.layers.findLastIndex(x => x.bgpic) : doc.layers.length - 1; }
+    doc.layers.splice(at + 1, 0, l);
+    if (lyPick || (picks.size && picked().every(x => x.g === g))) { picks = new Set(); sel = null; lyPick = null; placeSel(); } };
+  const lyJoin = (l) => { const g = lyAct(); return g && (!SKT || doc.groups[g].own) ? lyPut(l) : doc.layers.push(l); };
+  const lyNew = (nm, more) => { doc.groups ||= {}; const g = dzId(), names = new Set(Object.values(doc.groups).map(x => x.name)); let n = Object.keys(doc.groups).filter(isLay).length + 1; while (names.has('Layer ' + n)) n++;
+    doc.groups[g] = { name: nm || 'Layer ' + n, lay: 1, own: 1, ...(SKT ? { shut: true } : {}), ...(doc.sides ? { side: face } : {}), ...more }; lyUse(g); return g; };
+  /* What Clear and Delete work on: everything picked, a whole layer when all of it is picked, or else the ✎ layer. */
+  const lyTarget = () => { const P = many() ? picked() : layer() ? [layer()] : [], g = P[0]?.g;
+    if (P.length && isLay(g) && (many() || lyPick === g) && P.every(x => x.g === g) && F().filter(x => x.g === g).length === P.length) return { g, L: P, nm: groupName(g) };
+    if (P.length) return { L: P, nm: P.length === 1 ? layerName(P[0]) : P.length + ' layers' };
+    const a = lyAct(); return a ? { g: a, L: F().filter(x => x.g === a), nm: groupName(a) } : null; };
+  const lyBar = () => { const T = lyTarget(), b = (a, ic, t, tip, off, c = '') => `<button class="${c}" data-lyact="${a}" ${off ? 'disabled' : ''} data-tip="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 24 24">${DZ_UI[ic]}</svg><span>${t}</span></button>`;
+    return `<div class="dz-lacts">${b('add', 'plus', 'Add', 'Add an empty layer')}${b('clear', 'wipe', 'Clear', T ? `Clear ${T.nm}: empties it and keeps the layer` : 'Clear layer', !T || !T.L.length)}${b('del', 'del', 'Delete', T ? 'Delete ' + T.nm : 'Delete layer', !T, 'danger')}</div>`; };
+  const lyDo = (a) => {
+    if (a === 'add') { if (SKT && doc.skOne === false) delete doc.skOne; const g = lyNew(); sel = null; picks = new Set(); picking = false; placeSel(); changed(true); drawSide(); return toast(`${groupName(g)} added. ${SKT ? 'You’re drawing on it now.' : 'New things go in it now.'}`, 2000); }
+    const T = lyTarget(); if (!T) return toast('Pick a layer first.', 1600);
+    if (T.L.some(x => x.lock || x.fix)) return toast('Unlock it first.', 1600);
+    lyMark(); const gone = new Set(T.L.map(x => x.id)), n = gone.size;
+    if (a === 'clear') { if (!n) return;
+      if (!T.g) { const inLay = T.L.every(x => isLay(x.g)); if (!inLay) { const L = F(), i = L.findIndex(x => gone.has(x.id)); lyNew(n === 1 ? T.nm : null, { under: L[i - 1]?.id || '' }); } }
+      else { doc.groups[T.g].lay = 1; } }
+    else if (T.g) { delete doc.groups[T.g]; if (doc.skG === T.g) { delete doc.skG; if (SKT) { const nx = [...F()].reverse().find(x => !gone.has(x.id) && isLay(x.g)); if (nx) doc.skG = nx.g; } } }
+    doc.layers = doc.layers.filter(x => !gone.has(x.id)); sel = null; picks = new Set(); picking = false; placeSel(); changed(true); drawSide();
+    toast(`${a === 'clear' ? 'Cleared' : 'Deleted'} ${T.nm}. Undo brings it back.`, 2000); };
   const clipped = (l) => F().indexOf(l) > 0 && !!l.clip;
   // Whole clip groups: a base with the layers clipped to it travel together, in layer order.
   const groupOf = (ids) => {
@@ -4747,7 +4794,7 @@ DZ.edit = async (id) => {
       if (L) { const others = L.subs.filter((_, i) => i !== pen.from.si).map(s2 => subToPage(L, s2)); const v2 = vecFromPage([...others, sp], { ...style, side: L.side });
         v2.id = L.id; doc.layers[doc.layers.indexOf(L)] = v2; pen = null; changed(true); return v2; }
     }
-    doc.layers.push(v); pen = null; changed(true); return v;
+    lyJoin(v); pen = null; changed(true); return v;
   };
   const penFinish = (quiet) => {
     if (!pen) return;
@@ -4940,7 +4987,7 @@ DZ.edit = async (id) => {
       const mv = symLay(sub, st2, { name: 'Drawing' }); if (mv) { if (forceClose && mv.subs[0]?.closed !== false) { penLast = mv.id; await penCombine(pcl.mode); penLast = null; } return drawSide(); } }
     const style = sub.closed ? { fill: '@accent', stroke: 'none', sw: 0 } : { fill: 'none', stroke: '@accent', sw: Math.max(2, Math.round(Math.min(doc.w, doc.h) * 0.006)) };
     const v = vecFromPage([sub], { ...style, name: d.snap ? d.snap.g.label : 'Drawing' });
-    doc.layers.push(v); changed(true);
+    lyJoin(v); changed(true);
     if (d.snap) { qsShow(v, d.pts, d.snap, forceClose && sub.closed ? pcl.mode : null); return drawSide(); }   // tune it first, combine on Keep
     if (forceClose && sub.closed) { penLast = v.id; await penCombine(pcl.mode); penLast = null; }
     drawSide();
@@ -5125,7 +5172,7 @@ DZ.edit = async (id) => {
 
   /* Adding things */
   const center = (w, h) => ({ x: (doc.w - w) / 2, y: (doc.h - h) / 2, w, h });
-  const add = (l) => { doc.layers.push({ id: dzId(), op: 1, rot: 0, ...l, ...(doc.sides && face !== 'f' ? { side: face } : {}) }); sel = doc.layers.at(-1).id; changed(true); drawSide(); };
+  const add = (l) => { const n = { id: dzId(), op: 1, rot: 0, ...l, ...(doc.sides && face !== 'f' ? { side: face } : {}) }; lyJoin(n); sel = n.id; changed(true); drawSide(); };
   const importPic = async (file, max = 2000) => {
     if (/svg/.test(file.type) || /\.svg$/i.test(file.name || '')) {   // an SVG: drawn crisp to a clear-background picture
       const u = URL.createObjectURL(file), im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('That SVG could not be read.')); i.src = u; });
@@ -5404,6 +5451,7 @@ DZ.edit = async (id) => {
       if (!SKB.tool || e.button > 0 || e.target.closest('.sk-sted, .sk-rail, .sk-pop, .dz-zoom, .dz-faces, .dz-rail, .dz-pop, .dz-mods, .dz-xf')) return;
       if (pts.size >= 2) { if (S) { S = null; drawLive(); } return; }   /* a second finger: pinch, not ink */
       if (fingerOnly(e)) return;
+      if (SKB.tool === 'brush' && skShut()) { e.stopImmediatePropagation(); return e.preventDefault(); }
       e.stopImmediatePropagation(); e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
       S = { id: e.pointerId, pts: [], mode: SKB.tool, erase: SKB.tool === 'erase', sq: e.shiftKey, hx: e.clientX, hy: e.clientY }; addPt(e); drawLive(); if (S.mode === 'brush') holdCheck(); }, true);
     stage.addEventListener('pointermove', (e) => { if (!S || e.pointerId !== S.id) return; if (pts.size >= 2) { clearTimeout(S.ht); S = null; return drawLive(); }
@@ -5434,9 +5482,11 @@ DZ.edit = async (id) => {
     /* One layer (Layers › Draw on one layer): every stroke joins the "Drawing" group, kept together and folded, so
        Layers shows one row instead of one per stroke; it sits where the group is, under anything placed above it. */
     const skGroup = () => { doc.groups ||= {}; if (!doc.skG || !doc.groups[doc.skG]) { doc.skG = dzId(); doc.groups[doc.skG] = { name: 'Drawing', shut: true }; } return doc.skG; };
-    const skPut = (l) => { if (doc.skOne === false) return doc.layers.push(l); const G = skGroup(); l.g = G; let at = -1; doc.layers.forEach((x, i) => { if (x.g === G) at = i; });
-      if (at < 0) doc.layers.push(l); else doc.layers.splice(at + 1, 0, l); };
-    const skOneSet = (on) => { doc.skOne = on; if (on) { const G = skGroup(), ink = doc.layers.filter(l => l.t === 'ink' && !l.lock), last = Math.max(-1, ...ink.map(l => doc.layers.indexOf(l)));
+    const skPut = (l) => { if (doc.skOne === false) doc.layers.push(l); else { skGroup(); lyPut(l); } if (tab === 'layers') setTimeout(() => { if (tab === 'layers') drawSide(); }); };
+    /* The layer being drawn on is locked or hidden: say so instead of drawing where it can't be seen or was protected. */
+    const skShut = () => { if (doc.skOne === false) return false; const g = lyAct(), M = g ? doc.layers.filter(x => x.g === g) : []; if (!M.length) return false;
+      const w = M.every(x => x.lock) ? 'locked' : M.every(x => x.hide) ? 'hidden' : ''; if (w) toast(`${groupName(g)} is ${w}. Pick another layer, or add one.`, 2200); return !!w; };
+    const skOneSet = (on) => { doc.skOne = on; if (on) { const G = skGroup(), ink = doc.layers.filter(l => l.t === 'ink' && !l.lock && !isLay(l.g)), last = Math.max(-1, ...ink.map(l => doc.layers.indexOf(l)));
         if (ink.length) { const rest = doc.layers.filter(l => !ink.includes(l)), pos = rest.filter(l => doc.layers.indexOf(l) < last).length; ink.forEach(l => { l.g = G; }); rest.splice(pos, 0, ...ink); doc.layers = rest; } }
       changed(true); drawSide(); toast(on ? 'New strokes go on one layer: Drawing.' : 'Each stroke gets its own layer again.', 2000); };
     side.addEventListener('change', (e) => { if (e.target.dataset.skone != null) skOneSet(e.target.checked); });
@@ -5450,16 +5500,18 @@ DZ.edit = async (id) => {
     /* The eraser takes out the parts of strokes under it: what's left of a stroke stays as its own pieces. */
     const skErase = (E) => { const r = SKB.er / 2, R = []; for (let i = 0; i < E.length; i++) { R.push(E[i]); if (i) { const a = E[i - 1], b2 = E[i], n = Math.ceil(Math.hypot(b2[0] - a[0], b2[1] - a[1]) / Math.max(2, r / 2)); for (let j = 1; j < n; j++) R.push([a[0] + (b2[0] - a[0]) * j / n, a[1] + (b2[1] - a[1]) * j / n]); } }
       const near = (q, w) => R.some(e2 => (e2[0] - q[0]) ** 2 + (e2[1] - q[1]) ** 2 < (r + w / 2) ** 2);
+      /* with more than one drawing layer, the eraser keeps to the one being drawn on */
+      const only = doc.skOne !== false && Object.keys(doc.groups || {}).filter(isLay).length > 1 ? lyAct() : null; let other = false;
       let hit = false; const out = [];
       for (const l of doc.layers) { if (l.t !== 'ink' || l.hide || l.lock) { out.push(l); continue; }
         const pg = dzInkPage(l), dense = []; for (let i = 0; i < pg.length; i++) { if (i) { const a = pg[i - 1], b2 = pg[i], n = Math.ceil(Math.hypot(b2[0] - a[0], b2[1] - a[1]) / 3); for (let j = 1; j < n; j++) dense.push([a[0] + (b2[0] - a[0]) * j / n, a[1] + (b2[1] - a[1]) * j / n, a[2] + (b2[2] - a[2]) * j / n]); } dense.push(pg[i]); }
         const w0 = (l.s || 8) * 0.3, keep = dense.map(q => !near(q, w0));
-        if (keep.every(Boolean)) { out.push(l); continue; } hit = true;
+        if (keep.every(Boolean)) { out.push(l); continue; } if (only && l.g !== only) { other = true; out.push(l); continue; } hit = true;
         /* runs the eraser missed stay as they were; runs it passed over go, or fade with a soft eraser */
         const eo = (SKB.eop ?? 100) / 100, o0 = l.op ?? 1; let run = [], cur = null;
         const emit = () => { if (run.length > 1) { const o = cur ? o0 : o0 * (1 - eo); if (cur || o > 0.03) out.push({ ...dzInkMake({ b: l.b, c: l.c, s: l.s, op: o >= 0.999 ? undefined : Math.round(o * 1000) / 1000, ...(l.px ? { q: l.q, px: l.px * (l.w / (l.pw || l.w)), hard: l.hard, gx: l.x + l.gx * (l.w / (l.pw || l.w)), gy: l.y + l.gy * (l.w / (l.pw || l.w)) } : {}) }, run), ...(l.g ? { g: l.g } : {}) }); } };
         dense.forEach((q, i) => { const k = keep[i]; if (cur === null) cur = k; if (k !== cur) { const last = run.at(-1); emit(); run = last && eo < 1 ? [last] : []; cur = k; } run.push(q); }); emit(); }
-      if (hit) { doc.layers = out; changed(true); } };
+      if (hit) { doc.layers = out; changed(true); if (tab === 'layers') drawSide(); } else if (other) toast(`That’s on another layer. The eraser works on ${groupName(only)}: pick the other one in Layers.`, 2600); };
     addEventListener('resize', () => { if (stage.isConnected) drawLive(); });
 
     /* Mind map: a new node at (cx, cy) (its middle), linked to parent if given; snapped to a 20px grid. Then it's selected, ready to type. */
@@ -5862,7 +5914,7 @@ DZ.edit = async (id) => {
       if (nodeArm && !hl0) { nodeArm = false; drawRail(); } }
     if (!h || many()) {
       let hl = hit(p);
-      if (hl?.g && !hl.lock && !e.ctrlKey && !e.metaKey && !e.shiftKey) { const ids = groupIds(hl.g), now = Date.now();
+      if (hl?.g && !(isLay(hl.g) && !(SKT && hl.t === 'ink')) && !hl.lock && !e.ctrlKey && !e.metaKey && !e.shiftKey) { const ids = groupIds(hl.g), now = Date.now();
         if (ids.length > 1) { if (e.altKey || (grpTap?.g === hl.g && now - grpTap.t < 350)) { grpTap = null; select(hl.id); e.dzHit = true; drawSide(); hl = null; }   // into the group: just this one
           else { grpTap = { g: hl.g, t: now }; if (!(many() && picks.has(hl.id)) || sel) setPicks(ids); } } }
       if (hl && e.ctrlKey && e.altKey && !many() && !hl.lock) { const c = JSON.parse(JSON.stringify(hl)); c.id = dzId(); if (c.on) { const S = doc.layers.find(s => s.id === c.on); if (S) { const c2 = { ...JSON.parse(JSON.stringify(S)), id: dzId() }; doc.layers.splice(doc.layers.indexOf(S) + 1, 0, c2); c.on = c2.id; } } doc.layers.splice(doc.layers.indexOf(hl) + 1, 0, c); select(c.id); dupDrag = true; }
@@ -6056,18 +6108,23 @@ DZ.edit = async (id) => {
     if (d('pcl')) return pclAct(d('pcl'));
     if (d('cont')) return contAct(d('cont'));
     if (d('align')) return align(d('align'));
+    if (d('lyact')) return lyDo(d('lyact'));
     const grow = t.closest('[data-gid]');
-    if (grow) { const g = grow.dataset.gid, M = doc.layers.filter(x => x.g === g); if (!M.length) return;
+    if (grow) { const g = grow.dataset.gid, M = doc.layers.filter(x => x.g === g);
+      if (!M.length) { if (t.closest('[data-grip]')) return; if (lyOn(g) && t.closest('[data-gname]')) { const n = await askText('Layer name:', groupName(g)); if (n == null) return; doc.groups[g].name = n.trim() || 'Layer'; changed(true); return drawSide(); }
+        lyUse(g); return setPicks([]); }
       if (t.closest('[data-gfold]')) { doc.groups[g].shut = !doc.groups[g].shut; changed(); return drawSide(); }
       if (t.closest('[data-gun]')) return groupBreak(M.map(x => x.id));
       if (t.closest('[data-ghide]')) { const v = !M.every(x => x.hide); for (const x of M) x.hide = v || undefined; picks = new Set(); sel = null; placeSel(); changed(true); return drawSide(); }
       if (t.closest('[data-glock]')) { const v = !M.every(x => x.lock); for (const x of M) if (!x.fix) x.lock = v || undefined; changed(true); return drawSide(); }
-      if (t.closest('[data-gname]') && M.every(x => picks.has(x.id))) { const n = await askText('Group name:', groupName(g)); if (n == null) return; doc.groups[g].name = n.trim() || 'Group'; changed(true); return drawSide(); }
-      return setPicks(M.map(x => x.id)); }
+      if (t.closest('[data-gname]') && M.every(x => picks.has(x.id) || (lyPick === g && x.id === sel))) { const n = await askText('Group name:', groupName(g)); if (n == null) return; doc.groups[g].name = n.trim() || 'Group'; changed(true); return drawSide(); }
+      if (isLay(g)) lyUse(g); else if (!SKT) lyUse(null);
+      lyPick = g; return setPicks(M.map(x => x.id)); }
     const row = t.closest('[data-lid]');
     if (row && !t.closest('[data-grip]')) {
       const ly = doc.layers.find(x => x.id === row.dataset.lid); if (!ly) return;
       if (rowHeld) { rowHeld = false; return; }   // the long press already picked it
+      if (!t.closest('button')) { lyPick = null; if (isLay(ly.g)) lyUse(ly.g); else if (!SKT) lyUse(null); }   /* new things follow the row tapped */
       if (t.closest('[data-lclip]')) { if (F().indexOf(ly) > 0) ly.clip = !ly.clip || undefined; changed(true); return drawSide(); }
       if (t.closest('[data-lhide]')) { ly.hide = !ly.hide; if (ly.hide && sel === ly.id) sel = null; placeSel(); changed(true); return drawSide(); }
       if (t.closest('[data-llock]')) { if (ly.fix) return toast('Part of the reward card: it stays where it is.'); ly.lock = !ly.lock; if (!many() && !ly.hide) sel = ly.id; placeSel(); changed(true); return drawSide(); }
@@ -6387,17 +6444,23 @@ DZ.edit = async (id) => {
     if (!ldrag) return;
     const { slot, slot0, rest, gid, lid } = ldrag; ldrag = null;
     if (slot !== slot0) {
+      /* Empty layers have nothing to anchor on: a drop looks past them to the next row down, an empty one dragged just
+         notes what it now sits on, and a layer dropped right under an empty one's row goes into it. */
+      const none = (r) => r?.dataset.gid && !doc.layers.some(x => x.g === r.dataset.gid); let sl = slot; while (none(rest[sl])) sl++;
+      if (gid && !doc.layers.some(x => x.g === gid)) { const r = rest[sl], b = r?.dataset.gid ? F().findLast(x => x.g === r.dataset.gid) : F().find(x => x.id === r?.dataset.lid); doc.groups[gid].under = b ? b.id : ''; changed(true); return drawSide(); }
+      const into = lid && slot && none(rest[slot - 1]) ? rest[slot - 1].dataset.gid : null;
       const FL = F(), D = [...FL].reverse(), moving = gid ? D.filter(l => l.g === gid) : D.filter(l => l.id === lid);
       if (moving.length) {
-        const Dr = D.filter(l => !moving.includes(l)), R = rest[slot];
+        const Dr = D.filter(l => !moving.includes(l)), R = rest[sl];
         let anchor = null, join;
         if (R?.dataset.gid) anchor = Dr.find(l => l.g === R.dataset.gid);
         else if (R?.dataset.lid) { anchor = Dr.find(l => l.id === R.dataset.lid);
-          if (anchor?.g && doc.groups?.[anchor.g]) { if (gid) anchor = Dr.find(l => l.g === anchor.g); else join = anchor.g; } }
+          if (anchor?.g && doc.groups?.[anchor.g]) { if (gid || into) anchor = Dr.find(l => l.g === anchor.g); else join = anchor.g; } }
+        if (into) join = into;
         const at = anchor ? Dr.indexOf(anchor) : Dr.length; Dr.splice(at < 0 ? Dr.length : at, 0, ...moving);
         if (!gid) { const m = moving[0], was = m.g;
           if (join) m.g = join; else delete m.g;
-          if (was && was !== m.g) { const left = doc.layers.filter(x => x.g === was); if (left.length < 2) { left.forEach(x => delete x.g); delete doc.groups?.[was]; } } }
+          if (was && was !== m.g && !isLay(was)) { const left = doc.layers.filter(x => x.g === was); if (left.length < 2) { left.forEach(x => delete x.g); delete doc.groups?.[was]; } } }
         const list = [...Dr].reverse(), pos = FL.map(l => doc.layers.indexOf(l)), all = [...doc.layers]; pos.forEach((p, j) => all[p] = list[j]); doc.layers = all; changed(true);
       }
     }

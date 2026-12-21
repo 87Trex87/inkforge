@@ -2664,6 +2664,15 @@ body.dz-eyeon #dz-cv, body.dz-eyeon #reel-cv { cursor: crosshair; }
 .dz-side.lm-list .dz-lh .dz-hb, .dz-side.lm-full .dz-lh .dz-hb { flex: none; }
 
 .dz-lbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: -2px 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.dz-lacts { display: flex; gap: 6px; margin-bottom: 8px; }
+.dz-lacts button { flex: 1 1 0; min-width: 0; height: 32px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--ink); font: 600 12px var(--ui); cursor: pointer; }
+.dz-lacts button:hover { background: var(--bg3, rgba(255,255,255,.06)); } .dz-lacts button:disabled { opacity: .35; cursor: default; }
+.dz-lacts svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dz-lacts .danger { color: #e0605a; }
+.dz-side.lm-thumb .dz-lacts { gap: 2px; } .dz-side.lm-thumb .dz-lacts span { display: none; } .dz-side.lm-thumb .dz-lacts button { height: 28px; padding: 0; }
+.dz-lr.dz-lg.lyon { border-color: color-mix(in srgb, var(--gold, #e8b44c) 60%, transparent); } .dz-lr.dz-lg.lyon > .li { color: var(--gold, #e8b44c); }
+.dz-lr .li svg { width: 15px; height: 15px; display: block; margin: 0 auto; fill: none; stroke: currentColor; stroke-width: 2; }
+.dz-side.lm-thumb .dz-lr.dz-le { grid-template-columns: 1fr; min-height: 26px; }
 .dz-lbar .dz-lmseg { margin: 0; }
 .dz-lbar-r { display: flex; gap: 2px; } .dz-lbar-r .dz-ib { width: 28px; height: 28px; }
 .dz-side.lm-thumb .dz-lbar { flex-direction: column; gap: 4px; } .dz-side.lm-thumb .dz-lbar-r { display: none; }
@@ -3335,7 +3344,7 @@ button.setx-row:hover { border-color: var(--teal2); }
 .tr-chip button { border: 0; background: none; color: var(--ink2); font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .tr-chip button:hover { background: var(--bg3); color: var(--ink); }
 .tr-add { color: var(--teal); }
-:root { --app-build: 664; }
+:root { --app-build: 665; }
 
 /* ---------- Home screen: a slim header, the apps as a desktop, today, and one notices panel ----------
    On wide screens it keeps to a column on the left, so the rest is open for sticky notes. */

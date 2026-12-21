@@ -1,6 +1,6 @@
 'use strict';
 /* InkForge app shell: data layer client, migrations, router, tooltips, backup. */
-const APP_BUILD = 664;
+const APP_BUILD = 665;
 const GOOGLE_ON = false;   // Google Drive workspaces and Calendar sync: switched off and hidden for now (the code stays; true brings them back)   // the build number shown around the app; bump it with sw.js
 
 /* ---------- Database (talks to lib/db-worker.js) ---------- */
@@ -14125,6 +14125,11 @@ function settingsTabs() { if (typeof Tour !== 'undefined' && Tour.on) setTab = '
    of NEWS with every push (plain English, short, for tattoo artists, not programmers; `when` is the deploy time). Only the
    newest 15 are kept. Each can be deleted, and all can be turned off in Settings. */
 const NEWS = [
+  { build: 665, when: '2026-12-21T13:58', added: [
+    'Design studio and Sketchpad: Layers has Add, Clear and Delete buttons at the top. Add makes an empty layer, Clear empties one but keeps it, and Delete removes it. Undo brings anything back.',
+    'A pencil icon marks the layer you’re working on, and new things go in it. Tap another layer to switch to it.',
+    'Sketchpad: with more than one drawing layer, the eraser only rubs out on the layer you’re working on.'
+  ], test: 'In a sketch, open Layers, add a layer, draw over your first lines with your pen, then try the eraser and Clear.' },
   { build: 664, when: '2026-12-21T09:56', added: [
     'Stencil maker: a Sketchpad button opens your stencil to draw over, with the original picture faint behind it. Your lines go on their own layer, in the stencil’s colour, with a new Stencil brush whose Line quality runs from blocky to sharp.',
     'Sketchpad: Edit stencil takes you back to the Stencil maker to change it, and Back to the sketch puts it under your drawing again. When you’re done, Share › Make a stencil joins it all at the print size.',
